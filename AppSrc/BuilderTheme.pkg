@@ -40,8 +40,8 @@ Function BuilderWindowsAppsUseLight Global Returns Boolean
     Function_Return bLight
 End_Function
 
-// The saved choice: CI_FTThemeLight (the default - the default), CI_FTThemeDark or
-// CI_FTThemeSystem (Follow Windows).
+// The saved choice: CI_FTThemeDark (the default, when nothing is saved yet), CI_FTThemeLight or
+// CI_FTThemeSystem (Follow Windows). A value out of range reads as Light.
 Function BuilderThemeChoice Global Returns Integer
     Integer iMode
     Get ReadInteger of ghoApplication CS_FTThemeSection CS_FTTheme CI_FTThemeDark to iMode
