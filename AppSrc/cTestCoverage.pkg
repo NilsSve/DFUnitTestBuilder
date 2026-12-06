@@ -1,0 +1,720 @@
+// cTestCoverage.pkg - which methods of a workspace no unit test calls, and which of them to test first.
+//
+// The pure core of DFUnitTestBuilder: it reads source lines (DFSourceReader's line walk), finds the
+// procedures and functions they declare, measures each one (body lines, decisions, callers), ranks the ones
+// no test calls by their risk, and writes DFUnit test stubs for them. "Called by a test" comes from the
+// coverage files a DFUnit test program writes when it runs with --coverage (DFUnit 0.1.3 and later): one
+// message name a line - msg_<name> for a procedure, get_<name> for a function, set_<name> for a Procedure Set.
+// Nothing here reads or writes a file: the caller hands it the lines. First written in DFRefactor (2026-12-05).
+
+Use VDFBase.pkg
+Use DFSourceReader.pkg
+Use vWin32fh.pkg             // vFolderFormat
+Use RefactorFileIO.pkg       // rfFileSearch (CalledNames) - DFSourceReader
+Use cEncodingHelpers.pkg     // rfReadEncodedFileAsStringArray (CalledNames) - DFSourceReader
+
+Define CI_CoverageTopCount for 20      // the methods to test first, each with a test stub
+
+// The group a method falls in.
+Enum_List
+    Define CG_Logic      // in a logic file, with a decision or more than two lines: worth a test
+    Define CG_UI         // in a view, dialog, selection list, report view, web object or program: hard to test with DFUnit
+    Define CG_Trivial    // in a logic file, no decision and at most two lines: not worth a test on its own
+End_Enum_List
+
+// One method, as ScanFile reads it.
+Struct tCoverageMethod
+    String  sFile        // full path
+    Integer iLine        // 1-based, the declaration
+    String  sDecl        // the declaration's code, trimmed
+    String  sMessage     // the message name DFUnit's coverage file uses: msg_x, get_x or set_x
+    String  sName        // the method's name as declared (for a Procedure Set, the word after Set)
+    String  sClass       // the class it is declared in; "" outside a class
+    Integer iLines       // code lines in its body, the End_ line not counted
+    Integer iDecisions   // If, Else If, Case (x), While, For and Repeat lines in its body
+    Integer iCallers     // code lines in the files read that name it, declarations not counted
+    Integer iScore       // its risk without a test (Score)
+    Integer eGroup       // CG_
+    Boolean bCalled      // in the coverage files
+End_Struct
+
+Class cTestCoverage is a cObject
+
+    // The message name DataFlex gives the method that a line of code declares, lowercase, as DFUnit's coverage file
+    // writes it: "msg_<name>" for a Procedure, "set_<name>" for a Procedure Set, "get_<name>" for a Function
+    // (measured on DataFlex 26 with DFUnit's recording). "" when the line declares no method. sCode is the line's
+    // code - comments cut and strings blanked (srCodeOnlyLine).
+    Function MessageName String sCode Returns String
+        String sKind sName
+        Integer iPos
+
+        Move (Lowercase(Trim(Replaces((Character(9)), sCode, " ")))) to sCode
+        Move (Pos(" ", sCode)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Move (Left(sCode, (iPos - 1))) to sKind
+        If (sKind <> "procedure" and sKind <> "function") Begin
+            Function_Return ""
+        End
+        Move (Trim(Mid(sCode, Length(sCode), (iPos + 1)))) to sCode
+        Move (Pos(" ", sCode)) to iPos
+        If (iPos = 0) Begin
+            Move sCode to sName
+        End
+        Else Begin
+            Move (Left(sCode, (iPos - 1))) to sName
+        End
+        If (sName = "") Begin
+            Function_Return ""
+        End
+        If (sKind = "function") Begin
+            Function_Return ("get_" + sName)
+        End
+        // "Procedure Set Foo": the name is the word after Set
+        If (sName = "set" and iPos > 0) Begin
+            Move (Trim(Mid(sCode, Length(sCode), (iPos + 1)))) to sCode
+            Move (Pos(" ", sCode)) to iPos
+            If (iPos > 0) Begin
+                Move (Left(sCode, (iPos - 1))) to sCode
+            End
+            If (sCode <> "") Begin
+                Function_Return ("set_" + sCode)
+            End
+        End
+        Function_Return ("msg_" + sName)
+    End_Function
+
+    // The group a file's methods fall in, by its extension: a view, dialog, selection list, report view, web object
+    // or program is CG_UI - hard to test with DFUnit; any other file (packages, data dictionaries, business processes,
+    // includes) is CG_Logic. Pure.
+    Function FileGroup String sFile Returns Integer
+        String sExt
+        Integer iPos
+
+        Move (Lowercase(sFile)) to sExt
+        Move (RightPos(".", sExt)) to iPos
+        If (iPos = 0) Begin
+            Function_Return CG_Logic
+        End
+        Move (Mid(sExt, Length(sExt), iPos)) to sExt
+        If (sExt = ".vw" or sExt = ".dg" or sExt = ".sl" or sExt = ".rv" or sExt = ".wo" or sExt = ".src") Begin
+            Function_Return CG_UI
+        End
+        Function_Return CG_Logic
+    End_Function
+
+    // True when a line of code (lowercase, trimmed, code only) is a decision a test has to cover: If, Else If,
+    // Case (x) - not Case Begin / Break / Else / End - While, For or Repeat. Pure.
+    Function IsDecision String sLow Returns Boolean
+        String sWord sNext
+        Integer iPos
+
+        Move (Trim(Replaces("(", sLow, " ( "))) to sLow
+        Move (Pos(" ", sLow)) to iPos
+        If (iPos = 0) Begin
+            Move sLow to sWord
+            Move "" to sNext
+        End
+        Else Begin
+            Move (Left(sLow, (iPos - 1))) to sWord
+            Move (Trim(Mid(sLow, Length(sLow), (iPos + 1)))) to sNext
+            Move (Pos(" ", sNext)) to iPos
+            If (iPos > 0) Begin
+                Move (Left(sNext, (iPos - 1))) to sNext
+            End
+        End
+        If (sWord = "if" or sWord = "while" or sWord = "for" or sWord = "repeat") Begin
+            Function_Return True
+        End
+        If (sWord = "else" and sNext = "if") Begin
+            Function_Return True
+        End
+        If (sWord = "case" and sNext <> "" and sNext <> "begin" and sNext <> "end" and sNext <> "else" and sNext <> "break") Begin
+            Function_Return True
+        End
+        Function_Return False
+    End_Function
+
+    // A line of code (lowercase, code only) as CountCallers reads it: words, the characters a method's name
+    // stands between - ( ) , = & - read as spaces, so "(Foo(Self))" and "RefFunc(Foo)" name foo. Pure.
+    Function RefWords String sLow Returns String
+        Move (Replaces("(", sLow, " ")) to sLow
+        Move (Replaces(")", sLow, " ")) to sLow
+        Move (Replaces(",", sLow, " ")) to sLow
+        Move (Replaces("=", sLow, " ")) to sLow
+        Move (Replaces("&", sLow, " ")) to sLow
+        Function_Return (Trim(sLow))
+    End_Function
+
+    // The methods one file declares, measured: a tCoverageMethod each, appended to aMethods -
+    // its declaration, class, body size (code lines, the End_ line not counted), decisions (IsDecision),
+    // whether a test called it (asCalled: the coverage file's names, lowercase and SORTED - it is binary-searched)
+    // and its group (FileGroup, then CG_Trivial for a logic method with no decision and at most two lines).
+    // Every other code line is appended to asRefLines as RefWords reads it, for CountCallers.
+    // Returns how many methods it added - or -1 for a test file (one that makes a DFUnit fixture - cDFUnitFixture or
+    // its cTestFixture - or test program), which adds nothing: its methods are the tests, not the code they test.
+    // Code only: comments, strings, block comments, #HEADER regions and macro code (#COMMAND bodies) are skipped. Pure.
+    Function ScanFile String[] ByRef asCode String sFile String[] ByRef asCalled tCoverageMethod[] ByRef aMethods String[] ByRef asRefLines Returns Integer
+        tLineInfo[] aInfo
+        tCoverageMethod M MEmpty
+        String sCode sLow sMessage sClass sBase sRef
+        Integer i iLast iPos iCur iFirst iFirstRef iFileGroup
+        Boolean bDecision bContinued bSkip
+
+        Move False to bContinued
+        Move (SizeOfArray(aMethods)) to iFirst
+        Move (SizeOfArray(asRefLines)) to iFirstRef
+        Get FileGroup sFile to iFileGroup
+        Move -1 to iCur
+        Move "" to sClass
+        Move (srScanSourceFile(&asCode)) to aInfo
+        Move (SizeOfArray(aInfo) - 1) to iLast
+        For i from 0 to iLast
+            If (aInfo[i].eKind = LK_Code and aInfo[i].eMacro = MC_None and aInfo[i].bBlockOpenIn = False) Begin
+                Move (srCodeOnlyLine(asCode[i])) to sCode
+                Move (Trim(Replaces((Character(9)), sCode, " "))) to sCode
+                Move (Lowercase(sCode)) to sLow
+                If (sLow contains "cdfunitfixture" or sLow contains "ctestfixture" or sLow contains "cdfunittestapplication") Begin
+                    Move (ResizeArray(aMethods, iFirst)) to aMethods
+                    Move (ResizeArray(asRefLines, iFirstRef)) to asRefLines
+                    Function_Return -1
+                End
+                Move "" to sMessage
+                Move False to bSkip
+                // A declaration continued with ";" is read whole
+                If (bContinued and iCur >= 0) Begin
+                    Move True to bSkip
+                    Move (Right(sCode, 1) = ";") to bContinued
+                    If (bContinued) Begin
+                        Move (Trim(Left(sCode, (Length(sCode) - 1)))) to sCode
+                    End
+                    Move (aMethods[iCur].sDecl + " " + sCode) to aMethods[iCur].sDecl
+                End
+                Else If (Left(sLow, 6) = "class ") Begin
+                    Move (Trim(Mid(sCode, Length(sCode), 7))) to sClass
+                    Move (Pos(" ", sClass)) to iPos
+                    If (iPos > 0) Begin
+                        Move (Left(sClass, (iPos - 1))) to sClass
+                    End
+                End
+                Else If (Left(sLow, 9) = "end_class") Begin
+                    Move "" to sClass
+                End
+                Else Begin
+                    Get MessageName sCode to sMessage
+                End
+                If (sMessage <> "") Begin
+                    Move MEmpty to M
+                    Move sFile to M.sFile
+                    Move (i + 1) to M.iLine
+                    Move (Right(sCode, 1) = ";") to bContinued
+                    If (bContinued) Begin
+                        Move (Trim(Left(sCode, (Length(sCode) - 1)))) to M.sDecl
+                    End
+                    Else Begin
+                        Move sCode to M.sDecl
+                    End
+                    Move sMessage to M.sMessage
+                    // the name as declared: the message name without msg_ / get_ / set_, found after a space
+                    Move (Mid(sMessage, Length(sMessage), 5)) to sBase
+                    Move (Pos((" " + sBase), sLow)) to iPos
+                    Move (Mid(sCode, Length(sBase), (iPos + 1))) to M.sName
+                    Move sClass to M.sClass
+                    Move (BinarySearchArray(sMessage, asCalled) >= 0) to M.bCalled
+                    Move (SizeOfArray(aMethods)) to iCur
+                    Move M to aMethods[iCur]
+                End
+                Else If (sLow <> "" and bSkip = False) Begin
+                    // (a blank line, or one with only a comment, is no line of code)
+                    If (iCur >= 0) Begin
+                        If (Left(sLow, 13) = "end_procedure" or Left(sLow, 12) = "end_function") Begin
+                            Move -1 to iCur
+                        End
+                        Else Begin
+                            Move (aMethods[iCur].iLines + 1) to aMethods[iCur].iLines
+                            Get IsDecision sLow to bDecision
+                            If (bDecision) Begin
+                                Move (aMethods[iCur].iDecisions + 1) to aMethods[iCur].iDecisions
+                            End
+                        End
+                    End
+                    Get RefWords sLow to sRef
+                    If (sRef <> "") Begin
+                        Move sRef to asRefLines[SizeOfArray(asRefLines)]
+                    End
+                End
+            End
+        Loop
+        For i from iFirst to (SizeOfArray(aMethods) - 1)
+            If (iFileGroup = CG_UI) Begin
+                Move CG_UI to aMethods[i].eGroup
+            End
+            Else If (aMethods[i].iDecisions = 0 and aMethods[i].iLines <= 2) Begin
+                Move CG_Trivial to aMethods[i].eGroup
+            End
+            Else Begin
+                Move CG_Logic to aMethods[i].eGroup
+            End
+        Loop
+        Function_Return (SizeOfArray(aMethods) - iFirst)
+    End_Function
+
+    // A method's risk without a test, the order of "test these first": what it decides and - only when it decides
+    // something - its size (a generated 1324-line OnUpdate with no decision, straight-line code, ranked 15th on its
+    // size alone before this rule), times how many places call it. The callers: at most 5 count, as a common name
+    // (Clear, SummaryText) is named in a hundred places, and measured on a large workspace a higher cap ranked
+    // 8-decision methods above 50-decision ones. Pure.
+    Function Score tCoverageMethod M Returns Integer
+        Integer iCallers iWeight
+
+        Move M.iCallers to iCallers
+        If (iCallers > 5) Begin
+            Move 5 to iCallers
+        End
+        Move ((M.iDecisions * 2) + 1) to iWeight
+        If (M.iDecisions > 0) Begin
+            Move (iWeight + (M.iLines / 10)) to iWeight
+        End
+        Function_Return (iWeight * (iCallers + 1))
+    End_Function
+
+    // How many code lines in the files read name each method (asRefLines, from ScanFile; the
+    // declarations are not among them), into iCallers, and each method's Score into iScore. A name is
+    // matched as a word, so methods of the same name in two classes share one count. Pure.
+    Procedure CountCallers tCoverageMethod[] ByRef aMethods String[] ByRef asRefLines
+        String[] asAll asNames asWords
+        Integer[] aiCount
+        Integer i j iLast iIdx iScore
+        Boolean bAdd
+
+        Move (SizeOfArray(aMethods) - 1) to iLast
+        For i from 0 to iLast
+            Move (Lowercase(aMethods[i].sName)) to asAll[i]
+        Loop
+        Move (SortArray(asAll)) to asAll
+        For i from 0 to (SizeOfArray(asAll) - 1)
+            Move (SizeOfArray(asNames)) to iIdx
+            Move True to bAdd
+            If (iIdx > 0) Begin
+                Move (asNames[iIdx - 1] <> asAll[i]) to bAdd
+            End
+            If (bAdd) Begin
+                Move asAll[i] to asNames[iIdx]
+                Move 0 to aiCount[iIdx]
+            End
+        Loop
+        For i from 0 to (SizeOfArray(asRefLines) - 1)
+            Move (StrSplitToArray(asRefLines[i], " ")) to asWords
+            For j from 0 to (SizeOfArray(asWords) - 1)
+                If (asWords[j] <> "") Begin
+                    Move (BinarySearchArray(asWords[j], asNames)) to iIdx
+                    If (iIdx >= 0) Begin
+                        Move (aiCount[iIdx] + 1) to aiCount[iIdx]
+                    End
+                End
+            Loop
+        Loop
+        For i from 0 to iLast
+            Move (BinarySearchArray(Lowercase(aMethods[i].sName), asNames)) to iIdx
+            If (iIdx >= 0) Begin
+                Move aiCount[iIdx] to aMethods[i].iCallers
+            End
+            Get Score aMethods[i] to iScore
+            Move iScore to aMethods[i].iScore
+        Loop
+    End_Procedure
+
+    // SortArray's order (SortArray(aMethods, Self, RefFunc(CompareRisk))): the riskiest first (iScore), then the longest, then by file and line.
+    Function CompareRisk tCoverageMethod M1 tCoverageMethod M2 Returns Integer
+        If (M1.iScore > M2.iScore) Begin
+            Function_Return (LT)
+        End
+        If (M1.iScore < M2.iScore) Begin
+            Function_Return (GT)
+        End
+        If (M1.iLines > M2.iLines) Begin
+            Function_Return (LT)
+        End
+        If (M1.iLines < M2.iLines) Begin
+            Function_Return (GT)
+        End
+        If (M1.sFile < M2.sFile) Begin
+            Function_Return (LT)
+        End
+        If (M1.sFile > M2.sFile) Begin
+            Function_Return (GT)
+        End
+        If (M1.iLine < M2.iLine) Begin
+            Function_Return (LT)
+        End
+        If (M1.iLine > M2.iLine) Begin
+            Function_Return (GT)
+        End
+        Function_Return (EQ)
+    End_Function
+
+    // Why a method is risky, in plain words: "85 lines, 14 decisions, called from 9 places". Pure.
+    Function Reason tCoverageMethod M Returns String
+        String sReason
+
+        Move (String(M.iLines) + If((M.iLines = 1), " line, ", " lines, ")) to sReason
+        Move (sReason + String(M.iDecisions) + If((M.iDecisions = 1), " decision, ", " decisions, ")) to sReason
+        If (M.iCallers = 0) Begin
+            Move (sReason + "no call found in the selected files") to sReason
+        End
+        Else Begin
+            Move (sReason + "called from " + String(M.iCallers) + If((M.iCallers = 1), " place", " places")) to sReason
+        End
+        Function_Return sReason
+    End_Function
+
+    // The test fixture file a stub for a method in sFile could go in: cOrderEngine.pkg -> oOrderEngine-Tests.pkg. Pure.
+    Function FixtureName String sFile Returns String
+        String sBase
+        Integer iPos
+
+        Move (RightPos("\", sFile)) to iPos
+        Move (Mid(sFile, Length(sFile), (iPos + 1))) to sBase
+        Move (RightPos(".", sBase)) to iPos
+        If (iPos > 1) Begin
+            Move (Left(sBase, (iPos - 1))) to sBase
+        End
+        // cFoo / oFoo: the class or object prefix goes, an "o" comes
+        If (Length(sBase) > 1 and (Left(sBase, 1) = "c" or Left(sBase, 1) = "o") and Mid(sBase, 1, 2) <> Lowercase(Mid(sBase, 1, 2))) Begin
+            Move (Mid(sBase, Length(sBase), 2)) to sBase
+        End
+        Function_Return ("o" + sBase + "-Tests.pkg")
+    End_Function
+
+    // The Hungarian prefix DataFlex code commonly gives a variable of a type: Integer i, String s, ... "u" for any other
+    // type (a struct, a class), and "a" in front for an array. Pure.
+    Function VarPrefix String sType Returns String
+        String sLow sArray
+
+        Move (Lowercase(Trim(sType))) to sLow
+        Move "" to sArray
+        If (Right(sLow, 2) = "[]") Begin
+            Move "a" to sArray
+            Move (Replaces("[]", sLow, "")) to sLow
+        End
+        If (sLow = "integer" or sLow = "short" or sLow = "uinteger") Begin
+            Function_Return (sArray + "i")
+        End
+        If (sLow = "string") Begin
+            Function_Return (sArray + "s")
+        End
+        If (sLow = "boolean") Begin
+            Function_Return (sArray + "b")
+        End
+        If (sLow = "number" or sLow = "decimal") Begin
+            Function_Return (sArray + "n")
+        End
+        If (sLow = "bigint") Begin
+            Function_Return (sArray + "bi")
+        End
+        If (sLow = "date") Begin
+            Function_Return (sArray + "d")
+        End
+        If (sLow = "datetime") Begin
+            Function_Return (sArray + "dt")
+        End
+        If (sLow = "real") Begin
+            Function_Return (sArray + "r")
+        End
+        If (sLow = "handle") Begin
+            Function_Return (sArray + "ho")
+        End
+        If (sLow = "rowid") Begin
+            Function_Return (sArray + "ri")
+        End
+        If (sLow = "variant") Begin
+            Function_Return (sArray + "v")
+        End
+        Function_Return (sArray + "u")
+    End_Function
+
+    // A file's path as the report shows it: from the workspace's home folder (sHome, ending in "\") when it
+    // is under it, else in full. Pure.
+    Function ShownPath String sFile String sHome Returns String
+        If (sHome <> "" and Lowercase(Left(sFile, Length(sHome))) = Lowercase(sHome)) Begin
+            Function_Return (Mid(sFile, Length(sFile), (Length(sHome) + 1)))
+        End
+        Function_Return sFile
+    End_Function
+
+    // A DFUnit test stub for a method: a published fixture procedure that calls it, the
+    // parameters declared as locals, and an Assert to fill in - lines to paste into an Object ... is a cTestFixture,
+    // indented for that. A class's method is called on an object the stub creates and destroys; a global method
+    // directly; any other on hoSubject, which the developer points at the object that declares it. Pure.
+    Function TestStub tCoverageMethod M Returns String[]
+        String[] asOut asSplit asWord asType asParam
+        Boolean[] abByRef
+        String sReturns sLowReturns sType sResult sArgs sLine sTodoArgs
+        Boolean bFunction bSet bGlobal bByRef bParsed bObject bCreate
+        Integer i iWords iParams
+
+        // the declaration's words
+        Move (StrSplitToArray(M.sDecl, " ")) to asSplit
+        For i from 0 to (SizeOfArray(asSplit) - 1)
+            If (asSplit[i] <> "") Begin
+                Move asSplit[i] to asWord[SizeOfArray(asWord)]
+            End
+        Loop
+        Move (SizeOfArray(asWord)) to iWords
+        Move (Lowercase(asWord[0]) = "function") to bFunction
+        Move False to bSet
+        Move 2 to i
+        If (bFunction = False and iWords > 2) Begin
+            If (Lowercase(asWord[1]) = "set") Begin
+                Move True to bSet
+                Move 3 to i
+            End
+        End
+        // the parameters: Type [ByRef] Name ... [Returns Type]
+        Move False to bGlobal
+        Move True to bParsed
+        Move "" to sReturns
+        Move 0 to iParams
+        While (i < iWords)
+            Move (Lowercase(asWord[i])) to sType
+            If (sType = "global") Begin
+                Move True to bGlobal
+                Increment i
+            End
+            Else If (sType = "returns") Begin
+                If ((i + 1) < iWords) Begin
+                    Move asWord[i + 1] to sReturns
+                End
+                Move iWords to i
+            End
+            Else If (sType = "for" or (i + 1) >= iWords) Begin
+                Move False to bParsed
+                Move iWords to i
+            End
+            Else Begin
+                Move asWord[i] to sType
+                Move False to bByRef
+                Increment i
+                If (Lowercase(asWord[i]) = "byref") Begin
+                    Move True to bByRef
+                    Increment i
+                End
+                If (i >= iWords) Begin
+                    Move False to bParsed
+                End
+                Else Begin
+                    Move sType to asType[iParams]
+                    Move asWord[i] to asParam[iParams]
+                    Move bByRef to abByRef[iParams]
+                    Increment iParams
+                    Increment i
+                End
+            End
+        Loop
+        If (bParsed = False) Begin
+            Move 0 to iParams
+        End
+
+        Move (bGlobal = False) to bObject
+        Move (bObject and M.sClass <> "") to bCreate
+        Move "    { Published = True }" to asOut[SizeOfArray(asOut)]
+        Move ("    Procedure Test_" + M.sName) to asOut[SizeOfArray(asOut)]
+        If (bObject) Begin
+            Move "        Handle hoSubject" to asOut[SizeOfArray(asOut)]
+        End
+        For i from 0 to (iParams - 1)
+            Move ("        " + asType[i] + " " + asParam[i]) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to sResult
+        If (bFunction and sReturns <> "") Begin
+            Move (VarPrefix(Self, sReturns) + "Result") to sResult
+            Move ("        " + sReturns + " " + sResult) to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+        If (bCreate) Begin
+            Move ("        Get Create (RefClass(" + M.sClass + ")) to hoSubject") to asOut[SizeOfArray(asOut)]
+        End
+        Else If (bObject) Begin
+            Move ("        Move 0 to hoSubject   // TODO: the object that declares " + M.sName) to asOut[SizeOfArray(asOut)]
+        End
+        If (bParsed = False) Begin
+            Move "        // TODO: the declaration's parameters could not be read - add them to the call." to asOut[SizeOfArray(asOut)]
+        End
+        Else If (iParams > 0) Begin
+            Move ("        // TODO: give the parameters values, and set up what " + M.sName + " needs.") to asOut[SizeOfArray(asOut)]
+        End
+
+        // the call
+        Move "" to sArgs
+        For i from 0 to (iParams - 1)
+            If (abByRef[i]) Begin
+                Move ("(&" + asParam[i] + ")") to sLine
+            End
+            Else Begin
+                Move asParam[i] to sLine
+            End
+            Move (sArgs + " " + sLine) to sArgs
+        Loop
+        // A global function called with Get, which also takes ByRef parameters: Get Foo a (&b) to c
+        If (bFunction and bGlobal) Begin
+            Move ("        Get " + M.sName + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
+        End
+        Else If (bFunction) Begin
+            Move ("        Get " + M.sName + " of hoSubject" + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
+        End
+        Else If (bSet and iParams > 0) Begin
+            // the last parameter is the value: Set Foo of hoSubject [a b] to c
+            Move "" to sArgs
+            For i from 0 to (iParams - 2)
+                Move (sArgs + " " + asParam[i]) to sArgs
+            Loop
+            Move ("        Set " + M.sName + " of hoSubject" + sArgs + " to " + asParam[iParams - 1]) to sLine
+        End
+        Else If (bGlobal) Begin
+            Move ("        Send " + M.sName + sArgs) to sLine
+        End
+        Else Begin
+            Move ("        Send " + M.sName + " of hoSubject" + sArgs) to sLine
+        End
+        Move sLine to asOut[SizeOfArray(asOut)]
+
+        // the assert to fill in
+        Move (Lowercase(sReturns)) to sLowReturns
+        If (sResult = "") Begin
+            Move ("        Send Assert False " + '"' + M.sName + ": TODO - check what it changed" + '"') to sLine
+        End
+        Else If (sLowReturns = "integer" or sLowReturns = "short" or sLowReturns = "handle") Begin
+            Move ("        Send AssertIAreEqual 0 " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+        End
+        Else If (sLowReturns = "string") Begin
+            Move ("        Send AssertSAreEqual " + '""' + " " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+        End
+        Else If (sLowReturns = "boolean") Begin
+            Move ("        Send Assert (" + sResult + ' = True) "' + M.sName + '"   // TODO: True or False?') to sLine
+        End
+        Else If (sLowReturns = "number") Begin
+            Move ("        Send AssertNAreEqual 0 " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+        End
+        Else If (sLowReturns = "bigint") Begin
+            Move ("        Send AssertBIAreEqual 0 " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+        End
+        Else Begin
+            Move ("        Send Assert False " + '"' + M.sName + ": TODO - check " + sResult + '"') to sLine
+        End
+        Move sLine to asOut[SizeOfArray(asOut)]
+        If (bCreate) Begin
+            Move "        Send Destroy of hoSubject" to asOut[SizeOfArray(asOut)]
+        End
+        Move "    End_Procedure" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The message names a DFUnit test run called: every *.coverage.txt in sPrograms together (DFUnit's --coverage
+    // writes one per test program, beside the program), lowercase and sorted, comment lines left out. aFound gets
+    // the coverage files read, so the caller can say which they were - or that there were none.
+    Function CalledNames String sPrograms tRFSearchResult[] ByRef aFound Returns String[]
+        tRFSearchResult[] aNone
+        String[] asCalled asLines
+        String sCoverageFile sName
+        Integer i j
+
+        Move aNone to aFound
+        If (sPrograms = "") Begin
+            Function_Return asCalled
+        End
+        Move (rfFileSearch((vFolderFormat(sPrograms) + "*.coverage.txt"), DIRMODE_FILES_ONLY, False)) to aFound
+        For i from 0 to (SizeOfArray(aFound) - 1)
+            Move (vFolderFormat(sPrograms) + aFound[i].sFilename) to sCoverageFile
+            Move (rfReadEncodedFileAsStringArray(sCoverageFile)) to asLines
+            For j from 0 to (SizeOfArray(asLines) - 1)
+                Move (Lowercase(Trim(asLines[j]))) to sName
+                If (sName <> "" and Left(sName, 1) <> "#") Begin
+                    Move sName to asCalled[SizeOfArray(asCalled)]
+                End
+            Loop
+        Loop
+        Function_Return (SortArray(asCalled))
+    End_Function
+
+    // How many methods get a stub, from what the user asked for: a number, or "All". Anything else is
+    // CI_CoverageTopCount. Pure.
+    Function StubCount String sParameter Returns Integer
+        Integer iCount iDigit
+        String sRest
+
+        Move (Trim(sParameter)) to sParameter
+        If (Lowercase(sParameter) = "all") Begin
+            Function_Return 999999
+        End
+        // digits only (at most 6 of them)
+        Move sParameter to sRest
+        For iDigit from 0 to 9
+            Move (Replaces(String(iDigit), sRest, "")) to sRest
+        Loop
+        If (sParameter <> "" and sRest = "" and Length(sParameter) <= 6) Begin
+            Move sParameter to iCount
+            If (iCount > 0) Begin
+                Function_Return iCount
+            End
+        End
+        Function_Return CI_CoverageTopCount
+    End_Function
+
+    // A whole test fixture file of stubs for the methods of ONE source file: a header that says what it is, the Use
+    // line for the source file, and an Object ... is a cTestFixture holding a TestStub for each of aMethods, in their
+    // order. Two methods with the same name (a Function and a Procedure Set, or two classes in the file) would give
+    // two Test_<name> procedures in one object, which does not compile - the second gets a number. sFixture is the
+    // file's own name (the object is named after it: oX-Tests.pkg holds oX_Tests); sShown is the source file as the
+    // log shows it; sWritten when the file was written. Pure.
+    Function FixtureFile String sSourceFile String sFixture String sShown tCoverageMethod[] aMethods String sWritten Returns String[]
+        String[] asOut asStub asUsed
+        String sObject sBase sExt sProc
+        Integer i j iPos iNumber
+
+        Move (Replaces("-", Left(sFixture, (Length(sFixture) - 4)), "_")) to sObject
+        Move (RightPos("\", sSourceFile)) to iPos
+        Move (Mid(sSourceFile, Length(sSourceFile), (iPos + 1))) to sBase
+        Move "" to sExt
+        Move (RightPos(".", sBase)) to iPos
+        If (iPos > 0) Begin
+            Move (Lowercase(Mid(sBase, Length(sBase), (iPos + 1)))) to sExt
+        End
+
+        Move ("// Unit test stubs for " + sShown + ", written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
+        Move "// The methods in that file that no test calls, riskiest first. Fill in each TODO, and delete a stub that is" to asOut[1]
+        Move "// not worth a test. Then copy this file to the folder of the other test files, and Use it in the test program." to asOut[2]
+        Move '// The expected values are placeholders (0, "", True, or Send Assert False): until each is filled in, a stub passes or fails by chance.' to asOut[3]
+        If (sExt = "inc") Begin
+            Move ("// " + sBase + " is included (#Include) by another file: Use that file here.") to asOut[4]
+        End
+        Else Begin
+            Move ("Use " + sBase) to asOut[4]
+        End
+        Move "" to asOut[5]
+        Move ("Object " + sObject + " is a cTestFixture") to asOut[6]
+        For i from 0 to (SizeOfArray(aMethods) - 1)
+            Move "" to asOut[SizeOfArray(asOut)]
+            Get TestStub aMethods[i] to asStub
+            For j from 0 to (SizeOfArray(asStub) - 1)
+                If (Left(asStub[j], 18) = "    Procedure Test") Begin
+                    Move (Lowercase(asStub[j])) to sProc
+                    Move 1 to iNumber
+                    While ((SearchArray(sProc, asUsed)) <> -1)
+                        Increment iNumber
+                        Move (Lowercase(asStub[j]) + "_" + String(iNumber)) to sProc
+                    Loop
+                    Move sProc to asUsed[SizeOfArray(asUsed)]
+                    If (iNumber > 1) Begin
+                        Move (asStub[j] + "_" + String(iNumber)) to asStub[j]
+                    End
+                End
+                Move asStub[j] to asOut[SizeOfArray(asOut)]
+            Loop
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+End_Class
