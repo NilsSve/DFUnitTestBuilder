@@ -4,6 +4,8 @@
 //     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
 //                                             no window: the report (and the stubs) written, exit code 0 = done,
 //                                             1 = the workspace could not be read (BuilderBatch.pkg)
+//     DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
+//                                             no window: a DFUnit test program set up in the workspace, ready to build
 //
 // Built on the same libraries as HolidaysFuncLibDemo: RDCToolsLib's classes, RDCFlexTron's theme and About page.
 Use DFAllEnt.pkg

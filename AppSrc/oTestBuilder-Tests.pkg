@@ -251,4 +251,161 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // ---- the test program ------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure TestBuilder_TestFolder
+            Send AssertSAreEqual "C:\WS\UnitTests\" (TestFolder(oBuilder, "C:\WS"))
+            Send AssertSAreEqual "C:\WS\UnitTests\" (TestFolder(oBuilder, "C:\WS\"))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_TestProgramLines
+            String[] asUses asLines
+            String sAll
+            Move "cOrder.pkg" to asUses[0]
+            Move "Customer.dd" to asUses[1]
+            Get TestProgramLines of oBuilder "Shop" asUses "2026-12-06" to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains (Character(10) + "Define DFUNIT_ENABLE_COVERAGE for 1" + Character(10) + "Use DFUnit.pkg")) "DFUnit, recording the calls"
+            Send Assert (sAll contains (Character(10) + "Use cOrder.pkg" + Character(10) + "Use Customer.dd" + Character(10))) "the files under test, in order"
+            Send Assert (sAll contains '"Shop Unit Tests"') "the product name"
+            Send Assert (sAll contains "    Use oUnit_Tests.pkg") "the root fixture"
+            Send AssertSAreEqual "Send AutoRun of ghoTestApplication" asLines[SizeOfArray(asLines) - 1] "runs last"
+
+            Move "oOrder-Tests.pkg" to asUses[0]
+            Move "oCustomer-Tests.pkg" to asUses[1]
+            Get TestRootLines of oBuilder "Shop" asUses "2026-12-06" to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains "Object oWorkspace_Tests is a cTestFixture") "the root fixture object"
+            Send Assert (sAll contains ("    Use oOrder-Tests.pkg" + Character(10) + "    Use oCustomer-Tests.pkg")) "a Use line per test file"
+            Send AssertSAreEqual "End_Object" asLines[SizeOfArray(asLines) - 1]
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_JsonIndented
+            String sLF
+            Move (Character(10)) to sLF
+            Send AssertSAreEqual ('{' + sLF + '    "a": [' + sLF + '        1,' + sLF + '        "x,{y}:\"z"' + sLF + '    ],' + sLF + '    "b": {},' + sLF + '    "c": []' + sLF + '}' + sLF) ;
+                (JsonIndented(oBuilder, '{"a":[1,"x,{y}:\"z"],"b":{},"c":[]}')) "commas, braces and colons in a string are text"
+        End_Procedure
+
+        // The .sws: the three entries added, everything else kept, in its order; nothing added twice.
+        {Published = True}
+        Procedure TestBuilder_SwsWithTestProgram
+            String sIn sOut sAgain sError sLow
+            Move '{ "df": 26.0, "description": "Shop", "dependencies": [ "DataFlex-dev/Web UI FlexTron#1.0.56" ], ' to sIn
+            Move (sIn + '"paths": { "appSrc": "AppSrc", "programs": "Programs" }, "projects": [ "Shop.src" ] }') to sIn
+            Get SwsWithTestProgram of oBuilder sIn (&sError) to sOut
+            Send AssertSAreEqual "" sError
+            Move (Lowercase(Replaces(" ", Replaces(Character(10), Replaces(Character(13), sOut, ""), ""), ""))) to sLow
+            Send Assert (sOut contains '"DataFlex-dev/Web UI FlexTron#1.0.56"') "a slash is not escaped"
+            Send Assert (sLow contains '"source":"https://github.com/nilssve/library-dfunit.git"') "the DFUnit library"
+            Send Assert (sLow contains '"version":"0.1.3"') "its release"
+            Send Assert (sLow contains '"appsrc":["appsrc","unittests"]') "AppSrc kept, the test folder added"
+            Send Assert (sLow contains '"programs":"programs"') "another path kept"
+            Send Assert (sLow contains '"shop.src",{"name":"unittests.src","testproject":true}') "the test program, a test project"
+            Send Assert (sLow contains '"description":"shop"') "another member kept"
+            Send Assert (Pos('"df"', sLow) < Pos('"dependencies"', sLow)) "the members keep their order"
+
+            Get SwsWithTestProgram of oBuilder sOut (&sError) to sAgain
+            Send AssertSAreEqual sOut sAgain "a second time adds nothing"
+
+            // the layout the Studio writes: 4 spaces a level, LF line ends
+            Send Assert (sOut contains (Character(10) + '    "df": 26.0,' + Character(10))) "a member a line, 4 spaces in"
+            Send Assert (sOut contains (Character(10) + '            "version": "0.1.3"' + Character(10))) "3 levels in"
+            Send AssertFalse (sOut contains Character(13)) "LF only"
+
+            // a minimal file: all three added, AppSrc named with the test folder
+            Get SwsWithTestProgram of oBuilder '{ "df": 26.0 }' (&sError) to sOut
+            Move (Lowercase(Replaces(" ", Replaces(Character(10), Replaces(Character(13), sOut, ""), ""), ""))) to sLow
+            Send Assert (sLow contains "library-dfunit") "the DFUnit library"
+            Send Assert (sLow contains '"appsrc":["appsrc","unittests"]') "the source folders"
+            Send Assert (sLow contains '"name":"unittests.src"') "the test program"
+
+            // not JSON: nothing, and why
+            Get SwsWithTestProgram of oBuilder "[WorkspacePaths]" (&sError) to sOut
+            Send AssertSAreEqual "" sOut
+            Send Assert (sError contains "not a DataFlex 26 workspace file") "says why"
+        End_Procedure
+
+        // A whole set-up on a DataFlex 26 workspace: the files, the backup, and the workspace read again with the
+        // test folder; a second set-up is refused. An INI workspace is refused.
+        {Published = True}
+        Procedure TestBuilder_SetUpTestProgram
+            String sRoot sSws sOriginal sAll
+            String[] asLines asLog
+            tBuilderWorkspace WS
+            tBuilderResult R
+            Integer iResult
+            Boolean bOk
+
+            Move (_Root(Self) + "SetUp\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move (sRoot + "Shop26.sws") to sSws
+            Move '{ "df": 26.0, "projects": [ "Shop.src" ] }' to asLines[0]
+            Send _WriteFile sSws asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Move (rfReadEncodedFileAsString(sSws)) to sOriginal
+
+            Get ReadWorkspace of oBuilder sSws to WS
+            Get Analyze of oBuilder WS to R
+            Get SetUpTestProgram of oBuilder R 20 (&asLog) to iResult
+            Send AssertIAreEqual CI_BuilderSetUpDone iResult (StrJoinFromArray(asLog, " | "))
+            Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests.src")) "the test program"
+            Send Assert (vFilePathExists(sRoot + "UnitTests\oUnit_Tests.pkg")) "the root fixture"
+            Send Assert (vFilePathExists(sRoot + "UnitTests\oOrder-Tests.pkg")) "the stubs"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\oUnit_Tests.pkg"), Character(10))) to sAll
+            Send Assert (sAll contains "    Use oOrder-Tests.pkg") "the stubs' Use line"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.src"), Character(10))) to sAll
+            Send Assert (sAll contains (Character(10) + "Use cOrder.pkg")) "the file under test"
+            Send AssertSAreEqual sOriginal (rfReadEncodedFileAsString(sSws + ".bak")) "the backup is the old file"
+            Move (rfReadEncodedFileAsString(sSws)) to sAll
+            Send Assert (Lowercase(sAll) contains "library-dfunit") "the new .sws names DFUnit"
+
+            // read again: the test folder is a source folder, and the program found there
+            Get ReadWorkspace of oBuilder sSws to WS
+            Send AssertSAreEqual "" WS.sError
+            Send Assert (SearchArray((sRoot + "UnitTests\"), WS.asSourceFolders) <> -1) "the test folder is a source folder"
+            Get Analyze of oBuilder WS to R
+            Send AssertSAreEqual (sRoot + "UnitTests\UnitTests.src") (ExistingTestProgram(oBuilder, R)) "the program is found"
+            Send AssertIAreEqual 2 (SizeOfArray(R.aRisk)) "Total and Recalc: the stub file is a test, not code under test"
+
+            // a second set-up is refused, and writes nothing
+            Move (ResizeArray(asLog, 0)) to asLog
+            Get SetUpTestProgram of oBuilder R 20 (&asLog) to iResult
+            Send AssertIAreEqual CI_BuilderSetUpRefused iResult
+            Send Assert (asLog[0] contains "has a test program already") "says why"
+            Send AssertFalse (vFilePathExists(sSws + ".bak2")) "no second backup"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_SetUpRefusesAnIniWorkspace
+            String sRoot
+            String[] asLines asLog
+            tBuilderWorkspace WS
+            tBuilderResult R
+            Integer iResult
+            Boolean bOk
+
+            Move (_Root(Self) + "SetUpIni\") to sRoot
+            Move "[WorkspacePaths]" to asLines[0]
+            Move "ConfigFile=.\Programs\Config.ws" to asLines[1]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Move "[Workspace]" to asLines[0]
+            Move "Home=..\" to asLines[1]
+            Move "AppSrcPath=.\AppSrc" to asLines[2]
+            Send _WriteFile (sRoot + "Programs\Config.ws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to R
+            Get SetUpTestProgram of oBuilder R 20 (&asLog) to iResult
+            Send AssertIAreEqual CI_BuilderSetUpRefused iResult
+            Send Assert (asLog[0] contains "DataFlex 26 workspace only") "says why"
+            Send AssertFalse (vFilePathExists(sRoot + "UnitTests")) "nothing written"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
     End_Object

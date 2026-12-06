@@ -8,6 +8,10 @@
 //
 // The source files are never changed: the report and the stubs go to the workspace's DFUnitTestBuilder folder
 // (StubFolder) unless told otherwise. Each run replaces the last one's files there; those go to the Recycle Bin.
+//
+// SetUpTestProgram gives a workspace without a DFUnit test program one, ready to build: UnitTests.src, its root
+// fixture and the stubs in a folder of their own (<workspace>\UnitTests\, never cleared), and the .sws changed to
+// name the DFUnit library, that folder and the program - the old .sws kept beside it as a backup.
 
 Use VDFBase.pkg
 Use vWin32fh.pkg             // vFolderFormat, vFilePathExists
@@ -15,12 +19,27 @@ Use RefactorFileIO.pkg       // rfFileSearch, rfDirectoryCreateEx - DFSourceRead
 Use cEncodingHelpers.pkg     // rfReadEncodedFileAsStringArray, rfWriteEncodedFileFromStringArray - DFSourceReader
 Use SwsFileReader.pkg        // rfReadSwsJsonFile, rfCanonicalPath - DFSourceReader
 Use cTestCoverage.pkg
+Use cJsonObject.pkg
 
 // The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
 // business processes, include files, web objects and report views.
 Define CS_BuilderSourceTypes for "src,pkg,vw,dg,sl,dd,bp,inc,wo,rv"
 Define CS_BuilderReportFile  for "TestCoverageReport.txt"
 Define CS_BuilderFolder      for "DFUnitTestBuilder"
+
+// The test program SetUpTestProgram writes, and the DFUnit library it adds to the workspace: the release this
+// program is built with.
+Define CS_BuilderTestFolder    for "UnitTests"
+Define CS_BuilderTestProgram   for "UnitTests.src"
+Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
+Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
+Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
+Define CS_BuilderDFUnitVersion for "0.1.3"
+
+// What SetUpTestProgram did
+Define CI_BuilderSetUpDone    for 0
+Define CI_BuilderSetUpRefused for 1     // nothing written: the log says why (a test program there already, ...)
+Define CI_BuilderSetUpFailed  for 2     // a file could not be written
 #IFNDEF vFOF_NOERRORUI
 Define vFOF_NOERRORUI for |CI$0400
 #ENDIF
@@ -606,6 +625,565 @@ Class cTestBuilder is a cObject
             Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
         End
         Function_Return True
+    End_Function
+
+    // ---- The test program --------------------------------------------------------------------------------------
+
+    // Where SetUpTestProgram writes the test program and its test files: <workspace home>\UnitTests\ - made once,
+    // never cleared. Pure.
+    Function TestFolder String sHome Returns String
+        Function_Return (vFolderFormat(sHome) + CS_BuilderTestFolder + "\")
+    End_Function
+
+    // The workspace's DFUnit test program: the first program (.src) read that makes a cDFUnitTestApplication; ""
+    // when there is none.
+    Function ExistingTestProgram tBuilderResult R Returns String
+        String[] asCode
+        Integer i j
+
+        For i from 0 to (SizeOfArray(R.asFiles) - 1)
+            If (Lowercase(Right(R.asFiles[i], 4)) = ".src") Begin
+                Move (rfReadEncodedFileAsStringArray(R.asFiles[i])) to asCode
+                For j from 0 to (SizeOfArray(asCode) - 1)
+                    If ((Lowercase(asCode[j]) contains "cdfunittestapplication") and Left(Trim(asCode[j]), 2) <> "//") Begin
+                        Function_Return R.asFiles[i]
+                    End
+                Loop
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The files the iTop riskiest methods are in, as a Use line names them (the file name), each once, in the order
+    // of their riskiest method. An include file (.inc) is left out: the file that includes it is the one to Use. Pure.
+    Function FilesUnderTest tBuilderResult R Integer iTop Returns String[]
+        String[] asUses asLow
+        String sBase
+        Integer i
+
+        Get TopCount R iTop to iTop
+        For i from 0 to (iTop - 1)
+            Move (Mid(R.aRisk[i].sFile, Length(R.aRisk[i].sFile), (RightPos("\", R.aRisk[i].sFile) + 1))) to sBase
+            If (Lowercase(Right(sBase, 4)) <> ".inc" and SearchArray(Lowercase(sBase), asLow) = -1) Begin
+                Move sBase to asUses[SizeOfArray(asUses)]
+                Move (Lowercase(sBase)) to asLow[SizeOfArray(asLow)]
+            End
+        Loop
+        Function_Return asUses
+    End_Function
+
+    // The test program, UnitTests.src: DFUnit, recording the methods the tests call (--coverage), the files under
+    // test (asUses), and the root fixture. sName is the workspace's name, sWritten the date. Pure.
+    Function TestProgramLines String sName String[] asUses String sWritten Returns String[]
+        String[] asOut
+        Integer i
+
+        Move ("// UnitTests.src - the unit-test program of " + sName + ", written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move "// Running it, from the Programs folder:" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe                    the test-runner window" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe -c                 unattended: the results on the console, then exit 0 (all passed)" to asOut[SizeOfArray(asOut)]
+        Move "//                                        or -1 (a test failed)" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe -c -o result.xml   the same, plus JUnit XML for a build server" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+        Move "//                                        also the methods the tests called: DFUnitTestBuilder reads them" to asOut[SizeOfArray(asOut)]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move ("// A new test file: put it in this folder, and add a Use line for it to " + CS_BuilderTestRoot + ". A new file under test:") to asOut[SizeOfArray(asOut)]
+        Move "// add a Use line for it below." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// The tests record which methods they call (--coverage)" to asOut[SizeOfArray(asOut)]
+        Move "Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
+        Move "Use DFUnit.pkg" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// The code under test" to asOut[SizeOfArray(asOut)]
+        For i from 0 to (SizeOfArray(asUses) - 1)
+            Move ("Use " + asUses[i]) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Object oApplication is a cApplication" to asOut[SizeOfArray(asOut)]
+        Move ('    Set psProduct to "' + sName + ' Unit Tests"') to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Object oTestApplication is a cDFUnitTestApplication" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    // Every test fixture hangs off this one file." to asOut[SizeOfArray(asOut)]
+        Move ("    Use " + CS_BuilderTestRoot) to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// Reads the command line, then shows the test-runner window or runs the tests on the console and exits." to asOut[SizeOfArray(asOut)]
+        Move "Send AutoRun of ghoTestApplication" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The root fixture, oUnit_Tests.pkg: a Use line for each test file (asFixtures). Pure.
+    Function TestRootLines String sName String[] asFixtures String sWritten Returns String[]
+        String[] asOut
+        Integer i
+
+        Move ("// " + CS_BuilderTestRoot + " - the root fixture of " + sName + "'s unit tests, written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move "// One Use line per test file in this folder. Setup and TearDown here run around every test of every fixture" to asOut[SizeOfArray(asOut)]
+        Move "// below, so state that must be reset between tests belongs here." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Use DFUnit\Fixturing\Fixture.pkg" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Object oWorkspace_Tests is a cTestFixture" to asOut[SizeOfArray(asOut)]
+        Move ('    Set psTestFixtureName to "' + sName + '"') to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    Procedure Setup" to asOut[SizeOfArray(asOut)]
+        Move "    End_Procedure" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    Procedure TearDown" to asOut[SizeOfArray(asOut)]
+        Move "    End_Procedure" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    // *** Test files below - one Use line per test file: ***" to asOut[SizeOfArray(asOut)]
+        For i from 0 to (SizeOfArray(asFixtures) - 1)
+            Move ("    Use " + asFixtures[i]) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // ---- The workspace file (.sws, JSON) -----------------------------------------------------------------------
+
+    // JSON text without spaces (jpWhitespace_Plain), laid out as the Studio writes a .sws: a member or an element a
+    // line, 4 spaces a level, "name": value; an empty {} or [] stays as it is. Lines end in LF, the last one too. Pure.
+    Function JsonIndented String sJson Returns String
+        String sOut sChar sNext
+        Integer i iLen iLevel
+        Boolean bInString bEscaped
+
+        Move "" to sOut
+        Move 0 to iLevel
+        Move False to bInString
+        Move False to bEscaped
+        Move (Length(sJson)) to iLen
+        Move 1 to i
+        While (i <= iLen)
+            Move (Mid(sJson, 1, i)) to sChar
+            If (bInString) Begin
+                Move (sOut + sChar) to sOut
+                If (bEscaped) Begin
+                    Move False to bEscaped
+                End
+                Else If (sChar = "\") Begin
+                    Move True to bEscaped
+                End
+                Else If (sChar = '"') Begin
+                    Move False to bInString
+                End
+            End
+            Else If (sChar = '"') Begin
+                Move True to bInString
+                Move (sOut + sChar) to sOut
+            End
+            Else If (sChar = "{" or sChar = "[") Begin
+                Move (Mid(sJson, 1, (i + 1))) to sNext
+                If ((sChar = "{" and sNext = "}") or (sChar = "[" and sNext = "]")) Begin
+                    Move (sOut + sChar + sNext) to sOut
+                    Increment i
+                End
+                Else Begin
+                    Increment iLevel
+                    Move (sOut + sChar + Character(10) + Repeat(" ", (iLevel * 4))) to sOut
+                End
+            End
+            Else If (sChar = "}" or sChar = "]") Begin
+                Decrement iLevel
+                Move (sOut + Character(10) + Repeat(" ", (iLevel * 4)) + sChar) to sOut
+            End
+            Else If (sChar = ",") Begin
+                Move (sOut + "," + Character(10) + Repeat(" ", (iLevel * 4))) to sOut
+            End
+            Else If (sChar = ":") Begin
+                Move (sOut + ": ") to sOut
+            End
+            Else If (sChar <> " " and sChar <> Character(9) and sChar <> Character(10) and sChar <> Character(13)) Begin
+                Move (sOut + sChar) to sOut
+            End
+            Increment i
+        Loop
+        Function_Return (sOut + Character(10))
+    End_Function
+
+    // A new JSON array of hoItem's elements - or of hoItem itself, when it is a single value (a path may be given
+    // either way); empty when hoItem is 0. The caller destroys it.
+    { Visibility=Private }
+    Function JsonArrayOf Handle hoItem Returns Handle
+        Handle hoArray hoElement
+        Integer i iType
+
+        Get Create (RefClass(cJsonObject)) to hoArray
+        Send InitializeJsonType of hoArray jsonTypeArray
+        If (hoItem <> 0) Begin
+            Get JsonType of hoItem to iType
+            If (iType = jsonTypeArray) Begin
+                For i from 0 to (MemberCount(hoItem) - 1)
+                    Get MemberByIndex of hoItem i to hoElement
+                    Send AddMember of hoArray hoElement
+                    Send Destroy of hoElement
+                Loop
+            End
+            Else If (iType <> jsonTypeNull) Begin
+                Send AddMember of hoArray hoItem
+            End
+        End
+        Function_Return hoArray
+    End_Function
+
+    // Whether an element of a JSON array, as JSON text, contains sLowText (lowercase). Pure.
+    { Visibility=Private }
+    Function JsonArrayHas Handle hoArray String sLowText Returns Boolean
+        Handle hoElement
+        String sText
+        Integer i
+
+        For i from 0 to (MemberCount(hoArray) - 1)
+            Get MemberByIndex of hoArray i to hoElement
+            Get Stringify of hoElement to sText
+            Send Destroy of hoElement
+            If (Lowercase(sText) contains sLowText) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The dependencies, with the DFUnit library added when it is not there (by its repository or its .sws name).
+    { Visibility=Private }
+    Function JsonDependencies Handle hoItem Returns Handle
+        Handle hoArray hoDep
+
+        Get JsonArrayOf hoItem to hoArray
+        If (JsonArrayHas(Self, hoArray, "library-dfunit") = False and JsonArrayHas(Self, hoArray, "dfunit-library") = False) Begin
+            Get Create (RefClass(cJsonObject)) to hoDep
+            Send InitializeJsonType of hoDep jsonTypeObject
+            Send SetMemberValue of hoDep "source"  jsonTypeString CS_BuilderDFUnitSource
+            Send SetMemberValue of hoDep "sws"     jsonTypeString CS_BuilderDFUnitSws
+            Send SetMemberValue of hoDep "version" jsonTypeString CS_BuilderDFUnitVersion
+            Send AddMember of hoArray hoDep
+            Send Destroy of hoDep
+        End
+        Function_Return hoArray
+    End_Function
+
+    // The source folders (appSrc), with the test folder added when it is not there. None named means AppSrc, the
+    // default, which has to be named once another folder is.
+    { Visibility=Private }
+    Function JsonAppSrc Handle hoItem Returns Handle
+        Handle hoArray hoElement
+        String sPath
+        Integer i
+        Boolean bFound
+
+        Get JsonArrayOf hoItem to hoArray
+        If (MemberCount(hoArray) = 0) Begin
+            Send AddMemberValue of hoArray jsonTypeString "AppSrc"
+        End
+        Move False to bFound
+        For i from 0 to (MemberCount(hoArray) - 1)
+            Get MemberByIndex of hoArray i to hoElement
+            If (JsonType(hoElement) = jsonTypeString) Begin
+                Get JsonValue of hoElement to sPath
+                Move (Lowercase(Trim(Replaces("/", sPath, "\")))) to sPath
+                If (Left(sPath, 2) = ".\") Begin
+                    Move (Mid(sPath, Length(sPath), 3)) to sPath
+                End
+                If (Right(sPath, 1) = "\") Begin
+                    Move (Left(sPath, (Length(sPath) - 1))) to sPath
+                End
+                If (sPath = Lowercase(CS_BuilderTestFolder)) Begin
+                    Move True to bFound
+                End
+            End
+            Send Destroy of hoElement
+        Loop
+        If (bFound = False) Begin
+            Send AddMemberValue of hoArray jsonTypeString CS_BuilderTestFolder
+        End
+        Function_Return hoArray
+    End_Function
+
+    // The paths object, its members kept in their order, with appSrc as JsonAppSrc makes it.
+    { Visibility=Private }
+    Function JsonPaths Handle hoItem Returns Handle
+        Handle hoPaths hoMember hoAppSrc
+        String sMember
+        Integer i
+        Boolean bAppSrc
+
+        Get Create (RefClass(cJsonObject)) to hoPaths
+        Send InitializeJsonType of hoPaths jsonTypeObject
+        Move False to bAppSrc
+        If (hoItem <> 0) Begin
+            If (JsonType(hoItem) = jsonTypeObject) Begin
+                For i from 0 to (MemberCount(hoItem) - 1)
+                    Get MemberNameByIndex of hoItem i to sMember
+                    Get Member of hoItem sMember to hoMember
+                    If (sMember = "appSrc") Begin
+                        Get JsonAppSrc hoMember to hoAppSrc
+                        Send SetMember of hoPaths sMember hoAppSrc
+                        Send Destroy of hoAppSrc
+                        Move True to bAppSrc
+                    End
+                    Else Begin
+                        Send SetMember of hoPaths sMember hoMember
+                    End
+                    Send Destroy of hoMember
+                Loop
+            End
+        End
+        If (bAppSrc = False) Begin
+            Get JsonAppSrc 0 to hoAppSrc
+            Send SetMember of hoPaths "appSrc" hoAppSrc
+            Send Destroy of hoAppSrc
+        End
+        Function_Return hoPaths
+    End_Function
+
+    // The projects, with the test program added as a test project when it is not there.
+    { Visibility=Private }
+    Function JsonProjects Handle hoItem Returns Handle
+        Handle hoArray hoProject
+
+        Get JsonArrayOf hoItem to hoArray
+        If (JsonArrayHas(Self, hoArray, ('"' + Lowercase(CS_BuilderTestProgram) + '"')) = False) Begin
+            Get Create (RefClass(cJsonObject)) to hoProject
+            Send InitializeJsonType of hoProject jsonTypeObject
+            Send SetMemberValue of hoProject "name"        jsonTypeString CS_BuilderTestProgram
+            Send SetMemberValue of hoProject "testProject" jsonTypeBoolean True
+            Send AddMember of hoArray hoProject
+            Send Destroy of hoProject
+        End
+        Function_Return hoArray
+    End_Function
+
+    // A DataFlex 26 workspace file's JSON, with what the test program needs: the DFUnit library among the
+    // dependencies, the test folder among the source folders, and UnitTests.src among the projects - as a test
+    // project. What is there is kept, in its order; what is there already is not added twice. Returns "" - and
+    // sError says why - when sJson is no JSON object. Pure.
+    Function SwsWithTestProgram String sJson String ByRef sError Returns String
+        Handle hoJson hoNew hoItem hoChanged
+        String sMember sOut
+        Integer i
+        Boolean bOk bDeps bPaths bProjects
+
+        Move "" to sError
+        Get Create (RefClass(cJsonObject)) to hoJson
+        Get ParseString of hoJson sJson to bOk
+        If (bOk) Begin
+            Move (JsonType(hoJson) = jsonTypeObject) to bOk
+        End
+        If (bOk = False) Begin
+            Send Destroy of hoJson
+            Move "The workspace file is not a DataFlex 26 workspace file (JSON), so it was not changed." to sError
+            Function_Return ""
+        End
+
+        Get Create (RefClass(cJsonObject)) to hoNew
+        Send InitializeJsonType of hoNew jsonTypeObject
+        Move False to bDeps
+        Move False to bPaths
+        Move False to bProjects
+        For i from 0 to (MemberCount(hoJson) - 1)
+            Get MemberNameByIndex of hoJson i to sMember
+            Get Member of hoJson sMember to hoItem
+            Move 0 to hoChanged
+            If (sMember = "dependencies") Begin
+                Get JsonDependencies hoItem to hoChanged
+                Move True to bDeps
+            End
+            Else If (sMember = "paths") Begin
+                Get JsonPaths hoItem to hoChanged
+                Move True to bPaths
+            End
+            Else If (sMember = "projects") Begin
+                Get JsonProjects hoItem to hoChanged
+                Move True to bProjects
+            End
+            If (hoChanged <> 0) Begin
+                Send SetMember of hoNew sMember hoChanged
+                Send Destroy of hoChanged
+            End
+            Else Begin
+                Send SetMember of hoNew sMember hoItem
+            End
+            Send Destroy of hoItem
+        Loop
+        If (bDeps = False) Begin
+            Get JsonDependencies 0 to hoChanged
+            Send SetMember of hoNew "dependencies" hoChanged
+            Send Destroy of hoChanged
+        End
+        If (bPaths = False) Begin
+            Get JsonPaths 0 to hoChanged
+            Send SetMember of hoNew "paths" hoChanged
+            Send Destroy of hoChanged
+        End
+        If (bProjects = False) Begin
+            Get JsonProjects 0 to hoChanged
+            Send SetMember of hoNew "projects" hoChanged
+            Send Destroy of hoChanged
+        End
+
+        Set pbEscapeForwardSlash of hoNew to False   // "DataFlex-dev/Web UI#1.0" stays as written
+        Set peWhiteSpace of hoNew to jpWhitespace_Plain
+        Get Stringify of hoNew to sOut
+        Send Destroy of hoNew
+        Send Destroy of hoJson
+        Function_Return (JsonIndented(Self, sOut))
+    End_Function
+
+    // A file's bytes, as they are; none when it cannot be read.
+    { Visibility=Private }
+    Function ReadBytes String sFile Returns UChar[]
+        UChar[] ucData
+        Integer iCh
+
+        If (vFilePathExists(sFile) = False) Begin
+            Function_Return ucData
+        End
+        Move (Seq_New_Channel()) to iCh
+        If (iCh < 0) Begin
+            Function_Return ucData
+        End
+        Direct_Input channel iCh ("binary:" + sFile)
+        Read_Block channel iCh ucData -1
+        Close_Input channel iCh
+        Send Seq_Release_Channel iCh
+        Function_Return ucData
+    End_Function
+
+    // Bytes to a file, as they are; False when it could not be written.
+    { Visibility=Private }
+    Function WriteBytes String sFile UChar[] ucData Returns Boolean
+        Integer iCh
+
+        Move (Seq_New_Channel()) to iCh
+        If (iCh < 0) Begin
+            Function_Return False
+        End
+        Direct_Output channel iCh ("binary:" + sFile)
+        If (SeqEof) Begin
+            Send Seq_Release_Channel iCh
+            Function_Return False
+        End
+        Write channel iCh ucData
+        Close_Output channel iCh
+        Send Seq_Release_Channel iCh
+        Function_Return (vFilePathExists(sFile))
+    End_Function
+
+    // The backup's name: <workspace>.sws.bak, or .bak2, .bak3 ... when that is taken. Never an existing file.
+    { Visibility=Private }
+    Function BackupName String sSwsFile Returns String
+        String sBackup
+        Integer iNumber
+
+        Move (sSwsFile + ".bak") to sBackup
+        Move 1 to iNumber
+        While (vFilePathExists(sBackup))
+            Increment iNumber
+            Move (sSwsFile + ".bak" + String(iNumber)) to sBackup
+        Loop
+        Function_Return sBackup
+    End_Function
+
+    // The workspace gets a DFUnit test program, ready to build: in TestFolder - made here - UnitTests.src, its root
+    // fixture and the test stubs for the iTop riskiest methods; and the .sws names the DFUnit library, that folder
+    // and the program (SwsWithTestProgram), the old .sws kept beside it (BackupName). Only for a DataFlex 26
+    // workspace without a test program and without that folder: else nothing is written, and the log says why.
+    // asLog gets a line per step, in plain words. Returns CI_BuilderSetUpDone, -Refused or -Failed.
+    Function SetUpTestProgram tBuilderResult R Integer iTop String[] ByRef asLog Returns Integer
+        tSwsFile Sws
+        tRFSearchResult[] aFound
+        String[] asFixtures asLines
+        String sFolder sExisting sWritten sJson sNew sError sBackup
+        UChar[] ucOld
+        Integer i iStubs
+        Boolean bOk
+        DateTime dtNow
+
+        If (R.WS.sError <> "") Begin
+            Move R.WS.sError to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpRefused
+        End
+        Move (rfReadSwsJsonFile(R.WS.sSwsFile)) to Sws
+        If (Sws.sDfVersion = "") Begin
+            Move ("A test program is set up in a DataFlex 26 workspace only (a .sws file in JSON), and " + R.WS.sSwsFile + " is of an earlier release.") to asLog[SizeOfArray(asLog)]
+            Move "Write test stubs instead, and add DFUnit's test program to the workspace by hand (SetupUnitTests.bat in DFUnit)." to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpRefused
+        End
+        Get ExistingTestProgram R to sExisting
+        If (sExisting <> "") Begin
+            Move ("The workspace has a test program already: " + ShownPath(phoCoverage(Self), sExisting, R.WS.sHome) + ".") to asLog[SizeOfArray(asLog)]
+            Move "Write test stubs instead, and copy the ones you want to the folder of its test files." to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpRefused
+        End
+        Get TestFolder R.WS.sHome to sFolder
+        If (vFilePathExists(Left(sFolder, (Length(sFolder) - 1)))) Begin
+            Move ("The folder " + sFolder + " is there already, and the test program would be written into it: nothing was set up.") to asLog[SizeOfArray(asLog)]
+            Move "Rename or remove that folder first." to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpRefused
+        End
+
+        // The folder, the stubs, the root fixture and the program
+        Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+        If (bOk = False) Begin
+            Move ("The folder " + sFolder + " could not be made, so nothing was set up.") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Move ("Written to " + sFolder + ":") to asLog[SizeOfArray(asLog)]
+        Move (CurrentDateTime()) to dtNow
+        Move (String(DateGetYear(dtNow)) + "-" + Right(("0" + String(DateGetMonth(dtNow))), 2) + "-" + Right(("0" + String(DateGetDay(dtNow))), 2)) to sWritten
+        Get WriteStubs R iTop sFolder (&asLog) to iStubs
+        Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For i from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[i].sFilename to asFixtures[SizeOfArray(asFixtures)]
+        Loop
+        Move (SortArray(asFixtures)) to asFixtures
+
+        Get TestRootLines R.WS.sName asFixtures sWritten to asLines
+        Get WriteLines (sFolder + CS_BuilderTestRoot) asLines to bOk
+        If (bOk = False) Begin
+            Move ("  " + sFolder + CS_BuilderTestRoot + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Move ("  " + Pad(CS_BuilderTestRoot, 40) + "the root fixture: a Use line for each test file") to asLog[SizeOfArray(asLog)]
+        Get TestProgramLines R.WS.sName (FilesUnderTest(Self, R, iTop)) sWritten to asLines
+        Get WriteLines (sFolder + CS_BuilderTestProgram) asLines to bOk
+        If (bOk = False) Begin
+            Move ("  " + sFolder + CS_BuilderTestProgram + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Move ("  " + Pad(CS_BuilderTestProgram, 40) + "the test program") to asLog[SizeOfArray(asLog)]
+        Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
+
+        // The workspace file: the backup first, then the new one
+        Get ReadBytes R.WS.sSwsFile to ucOld
+        Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
+        Get SwsWithTestProgram sJson (&sError) to sNew
+        If (sError <> "") Begin
+            Move sError to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Get BackupName R.WS.sSwsFile to sBackup
+        Get WriteBytes sBackup ucOld to bOk
+        If (bOk = False) Begin
+            Move ("The backup " + sBackup + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Get WriteBytes R.WS.sSwsFile (rfStringToUtf8Bytes(sNew)) to bOk
+        If (bOk = False) Begin
+            Move ("The workspace file " + R.WS.sSwsFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Move ("The workspace file now names the DFUnit library, the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+        Move "Next: if the workspace is open in the Studio, close it and open it again - the Studio then fetches DFUnit." to asLog[SizeOfArray(asLog)]
+        Move ("Compile " + CS_BuilderTestProgram + ", and fill in each TODO of the stubs.") to asLog[SizeOfArray(asLog)]
+        Function_Return CI_BuilderSetUpDone
     End_Function
 
 End_Class

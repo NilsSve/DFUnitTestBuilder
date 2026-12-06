@@ -1,15 +1,20 @@
 // BuilderBatch.pkg - DFUnitTestBuilder without its window, for a build server or a script:
 //
 //     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
+//     DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
 //
-// It writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
+// With /program it sets up a DFUnit test program for the workspace instead, ready to build: in <workspace>\UnitTests\,
+// with the stubs for the N riskiest methods (20 when /stubs does not say), and named in the workspace file - the old
+// one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). Exit code 4: not set up, the console says why.
+//
+// Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
 // into the /out folder, or else into <workspace>\DFUnitTestBuilder\. What it did is written to
 // the console it was started from. No window opens and no message box can show. In <workspace>\DFUnitTestBuilder\ the
 // last run's files go to the Recycle Bin first; in an /out folder files of the same name are replaced, and others
 // are left alone.
 //
 // The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written,
-// 3 = the command line is wrong.
+// 3 = the command line is wrong, 4 = the test program was not set up (/program).
 //
 // The program asks BuilderIsBatch before it builds any window, and BuilderRunBatch never returns: it ends the
 // process with the exit code.
@@ -99,7 +104,7 @@ Procedure BuilderRunBatch Global
     String sArg sSws sOut sStubs
     Handle hoBuilder
     Integer i iTop iCode
-    Boolean bStubs bOk bOwnFolder
+    Boolean bStubs bOk bOwnFolder bProgram
     tBuilderWorkspace WS
     tBuilderResult R
 
@@ -109,9 +114,14 @@ Procedure BuilderRunBatch Global
     Move "" to sOut
     Move "" to sStubs
     Move False to bStubs
+    Move False to bProgram
     Move "" to sArg
     For i from 0 to (SizeOfArray(asArgs) - 1)
         If (Lowercase(asArgs[i]) = CS_BuilderBatchFlag) Begin
+            Move "" to sArg
+        End
+        Else If (Lowercase(asArgs[i]) = "/program") Begin
+            Move True to bProgram
             Move "" to sArg
         End
         Else If (Lowercase(asArgs[i]) = "/stubs" or Lowercase(asArgs[i]) = "/out") Begin
@@ -136,6 +146,7 @@ Procedure BuilderRunBatch Global
     If (sSws = "" or (bStubs and sStubs = "")) Begin
         Send BuilderConsoleLine "DFUnitTestBuilder - which methods to unit test first, and test stubs for them."
         Send BuilderConsoleLine "Use: DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]"
+        Send BuilderConsoleLine " or: DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]   (a test program, ready to build)"
         Send BuilderExit 3
     End
 
@@ -156,6 +167,13 @@ Procedure BuilderRunBatch Global
         Else Begin
             Move (Integer(sStubs)) to iTop
         End
+    End
+    If (bProgram) Begin
+        Get SetUpTestProgram of hoBuilder R iTop (&asLog) to iCode
+        For i from 0 to (SizeOfArray(asLog) - 1)
+            Send BuilderConsoleLine asLog[i]
+        Loop
+        Send BuilderExit (If((iCode = CI_BuilderSetUpDone), 0, If((iCode = CI_BuilderSetUpRefused), 4, 2)))
     End
     Move (sOut = "") to bOwnFolder
     If (bOwnFolder) Begin

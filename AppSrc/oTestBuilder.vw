@@ -4,7 +4,9 @@
 // Analyze reads the workspace and shows the report below; nothing is written. Write test stubs writes the report
 // and the stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin
 // first - and changes no source file; the folder shows under the buttons, and Open shows it in Explorer. The combo says how many of the
-// riskiest methods are named first in the report and get a stub. The last workspace is remembered.
+// riskiest methods are named first in the report and get a stub. Set up test program gives a workspace without a
+// DFUnit test program one, ready to build, after a Yes: it changes the workspace file. The last workspace is
+// remembered.
 Use cRDCView.pkg
 Use cRDCForm.pkg
 Use cRDCButton.pkg
@@ -110,6 +112,46 @@ Object oTestBuilder is a cRDCView
         Send FTInfoBox (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder) "Write test stubs"
     End_Procedure
 
+    // A DFUnit test program for the workspace, ready to build (cTestBuilder's SetUpTestProgram), after a Yes: it
+    // changes the workspace file.
+    Procedure SetUpTestProgram
+        tBuilderResult R
+        String[] asLog
+        String sSws sFolder sCRLF
+        Integer iResult iAnswer
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Get Value of oWorkspace_fm to sSws
+        If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
+            If (AnalyzeWorkspace(Self) = False) Begin
+                Procedure_Return
+            End
+        End
+        Get pResult to R
+        If (R.WS.sError <> "") Begin
+            Procedure_Return
+        End
+        Get TestFolder of oBuilder R.WS.sHome to sFolder
+        Get FTYesNoBox ("Set up a DFUnit test program for " + R.WS.sName + "?" + sCRLF + sCRLF + ;
+            "The test program, its root fixture and the test stubs for the methods the combo names go into a new folder: " + sFolder + sCRLF + sCRLF + ;
+            "The workspace file is changed to name the DFUnit library, that folder and the test program. The old one is kept beside it, as a .bak file." + sCRLF + sCRLF + ;
+            "If the workspace is open in the Studio, close it first.") "Set up test program" MB_DEFBUTTON1 to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Procedure_Return
+        End
+        Send Cursor_Wait of Cursor_Control
+        Get SetUpTestProgram of oBuilder R (TopWanted(Self)) (&asLog) to iResult
+        Send Cursor_Ready of Cursor_Control
+        If (iResult <> CI_BuilderSetUpRefused) Begin
+            Set Value of oOutput_fm to sFolder
+        End
+        // The workspace file has changed: the next step analyzes it again
+        If (iResult = CI_BuilderSetUpDone) Begin
+            Set psAnalyzed to ""
+        End
+        Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
+    End_Procedure
+
     // ---- The controls ---------------------------------------------------------------------------------------------
 
     Object oWorkspace_fm is a cRDCForm
@@ -195,6 +237,17 @@ Object oTestBuilder is a cRDCView
 
         Procedure OnClick
             Send WriteTestStubs
+        End_Procedure
+    End_Object
+
+    Object oSetUp_btn is a cRDCButton
+        Set Size to 13 100
+        Set Location to 46 308
+        Set Label to "Set up test program..."
+        Set psToolTip to "A DFUnit test program for a workspace that has none, ready to build: written into the workspace's UnitTests folder, and named in the workspace file"
+
+        Procedure OnClick
+            Send SetUpTestProgram
         End_Procedure
     End_Object
 
