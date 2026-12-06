@@ -11,7 +11,8 @@
 //
 // SetUpTestProgram gives a workspace without a DFUnit test program one, ready to build: UnitTests.src, its root
 // fixture and the stubs in a folder of their own (<workspace>\UnitTests\, never cleared), and the .sws changed to
-// name the DFUnit library, that folder and the program - the old .sws kept beside it as a backup.
+// name that folder and the program - the old .sws kept beside it as a backup. A workspace without DFUnit gets it
+// too, when asked: named in the .sws and installed at once by df-cli (InstallPackages).
 
 Use VDFBase.pkg
 Use vWin32fh.pkg             // vFolderFormat, vFilePathExists
@@ -20,6 +21,8 @@ Use cEncodingHelpers.pkg     // rfReadEncodedFileAsStringArray, rfWriteEncodedFi
 Use SwsFileReader.pkg        // rfReadSwsJsonFile, rfCanonicalPath - DFSourceReader
 Use cTestCoverage.pkg
 Use cJsonObject.pkg
+Use cRegistry.pkg
+Use cRDCAsyncProcess.pkg     // RDCRunProgramBounded - RDCToolsLib
 
 // The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
 // business processes, include files, web objects and report views.
@@ -40,6 +43,8 @@ Define CS_BuilderDFUnitVersion for "0.1.3"
 Define CI_BuilderSetUpDone    for 0
 Define CI_BuilderSetUpRefused for 1     // nothing written: the log says why (a test program there already, ...)
 Define CI_BuilderSetUpFailed  for 2     // a file could not be written
+Define CI_BuilderSetUpNotInstalled for 3    // set up, but DFUnit could not be installed: the log says why
+Define CI_BuilderInstallSeconds for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
 #IFNDEF vFOF_NOERRORUI
 Define vFOF_NOERRORUI for |CI$0400
 #ENDIF
@@ -960,11 +965,11 @@ Class cTestBuilder is a cObject
         Function_Return hoArray
     End_Function
 
-    // A DataFlex 26 workspace file's JSON, with what the test program needs: the DFUnit library among the
-    // dependencies, the test folder among the source folders, and UnitTests.src among the projects - as a test
-    // project. What is there is kept, in its order; what is there already is not added twice. Returns "" - and
-    // sError says why - when sJson is no JSON object. Pure.
-    Function SwsWithTestProgram String sJson String ByRef sError Returns String
+    // A DataFlex 26 workspace file's JSON, with what the test program needs: the test folder among the source
+    // folders, UnitTests.src among the projects - as a test project - and, when bAddDFUnit, the DFUnit library
+    // among the dependencies. What is there is kept, in its order; what is there already is not added twice.
+    // Returns "" - and sError says why - when sJson is no JSON object. Pure.
+    Function SwsWithTestProgram String sJson Boolean bAddDFUnit String ByRef sError Returns String
         Handle hoJson hoNew hoItem hoChanged
         String sMember sOut
         Integer i
@@ -991,7 +996,7 @@ Class cTestBuilder is a cObject
             Get MemberNameByIndex of hoJson i to sMember
             Get Member of hoJson sMember to hoItem
             Move 0 to hoChanged
-            If (sMember = "dependencies") Begin
+            If (sMember = "dependencies" and bAddDFUnit) Begin
                 Get JsonDependencies hoItem to hoChanged
                 Move True to bDeps
             End
@@ -1012,7 +1017,7 @@ Class cTestBuilder is a cObject
             End
             Send Destroy of hoItem
         Loop
-        If (bDeps = False) Begin
+        If (bDeps = False and bAddDFUnit) Begin
             Get JsonDependencies 0 to hoChanged
             Send SetMember of hoNew "dependencies" hoChanged
             Send Destroy of hoChanged
@@ -1091,19 +1096,129 @@ Class cTestBuilder is a cObject
         Function_Return sBackup
     End_Function
 
+    // ---- DFUnit in the workspace -------------------------------------------------------------------------------
+
+    // Whether the workspace has DFUnit already: named among the .sws's dependencies - as a package, or as a library
+    // by its path - or DFUnit.pkg in one of its source folders.
+    Function WorkspaceHasDFUnit tBuilderResult R Returns Boolean
+        tSwsFile Sws
+        Integer i
+
+        Move (rfReadSwsJsonFile(R.WS.sSwsFile)) to Sws
+        For i from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            If (Lowercase(Sws.aDependencies[i].sSource + " " + Sws.aDependencies[i].sSws + " " + Sws.aDependencies[i].sPath) contains "dfunit") Begin
+                Function_Return True
+            End
+        Loop
+        For i from 0 to (SizeOfArray(R.WS.asSourceFolders) - 1)
+            If (vFilePathExists(R.WS.asSourceFolders[i] + "DFUnit.pkg")) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // df-cli.exe of the DataFlex this program runs on, found by its install folder in the registry; "" when it is
+    // not there - a computer without DataFlex 26.
+    Function DfCliFile Returns String
+        Handle hoRegistry
+        String sRoot
+        Boolean bOpen
+
+        Move "" to sRoot
+        Get Create (RefClass(cRegistry)) to hoRegistry
+        Set phRootKey      of hoRegistry to HKEY_LOCAL_MACHINE
+        Set pfAccessRights of hoRegistry to KEY_READ
+        Get OpenKey of hoRegistry (C_DFVersionRegistryRoot + "\Defaults") to bOpen
+        If (bOpen) Begin
+            If (ValueExists(hoRegistry, "VDFRootDir")) Begin
+                Get ReadString of hoRegistry "VDFRootDir" to sRoot
+            End
+            Send CloseKey of hoRegistry
+        End
+        Send Destroy of hoRegistry
+        If (Trim(sRoot) = "") Begin
+            Function_Return ""
+        End
+        Move (vFolderFormat(Trim(sRoot))) to sRoot
+        If (vFilePathExists(sRoot + "Bin64\df-cli.exe")) Begin
+            Function_Return (sRoot + "Bin64\df-cli.exe")
+        End
+        If (vFilePathExists(sRoot + "Bin\df-cli.exe")) Begin
+            Function_Return (sRoot + "Bin\df-cli.exe")
+        End
+        Function_Return ""
+    End_Function
+
+    // The workspace's packages installed - DFUnit among them - by DataFlex's own tool, df-cli config, run on the
+    // .sws as the Studio does when it opens a workspace; it also writes the Programs folder's Config.ws. The tool's
+    // output goes to a file in the temp folder, so a question it might ask ends it instead of waiting for an answer,
+    // and a run that hangs is ended after CI_BuilderInstallSeconds. False when it did not finish: asLog then has
+    // the tool's last lines.
+    Function InstallPackages tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
+        String[] asOutput asShown
+        String sDfCli sTemp sComSpec sOutput sParams
+        Integer iToolExit i
+        Boolean bVoid
+
+        Get DfCliFile to sDfCli
+        If (sDfCli = "") Begin
+            Move "DataFlex's df-cli.exe was not found on this computer, so DFUnit was not installed: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-dfcli.txt") to sOutput
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c ""' + sDfCli + '" config "' + WS.sSwsFile + '" > "' + sOutput + '" 2>&1"') to sParams
+        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, WS.sHome, CI_BuilderInstallSeconds)) to iToolExit
+        If (iToolExit = 0) Begin
+            Move "DFUnit installed (df-cli config), and the Programs folder's Config.ws written." to asLog[SizeOfArray(asLog)]
+            Function_Return True
+        End
+
+        If (iToolExit = CI_RDCRunToolTimedOut) Begin
+            Move ("DFUnit could not be installed: df-cli config was still running after " + String(CI_BuilderInstallSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+        End
+        Else If (iToolExit = CI_RDCRunToolFailedToStart) Begin
+            Move ("DFUnit could not be installed: " + sDfCli + " did not start.") to asLog[SizeOfArray(asLog)]
+        End
+        Else Begin
+            Move ("DFUnit could not be installed: df-cli config ended with exit code " + String(iToolExit) + ". Its last lines:") to asLog[SizeOfArray(asLog)]
+            Move (rfReadToolOutputLines(sOutput)) to asOutput
+            For i from 0 to (SizeOfArray(asOutput) - 1)
+                If (Trim(asOutput[i]) <> "") Begin
+                    Move ("    " + Trim(asOutput[i])) to asShown[SizeOfArray(asShown)]
+                End
+            Loop
+            For i from (If((SizeOfArray(asShown) > 8), (SizeOfArray(asShown) - 8), 0)) to (SizeOfArray(asShown) - 1)
+                Move asShown[i] to asLog[SizeOfArray(asLog)]
+            Loop
+        End
+        Move "The workspace file names DFUnit: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
+        Function_Return False
+    End_Function
+
+    // ---- Setting up --------------------------------------------------------------------------------------------
+
     // The workspace gets a DFUnit test program, ready to build: in TestFolder - made here - UnitTests.src, its root
-    // fixture and the test stubs for the iTop riskiest methods; and the .sws names the DFUnit library, that folder
-    // and the program (SwsWithTestProgram), the old .sws kept beside it (BackupName). Only for a DataFlex 26
-    // workspace without a test program and without that folder: else nothing is written, and the log says why.
-    // asLog gets a line per step, in plain words. Returns CI_BuilderSetUpDone, -Refused or -Failed.
-    Function SetUpTestProgram tBuilderResult R Integer iTop String[] ByRef asLog Returns Integer
+    // fixture and the test stubs for the iTop riskiest methods; and the .sws names that folder and the program
+    // (SwsWithTestProgram), the old .sws kept beside it (BackupName). DFUnit: a workspace that has it already
+    // (WorkspaceHasDFUnit) keeps it as it is; else bAddDFUnit adds it to the .sws and installs it at once
+    // (InstallPackages), and without bAddDFUnit the log says to add it. Only for a DataFlex 26 workspace without a
+    // test program and without that folder: else nothing is written, and the log says why. asLog gets a line per
+    // step, in plain words. Returns CI_BuilderSetUpDone, -Refused, -Failed or -NotInstalled.
+    Function SetUpTestProgram tBuilderResult R Integer iTop Boolean bAddDFUnit String[] ByRef asLog Returns Integer
         tSwsFile Sws
         tRFSearchResult[] aFound
         String[] asFixtures asLines
         String sFolder sExisting sWritten sJson sNew sError sBackup
         UChar[] ucOld
         Integer i iStubs
-        Boolean bOk
+        Boolean bOk bHasDFUnit
         DateTime dtNow
 
         If (R.WS.sError <> "") Begin
@@ -1162,9 +1277,11 @@ Class cTestBuilder is a cObject
         Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
 
         // The workspace file: the backup first, then the new one
+        Get WorkspaceHasDFUnit R to bHasDFUnit
+        Move (bAddDFUnit and (bHasDFUnit = False)) to bAddDFUnit
         Get ReadBytes R.WS.sSwsFile to ucOld
         Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
-        Get SwsWithTestProgram sJson (&sError) to sNew
+        Get SwsWithTestProgram sJson bAddDFUnit (&sError) to sNew
         If (sError <> "") Begin
             Move sError to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpFailed
@@ -1180,9 +1297,23 @@ Class cTestBuilder is a cObject
             Move ("The workspace file " + R.WS.sSwsFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpFailed
         End
-        Move ("The workspace file now names the DFUnit library, the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
-        Move "Next: if the workspace is open in the Studio, close it and open it again - the Studio then fetches DFUnit." to asLog[SizeOfArray(asLog)]
+        If (bHasDFUnit) Begin
+            Move ("The workspace file now names the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + " - DFUnit it has already. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+        End
+        Else If (bAddDFUnit) Begin
+            Move ("The workspace file now names the DFUnit library, the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            // At once: the Studio reloads a workspace whose .sws changed, and DFUnit has to be there by then
+            Get InstallPackages R.WS (&asLog) to bOk
+        End
+        Else Begin
+            Move ("The workspace file now names the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Move ("DFUnit was not installed: add it to the workspace - as a library or a package - before you compile " + CS_BuilderTestProgram + ".") to asLog[SizeOfArray(asLog)]
+        End
+        Move "Next: if the workspace is open in the Studio, close it and open it again." to asLog[SizeOfArray(asLog)]
         Move ("Compile " + CS_BuilderTestProgram + ", and fill in each TODO of the stubs.") to asLog[SizeOfArray(asLog)]
+        If (bAddDFUnit and bOk = False) Begin
+            Function_Return CI_BuilderSetUpNotInstalled
+        End
         Function_Return CI_BuilderSetUpDone
     End_Function
 

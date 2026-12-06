@@ -5,7 +5,8 @@
 //
 // With /program it sets up a DFUnit test program for the workspace instead, ready to build: in <workspace>\UnitTests\,
 // with the stubs for the N riskiest methods (20 when /stubs does not say), and named in the workspace file - the old
-// one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). Exit code 4: not set up, the console says why.
+// one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). A workspace without DFUnit gets it, installed
+// by df-cli. Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
 //
 // Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
 // into the /out folder, or else into <workspace>\DFUnitTestBuilder\. What it did is written to
@@ -14,7 +15,8 @@
 // are left alone.
 //
 // The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written,
-// 3 = the command line is wrong, 4 = the test program was not set up (/program).
+// 3 = the command line is wrong, 4 = the test program was not set up (/program), 5 = set up, but DFUnit could not
+// be installed (/program).
 //
 // The program asks BuilderIsBatch before it builds any window, and BuilderRunBatch never returns: it ends the
 // process with the exit code.
@@ -169,11 +171,12 @@ Procedure BuilderRunBatch Global
         End
     End
     If (bProgram) Begin
-        Get SetUpTestProgram of hoBuilder R iTop (&asLog) to iCode
+        // No one to ask: a workspace without DFUnit gets it, installed
+        Get SetUpTestProgram of hoBuilder R iTop True (&asLog) to iCode
         For i from 0 to (SizeOfArray(asLog) - 1)
             Send BuilderConsoleLine asLog[i]
         Loop
-        Send BuilderExit (If((iCode = CI_BuilderSetUpDone), 0, If((iCode = CI_BuilderSetUpRefused), 4, 2)))
+        Send BuilderExit (If((iCode = CI_BuilderSetUpDone), 0, If((iCode = CI_BuilderSetUpRefused), 4, If((iCode = CI_BuilderSetUpNotInstalled), 5, 2))))
     End
     Move (sOut = "") to bOwnFolder
     If (bOwnFolder) Begin

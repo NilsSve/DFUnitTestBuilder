@@ -117,8 +117,9 @@ Object oTestBuilder is a cRDCView
     Procedure SetUpTestProgram
         tBuilderResult R
         String[] asLog
-        String sSws sFolder sCRLF
+        String sSws sFolder sCRLF sHow
         Integer iResult iAnswer
+        Boolean bInstall
 
         Move (Character(13) + Character(10)) to sCRLF
         Get Value of oWorkspace_fm to sSws
@@ -139,14 +140,31 @@ Object oTestBuilder is a cRDCView
         If (iAnswer <> MBR_Yes) Begin
             Procedure_Return
         End
+
+        // DFUnit: installed now, or left to the user - asked only when the workspace has none
+        Move False to bInstall
+        If (WorkspaceHasDFUnit(oBuilder, R) = False) Begin
+            If (DfCliFile(oBuilder) = "") Begin
+                Move "The Studio installs it the next time it opens the workspace (DataFlex's df-cli.exe is not on this computer)." to sHow
+            End
+            Else Begin
+                Move "It is installed now, by DataFlex's df-cli (from GitHub) - that can take a minute." to sHow
+            End
+            Get FTYesNoBox ("DFUnit is not in " + R.WS.sName + " - neither as a library nor as a package - and the test program needs it." + sCRLF + sCRLF + ;
+                "Install DFUnit?" + sCRLF + sCRLF + ;
+                "Yes: DFUnit " + CS_BuilderDFUnitVersion + " is added to the workspace file as a package. " + sHow + sCRLF + sCRLF + ;
+                "No: the test program is set up without it. Add DFUnit to the workspace yourself - as a library or a package - before you compile it.") "Install DFUnit" MB_DEFBUTTON1 to iAnswer
+            Move (iAnswer = MBR_Yes) to bInstall
+        End
+
         Send Cursor_Wait of Cursor_Control
-        Get SetUpTestProgram of oBuilder R (TopWanted(Self)) (&asLog) to iResult
+        Get SetUpTestProgram of oBuilder R (TopWanted(Self)) bInstall (&asLog) to iResult
         Send Cursor_Ready of Cursor_Control
         If (iResult <> CI_BuilderSetUpRefused) Begin
             Set Value of oOutput_fm to sFolder
         End
         // The workspace file has changed: the next step analyzes it again
-        If (iResult = CI_BuilderSetUpDone) Begin
+        If (iResult = CI_BuilderSetUpDone or iResult = CI_BuilderSetUpNotInstalled) Begin
             Set psAnalyzed to ""
         End
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
