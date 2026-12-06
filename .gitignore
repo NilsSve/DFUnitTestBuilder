@@ -52,3 +52,12 @@ results.xml
 
 *.tmp
 *.stackdump
+
+# What the package manager installs into AppHtml (Web UI FlexTron, its theme, RDCFlexTron) and Bitmaps
+AppHtml/WebUI/
+AppHtml/WebUI_Designer/
+AppHtml/CssThemes/
+AppHtml/RDCFlexTron/
+Bitmaps/RDCFlexTron/
+# CodeJock controls beside the program (registration-free COM) - vendor files
+**/Programs/*.ocx

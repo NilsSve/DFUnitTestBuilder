@@ -28,6 +28,7 @@ Use DFUnit.pkg
 
 // The code under test
 Use cTestCoverage.pkg
+Use cTestBuilder.pkg
 
 Object oApplication is a cApplication
     Set psCompany to "RDC Tools International"

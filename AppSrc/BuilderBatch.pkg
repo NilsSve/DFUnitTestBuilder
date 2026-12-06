@@ -1,0 +1,174 @@
+// BuilderBatch.pkg - DFUnitTestBuilder without its window, for a build server or a script:
+//
+//     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
+//
+// It writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
+// into the /out folder, or else into <workspace>\DFUnitTestBuilder\. What it did is written to
+// the console it was started from. No window opens and no message box can show. In <workspace>\DFUnitTestBuilder\ the
+// last run's files go to the Recycle Bin first; in an /out folder files of the same name are replaced, and others
+// are left alone.
+//
+// The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written,
+// 3 = the command line is wrong.
+//
+// The program asks BuilderIsBatch before it builds any window, and BuilderRunBatch never returns: it ends the
+// process with the exit code.
+
+Use VDFBase.pkg
+Use cCommandLine.pkg
+Use cTestBuilder.pkg
+
+Define CS_BuilderBatchFlag   for "/batch"
+Define CI_BuilderDefaultTop  for 20     // the methods to test first in the report, when /stubs does not say
+
+// ---- The console: the one the program was started from, if any -----------------------------------------------------
+
+External_Function Builder_AttachConsole "AttachConsole" Kernel32.dll Integer dwProcessId Returns Integer
+External_Function Builder_GetStdHandle "GetStdHandle" Kernel32.dll Integer nStdHandle Returns Handle
+External_Function Builder_WriteConsole "WriteConsoleW" Kernel32.dll ;
+    Handle hConsole WString wsBuffer DWord nChars Pointer lpWritten Pointer lpReserved Returns Integer
+External_Function Builder_TerminateProcess "TerminateProcess" Kernel32.dll Handle hProcess Integer iExitCode Returns Integer
+
+Global_Variable Handle ghBuilderConsole
+Move 0 to ghBuilderConsole
+
+Procedure BuilderConsoleOpen Global
+    Integer iVoid
+    Move (Builder_AttachConsole(-1)) to iVoid           // -1 = the parent process's console
+    Move (Builder_GetStdHandle(-11)) to ghBuilderConsole // -11 = standard output
+End_Procedure
+
+Procedure BuilderConsoleLine Global String sText
+    WString wsText
+    Integer iVoid
+    If (ghBuilderConsole = 0) Begin
+        Procedure_Return
+    End
+    Move (sText + Character(13) + Character(10)) to wsText
+    Move (Builder_WriteConsole(ghBuilderConsole, wsText, SizeOfWString(wsText), 0, 0)) to iVoid
+End_Procedure
+
+// The process ends at once, with the exit code: no window or COM control is torn down, so nothing can hang.
+Procedure BuilderExit Global Integer iExitCode
+    Integer iVoid
+    Move (Builder_TerminateProcess(-1, iExitCode)) to iVoid
+End_Procedure
+
+// ---- The command line ------------------------------------------------------------------------------------------------
+
+// The arguments, as given: argument 1 is the first after the program name.
+Function BuilderArguments Global Returns String[]
+    String[] asArgs
+    Handle hoCmdLine
+    Integer i iCount
+    Get phoCommandLine of ghoApplication to hoCmdLine
+    Get CountOfArgs of hoCmdLine to iCount
+    For i from 1 to iCount
+        Move (Argument(hoCmdLine, i)) to asArgs[SizeOfArray(asArgs)]
+    Loop
+    Function_Return asArgs
+End_Function
+
+Function BuilderIsBatch Global Returns Boolean
+    String[] asArgs
+    Integer i
+    Move (BuilderArguments()) to asArgs
+    For i from 0 to (SizeOfArray(asArgs) - 1)
+        If (Lowercase(asArgs[i]) = CS_BuilderBatchFlag) Begin
+            Function_Return True
+        End
+    Loop
+    Function_Return False
+End_Function
+
+// A path as given, made full: a relative one is read from the current folder.
+Function BuilderFullPath Global String sPath Returns String
+    String sCurrent
+    Move (Trim(sPath)) to sPath
+    If (sPath = "" or Pos(":", sPath) > 0 or Left(sPath, 2) = "\\") Begin
+        Function_Return sPath
+    End
+    Get_Current_Directory to sCurrent
+    Function_Return (rfCanonicalPath(vFolderFormat(sCurrent) + sPath))
+End_Function
+
+// ---- The run --------------------------------------------------------------------------------------------------------
+
+Procedure BuilderRunBatch Global
+    String[] asArgs asLog
+    String sArg sSws sOut sStubs
+    Handle hoBuilder
+    Integer i iTop iCode
+    Boolean bStubs bOk bOwnFolder
+    tBuilderWorkspace WS
+    tBuilderResult R
+
+    Send BuilderConsoleOpen
+    Move (BuilderArguments()) to asArgs
+    Move "" to sSws
+    Move "" to sOut
+    Move "" to sStubs
+    Move False to bStubs
+    Move "" to sArg
+    For i from 0 to (SizeOfArray(asArgs) - 1)
+        If (Lowercase(asArgs[i]) = CS_BuilderBatchFlag) Begin
+            Move "" to sArg
+        End
+        Else If (Lowercase(asArgs[i]) = "/stubs" or Lowercase(asArgs[i]) = "/out") Begin
+            Move (Lowercase(asArgs[i])) to sArg
+            If (sArg = "/stubs") Begin
+                Move True to bStubs
+            End
+        End
+        Else If (sArg = "/stubs") Begin
+            Move asArgs[i] to sStubs
+            Move "" to sArg
+        End
+        Else If (sArg = "/out") Begin
+            Move asArgs[i] to sOut
+            Move "" to sArg
+        End
+        Else If (sSws = "") Begin
+            Move asArgs[i] to sSws
+        End
+    Loop
+
+    If (sSws = "" or (bStubs and sStubs = "")) Begin
+        Send BuilderConsoleLine "DFUnitTestBuilder - which methods to unit test first, and test stubs for them."
+        Send BuilderConsoleLine "Use: DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]"
+        Send BuilderExit 3
+    End
+
+    Get Create (RefClass(cTestBuilder)) to hoBuilder
+    Get ReadWorkspace of hoBuilder (BuilderFullPath(sSws)) to WS
+    If (WS.sError <> "") Begin
+        Send BuilderConsoleLine WS.sError
+        Send BuilderExit 1
+    End
+
+    Send BuilderConsoleLine ("Analyzing " + WS.sSwsFile + " ...")
+    Get Analyze of hoBuilder WS to R
+    Move CI_BuilderDefaultTop to iTop
+    If (bStubs) Begin
+        If (Lowercase(sStubs) = "all") Begin
+            Move (SizeOfArray(R.aRisk)) to iTop
+        End
+        Else Begin
+            Move (Integer(sStubs)) to iTop
+        End
+    End
+    Move (sOut = "") to bOwnFolder
+    If (bOwnFolder) Begin
+        Get StubFolder of hoBuilder WS.sHome to sOut
+    End
+    Else Begin
+        Move (BuilderFullPath(sOut)) to sOut
+    End
+    Get SaveRun of hoBuilder R iTop bStubs sOut bOwnFolder (&asLog) to bOk
+    Send BuilderConsoleLine ("Written to " + vFolderFormat(sOut) + ":")
+    For i from 0 to (SizeOfArray(asLog) - 1)
+        Send BuilderConsoleLine asLog[i]
+    Loop
+    Move (If(bOk, 0, 2)) to iCode
+    Send BuilderExit iCode
+End_Procedure

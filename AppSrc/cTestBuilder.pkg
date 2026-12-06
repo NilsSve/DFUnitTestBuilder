@@ -1,0 +1,611 @@
+// cTestBuilder.pkg - DFUnitTestBuilder's engine: a workspace in, a report and test stubs out.
+//
+// ReadWorkspace reads a .sws file (DataFlex 26 JSON, or the INI format of earlier releases with its .ws file) for
+// the folders that matter: the source folders (AppSrc and DDSrc) and the Programs folder, where a DFUnit test
+// program writes its coverage file (--coverage). Analyze reads every source file there and ranks the methods no
+// test calls (cTestCoverage); ReportLines writes that up in plain words, WriteStubs writes the test fixture files.
+// Libraries the workspace uses are not read: their code is someone else's to test.
+//
+// The source files are never changed: the report and the stubs go to the workspace's DFUnitTestBuilder folder
+// (StubFolder) unless told otherwise. Each run replaces the last one's files there; those go to the Recycle Bin.
+
+Use VDFBase.pkg
+Use vWin32fh.pkg             // vFolderFormat, vFilePathExists
+Use RefactorFileIO.pkg       // rfFileSearch, rfDirectoryCreateEx - DFSourceReader
+Use cEncodingHelpers.pkg     // rfReadEncodedFileAsStringArray, rfWriteEncodedFileFromStringArray - DFSourceReader
+Use SwsFileReader.pkg        // rfReadSwsJsonFile, rfCanonicalPath - DFSourceReader
+Use cTestCoverage.pkg
+
+// The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
+// business processes, include files, web objects and report views.
+Define CS_BuilderSourceTypes for "src,pkg,vw,dg,sl,dd,bp,inc,wo,rv"
+Define CS_BuilderReportFile  for "TestCoverageReport.txt"
+Define CS_BuilderFolder      for "DFUnitTestBuilder"
+#IFNDEF vFOF_NOERRORUI
+Define vFOF_NOERRORUI for |CI$0400
+#ENDIF
+
+// A workspace, as far as the builder needs one.
+Struct tBuilderWorkspace
+    String   sSwsFile         // full path of the .sws
+    String   sName            // the .sws file's name without ".sws"
+    String   sHome            // the workspace's home folder, ending in "\"
+    String[] asSourceFolders  // AppSrc and DDSrc folders, full paths ending in "\", each once
+    String   sPrograms        // the Programs folder, ending in "\"
+    String   sError           // "" when the workspace was read; else why not, in plain words
+End_Struct
+
+// One analysis of a workspace.
+Struct tBuilderResult
+    tBuilderWorkspace WS
+    String[]          asFiles          // the source files read, full paths, sorted
+    tRFSearchResult[] aCoverageFiles   // the *.coverage.txt files read in the Programs folder
+    tCoverageMethod[] aMethods         // every method of every file read (cTestCoverage.ScanFile)
+    tCoverageMethod[] aRisk            // the methods worth a test that no test calls, riskiest first
+    Integer           iTestFiles       // test files skipped
+    Integer           iLogic           // methods worth a test
+    Integer           iLogicCalled     // ...that a test calls
+    Integer           iUI              // methods in views, dialogs and programs
+    Integer           iUICalled        // ...that a test calls
+    Integer           iTrivial         // methods not worth a test on their own
+End_Struct
+
+Class cTestBuilder is a cObject
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        Property Handle phoCoverage 0
+        // False: the last run's files are deleted outright, not moved to the Recycle Bin (the tests)
+        Property Boolean pbRecycle True
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Handle hoCoverage
+        Forward Send End_Construct_Object
+        Get Create (RefClass(cTestCoverage)) to hoCoverage
+        Set phoCoverage to hoCoverage
+    End_Procedure
+
+    // ---- Reading the workspace ---------------------------------------------------------------------------------
+
+    // The value of sKey in section sSection of an INI file's lines; "" when it is not there. Section and key in
+    // any case; a ";" comment line is skipped. Pure.
+    Function IniValue String[] ByRef asLines String sSection String sKey Returns String
+        String sLine sLow sCurrent
+        Integer i iPos
+
+        Move ("[" + Lowercase(sSection) + "]") to sSection
+        Move (Lowercase(sKey)) to sKey
+        Move "" to sCurrent
+        For i from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[i])) to sLine
+            Move (Lowercase(sLine)) to sLow
+            If (Left(sLine, 1) = "[") Begin
+                Move sLow to sCurrent
+            End
+            Else If (sCurrent = sSection and Left(sLine, 1) <> ";") Begin
+                Move (Pos("=", sLine)) to iPos
+                If (iPos > 0) Begin
+                    If (Trim(Left(sLow, (iPos - 1))) = sKey) Begin
+                        Function_Return (Trim(Mid(sLine, Length(sLine), (iPos + 1))))
+                    End
+                End
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // sPath as a full path, ending in "\": a relative path (".\AppSrc", "..\Data", "AppSrc") is taken from sBase.
+    // "/" counts as "\". "" stays "". Pure.
+    Function FullFolder String sPath String sBase Returns String
+        Move (Trim(Replaces("/", sPath, "\"))) to sPath
+        If (sPath = "") Begin
+            Function_Return ""
+        End
+        If (Mid(sPath, 1, 2) <> ":" and Left(sPath, 2) <> "\\") Begin
+            Move (vFolderFormat(sBase) + sPath) to sPath
+        End
+        If (Left(sPath, 2) = "\\") Begin
+            // a network path: rfCanonicalPath knows drive paths only
+            Function_Return (vFolderFormat(sPath))
+        End
+        Function_Return (vFolderFormat(rfCanonicalPath(sPath)))
+    End_Function
+
+    { Visibility=Private }
+    Function LowercaseFolders String[] asFolders Returns String[]
+        Integer i
+        For i from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Lowercase(asFolders[i])) to asFolders[i]
+        Loop
+        Function_Return asFolders
+    End_Function
+
+    // The folders of a ";"-separated path list (AppSrcPath=.\AppSrc;.\Tests), full, each once, in order. Pure.
+    Procedure AddFolders String sList String sBase String[] ByRef asFolders
+        String[] asParts
+        String sFolder
+        Integer i
+
+        Move (StrSplitToArray(sList, ";")) to asParts
+        For i from 0 to (SizeOfArray(asParts) - 1)
+            Get FullFolder asParts[i] sBase to sFolder
+            If (sFolder <> "" and SearchArray(Lowercase(sFolder), (LowercaseFolders(Self, asFolders))) = -1) Begin
+                Move sFolder to asFolders[SizeOfArray(asFolders)]
+            End
+        Loop
+    End_Procedure
+
+    // The folders an INI-format workspace's .ws file (asWs, the file at sWsFile) names: Home= is taken from the
+    // .ws file's folder, the rest from Home. Pure.
+    Procedure ReadWsLines String[] ByRef asWs String sWsFile tBuilderWorkspace ByRef WS
+        String sWsFolder sHome
+
+        Move (Left(sWsFile, RightPos("\", sWsFile))) to sWsFolder
+        Get IniValue (&asWs) "Workspace" "Home" to sHome
+        If (sHome = "") Begin
+            Move ".." to sHome
+        End
+        Get FullFolder sHome sWsFolder to WS.sHome
+        Send AddFolders (IniValue(Self, &asWs, "Workspace", "AppSrcPath")) WS.sHome (&WS.asSourceFolders)
+        Send AddFolders (IniValue(Self, &asWs, "Workspace", "DDSrcPath")) WS.sHome (&WS.asSourceFolders)
+        Get FullFolder (IniValue(Self, &asWs, "Workspace", "ProgramPath")) WS.sHome to WS.sPrograms
+    End_Procedure
+
+    // The workspace a .sws file describes. WS.sError says, in plain words, why it could not be read.
+    Function ReadWorkspace String sSwsFile Returns tBuilderWorkspace
+        tBuilderWorkspace WS
+        tSwsFile Sws
+        String[] asSws asWs
+        String sSwsFolder sWsFile sFirst
+        Integer i
+
+        Move (Trim(sSwsFile)) to sSwsFile
+        Move sSwsFile to WS.sSwsFile
+        Move (Mid(sSwsFile, Length(sSwsFile), (RightPos("\", sSwsFile) + 1))) to WS.sName
+        If (Lowercase(Right(WS.sName, 4)) = ".sws") Begin
+            Move (Left(WS.sName, (Length(WS.sName) - 4))) to WS.sName
+        End
+        If (sSwsFile = "" or vFilePathExists(sSwsFile) = False) Begin
+            Move ("The workspace file was not found: " + sSwsFile) to WS.sError
+            Function_Return WS
+        End
+        Move (Left(sSwsFile, RightPos("\", sSwsFile))) to sSwsFolder
+        Move (rfReadEncodedFileAsStringArray(sSwsFile)) to asSws
+        Move "" to sFirst
+        For i from 0 to (SizeOfArray(asSws) - 1)
+            If (sFirst = "") Begin
+                Move (Left(Trim(asSws[i]), 1)) to sFirst
+            End
+        Loop
+
+        If (sFirst = "{") Begin
+            // DataFlex 26: the paths are in the .sws, relative to its folder (missing ones are the defaults)
+            Move (rfReadSwsJsonFile(sSwsFile)) to Sws
+            If (Sws.sDfVersion = "") Begin
+                Move ("The workspace file could not be read: " + sSwsFile + " is not a DataFlex 26 workspace file (JSON).") to WS.sError
+                Function_Return WS
+            End
+            Move (vFolderFormat(sSwsFolder)) to WS.sHome
+            For i from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
+                Send AddFolders Sws.Paths.asAppSrc[i] WS.sHome (&WS.asSourceFolders)
+            Loop
+            For i from 0 to (SizeOfArray(Sws.Paths.asDdSrc) - 1)
+                Send AddFolders Sws.Paths.asDdSrc[i] WS.sHome (&WS.asSourceFolders)
+            Loop
+            If (SizeOfArray(Sws.Paths.asPrograms) > 0) Begin
+                Get FullFolder Sws.Paths.asPrograms[0] WS.sHome to WS.sPrograms
+            End
+        End
+        Else Begin
+            // Earlier releases: the .sws names a .ws file, which holds the paths
+            Get IniValue (&asSws) "WorkspacePaths" "ConfigFile" to sWsFile
+            If (sWsFile = "") Begin
+                Move ("The workspace file could not be read: " + sSwsFile + " names no configuration file (ConfigFile= under [WorkspacePaths]).") to WS.sError
+                Function_Return WS
+            End
+            Move (Trim(Replaces("/", sWsFile, "\"))) to sWsFile
+            If (Mid(sWsFile, 1, 2) <> ":" and Left(sWsFile, 2) <> "\\") Begin
+                Move (rfCanonicalPath(sSwsFolder + sWsFile)) to sWsFile
+            End
+            If (vFilePathExists(sWsFile) = False) Begin
+                Move ("The workspace's configuration file was not found: " + sWsFile) to WS.sError
+                Function_Return WS
+            End
+            Move (rfReadEncodedFileAsStringArray(sWsFile)) to asWs
+            Send ReadWsLines (&asWs) sWsFile (&WS)
+        End
+
+        If (SizeOfArray(WS.asSourceFolders) = 0) Begin
+            Move ("The workspace names no source folder (AppSrc): " + sSwsFile) to WS.sError
+        End
+        Function_Return WS
+    End_Function
+
+    // Whether a file's extension is one of CS_BuilderSourceTypes. Pure.
+    Function IsSourceFile String sFile Returns Boolean
+        String sExt
+        Integer iPos
+
+        Move (RightPos(".", sFile)) to iPos
+        If (iPos = 0 or iPos < RightPos("\", sFile)) Begin
+            Function_Return False
+        End
+        Move (Lowercase(Mid(sFile, Length(sFile), (iPos + 1)))) to sExt
+        Function_Return (SearchArray(sExt, (StrSplitToArray(CS_BuilderSourceTypes, ","))) <> -1)
+    End_Function
+
+    // The source files in the workspace's source folders (not their subfolders: the compiler does not look there
+    // either), full paths, sorted, each once.
+    Function SourceFiles tBuilderWorkspace WS Returns String[]
+        tRFSearchResult[] aFound
+        String[] asFiles asLow
+        String sFile
+        Integer i j
+
+        For i from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            Move (rfFileSearch((WS.asSourceFolders[i] + "*.*"), DIRMODE_FILES_ONLY, False)) to aFound
+            For j from 0 to (SizeOfArray(aFound) - 1)
+                Move (WS.asSourceFolders[i] + aFound[j].sFilename) to sFile
+                If (IsSourceFile(Self, sFile) and SearchArray(Lowercase(sFile), asLow) = -1) Begin
+                    Move sFile to asFiles[SizeOfArray(asFiles)]
+                    Move (Lowercase(sFile)) to asLow[SizeOfArray(asLow)]
+                End
+            Loop
+        Loop
+        Function_Return (SortArray(asFiles))
+    End_Function
+
+    // ---- The analysis ------------------------------------------------------------------------------------------
+
+    // Every method of the workspace's source files, which a test calls (the coverage files in the Programs folder),
+    // and the ones worth a test that none calls, riskiest first. With no coverage file, no method is called.
+    Function Analyze tBuilderWorkspace WS Returns tBuilderResult
+        tBuilderResult R
+        tCoverageMethod[] aNone
+        String[] asCode asCalled asRefLines
+        Handle hoCoverage
+        Integer iFile iN i
+
+        Move WS to R.WS
+        If (WS.sError <> "") Begin
+            Function_Return R
+        End
+        Get phoCoverage to hoCoverage
+        Get CalledNames of hoCoverage WS.sPrograms (&R.aCoverageFiles) to asCalled
+        Get SourceFiles WS to R.asFiles
+
+        // Pass 1: every file's methods, measured, and its code lines for the caller count
+        For iFile from 0 to (SizeOfArray(R.asFiles) - 1)
+            Move (rfReadEncodedFileAsStringArray(R.asFiles[iFile])) to asCode
+            Get ScanFile of hoCoverage (&asCode) R.asFiles[iFile] (&asCalled) (&R.aMethods) (&asRefLines) to iN
+            If (iN < 0) Begin
+                Increment R.iTestFiles
+            End
+        Loop
+        // Pass 2: how many places call each method; then the untested logic methods, riskiest first
+        Send CountCallers of hoCoverage (&R.aMethods) (&asRefLines)
+        Move aNone to R.aRisk
+        For i from 0 to (SizeOfArray(R.aMethods) - 1)
+            If (R.aMethods[i].eGroup = CG_Logic) Begin
+                Increment R.iLogic
+                If (R.aMethods[i].bCalled) Begin
+                    Increment R.iLogicCalled
+                End
+                Else Begin
+                    Move R.aMethods[i] to R.aRisk[SizeOfArray(R.aRisk)]
+                End
+            End
+            Else If (R.aMethods[i].eGroup = CG_UI) Begin
+                Increment R.iUI
+                If (R.aMethods[i].bCalled) Begin
+                    Increment R.iUICalled
+                End
+            End
+            Else Begin
+                Increment R.iTrivial
+            End
+        Loop
+        Move (SortArray(R.aRisk, hoCoverage, (RefFunc(CompareRisk)))) to R.aRisk
+        Function_Return R
+    End_Function
+
+    // How many methods get a stub: iTop, but no more than there are. Pure.
+    Function TopCount tBuilderResult R Integer iTop Returns Integer
+        If (iTop > SizeOfArray(R.aRisk)) Begin
+            Move (SizeOfArray(R.aRisk)) to iTop
+        End
+        If (iTop < 0) Begin
+            Move 0 to iTop
+        End
+        Function_Return iTop
+    End_Function
+
+    // ---- The report --------------------------------------------------------------------------------------------
+
+    { Visibility=Private }
+    Function MethodLine tBuilderResult R Integer i Integer iWidth Returns String
+        String sShown
+        Get ShownPath of (phoCoverage(Self)) R.aRisk[i].sFile R.WS.sHome to sShown
+        Function_Return (Right((Repeat(" ", iWidth) + String(i + 1)), iWidth) + ". " + sShown + "  Ln " + String(R.aRisk[i].iLine) + "  " + R.aRisk[i].sDecl + If((R.aRisk[i].sClass = ""), "", ("   [class " + R.aRisk[i].sClass + "]")))
+    End_Function
+
+    // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
+    // iTop riskiest, the views' counts per file, then the iTop riskiest with their reasons, and the SUMMARY last.
+    // Pure.
+    Function ReportLines tBuilderResult R Integer iTop Returns String[]
+        String[] asOut
+        String sPath sFile sShown
+        Handle hoCoverage
+        Integer i iLast iFileMethods iFileCalled iUIFiles
+
+        Get phoCoverage to hoCoverage
+        Get TopCount R iTop to iTop
+        Move ("Test coverage of " + R.WS.sName + " - which methods to unit test first.") to asOut[0]
+        Move ("Workspace: " + R.WS.sSwsFile) to asOut[1]
+        Move "" to asOut[2]
+        If (R.WS.sError <> "") Begin
+            Move R.WS.sError to asOut[3]
+            Function_Return asOut
+        End
+
+        If (SizeOfArray(R.aCoverageFiles) > 0) Begin
+            Move "Coverage files read (the methods the tests called):" to asOut[SizeOfArray(asOut)]
+            For i from 0 to (SizeOfArray(R.aCoverageFiles) - 1)
+                Move ("  " + R.WS.sPrograms + R.aCoverageFiles[i].sFilename + "   (written " + String(R.aCoverageFiles[i].dtLastWriteDateTime) + ")") to asOut[SizeOfArray(asOut)]
+            Loop
+        End
+        Else Begin
+            Move ("No coverage file (*.coverage.txt) was found in " + R.WS.sPrograms + ", so every method counts as not tested.") to asOut[SizeOfArray(asOut)]
+            Move "To write one, when the workspace has a DFUnit test program:" to asOut[SizeOfArray(asOut)]
+            Move "  1. In the test program, before Use DFUnit.pkg:  Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
+            Move "  2. Compile it, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+            Move "  3. Analyze the workspace again." to asOut[SizeOfArray(asOut)]
+        End
+        Move "A method is matched by its name, so two classes with a method of the same name count as one. A method that only" to asOut[SizeOfArray(asOut)]
+        Move 'runs while the program starts is not counted as called. "Called from" counts the code lines in the workspace that' to asOut[SizeOfArray(asOut)]
+        Move "name the method: an event the runtime sends has none. The SUMMARY is at the end." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+
+        // The rest of the untested logic methods, riskiest first
+        If (SizeOfArray(R.aRisk) > iTop) Begin
+            Move "ALL OTHER METHODS WORTH A TEST THAT NO TEST CALLS - riskiest first" to asOut[SizeOfArray(asOut)]
+            For i from iTop to (SizeOfArray(R.aRisk) - 1)
+                Move (MethodLine(Self, R, i, 4) + "  - " + Reason(hoCoverage, R.aRisk[i])) to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        // Views, dialogs and programs: a count per file (aMethods is in file order)
+        If (R.iUI > 0) Begin
+            Move "HARD TO TEST WITH DFUNIT - methods called by a test, of all, per file" to asOut[SizeOfArray(asOut)]
+            Move "" to sPath
+            Move 0 to iFileMethods
+            Move 0 to iFileCalled
+            Move 0 to iUIFiles
+            Move (SizeOfArray(R.aMethods) - 1) to iLast
+            For i from 0 to (iLast + 1)
+                If (i > iLast) Begin
+                    Move "" to sFile
+                End
+                Else If (R.aMethods[i].eGroup = CG_UI) Begin
+                    Move R.aMethods[i].sFile to sFile
+                End
+                Else Begin
+                    Move sPath to sFile
+                End
+                If (sFile <> sPath) Begin
+                    If (iFileMethods > 0) Begin
+                        Get ShownPath of hoCoverage sPath R.WS.sHome to sShown
+                        Move ("  " + Right(("     " + String(iFileCalled)), 5) + " of " + Pad(String(iFileMethods), 5) + sShown) to asOut[SizeOfArray(asOut)]
+                        Increment iUIFiles
+                    End
+                    Move sFile to sPath
+                    Move 0 to iFileMethods
+                    Move 0 to iFileCalled
+                End
+                If (i <= iLast) Begin
+                    If (R.aMethods[i].eGroup = CG_UI) Begin
+                        Increment iFileMethods
+                        If (R.aMethods[i].bCalled) Begin
+                            Increment iFileCalled
+                        End
+                    End
+                End
+            Loop
+            Move ("  " + String(R.iUI) + " methods in " + String(iUIFiles) + " files.") to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        // The methods to test first, then the SUMMARY - last and short
+        If (iTop > 0) Begin
+            Move ("THE " + String(iTop) + " METHODS TO TEST FIRST - the most risk without a test") to asOut[SizeOfArray(asOut)]
+            Move "  Risk: the more a method decides (If, Case, loops) - and the longer such a method is - times the places that call it." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For i from 0 to (iTop - 1)
+                Move (MethodLine(Self, R, i, 3)) to asOut[SizeOfArray(asOut)]
+                Move ("       " + Reason(hoCoverage, R.aRisk[i]) + ".") to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        Move "SUMMARY" to asOut[SizeOfArray(asOut)]
+        If (R.iLogic = 0) Begin
+            Move "  The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move ("  The logic code is " + String((R.iLogicCalled * 100) / R.iLogic) + "% tested: a test calls " + String(R.iLogicCalled) + " of the " + String(R.iLogic) + " methods worth a test.") to asOut[SizeOfArray(asOut)]
+            If (iTop = 0) Begin
+                Move "  Every method worth a test is called by a test." to asOut[SizeOfArray(asOut)]
+            End
+            Else Begin
+                Move ("  Start with the " + String(iTop) + " methods just above.") to asOut[SizeOfArray(asOut)]
+            End
+        End
+        Move ("  Worth a test, not called by a test: " + String(R.iLogic - R.iLogicCalled) + If(((R.iLogic - R.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
+        Move ("  Hard to test with DFUnit (views, dialogs, programs): " + String(R.iUI) + ", " + String(R.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("  Not worth a test on their own (no decision, at most two lines): " + String(R.iTrivial)) to asOut[SizeOfArray(asOut)]
+        Move ("  Source files read: " + String(SizeOfArray(R.asFiles)) + ", test files among them skipped: " + String(R.iTestFiles)) to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // ---- Writing -----------------------------------------------------------------------------------------------
+
+    // Where a run writes: <workspace home>\DFUnitTestBuilder\ - the same folder every time. Pure.
+    Function StubFolder String sHome Returns String
+        Function_Return (vFolderFormat(sHome) + CS_BuilderFolder + "\")
+    End_Function
+
+    // The last run's files in sFolder - the report and the stub files (*.pkg) - moved to the Recycle Bin (or deleted,
+    // pbRecycle False), so a new run leaves no stub of a method that has a test by now. Only for the builder's own
+    // folder: a folder the user named may hold files of its own. Returns how many went; asLog says so, and names a
+    // file that could not go.
+    Function ClearRunFolder String sFolder String[] ByRef asLog Returns Integer
+        tRFSearchResult[] aFiles
+        String sFile
+        Integer i iGone iFailed
+        Boolean bRecycle bOk
+
+        Move (vFolderFormat(sFolder)) to sFolder
+        Get pbRecycle to bRecycle
+        Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFiles
+        If (vFilePathExists(sFolder + CS_BuilderReportFile)) Begin
+            Move CS_BuilderReportFile to aFiles[SizeOfArray(aFiles)].sFilename
+        End
+        Move 0 to iGone
+        For i from 0 to (SizeOfArray(aFiles) - 1)
+            Move (sFolder + aFiles[i].sFilename) to sFile
+            If (bRecycle) Begin
+                Get FileOperation of oShellFileOperations sFile "" vFO_DELETE (vFOF_SILENT ior vFOF_NOCONFIRMATION ior vFOF_ALLOWUNDO ior vFOF_NOERRORUI) to iFailed
+                Move (iFailed = 0) to bOk
+            End
+            Else Begin
+                Move (rfDeleteFile(sFile)) to bOk
+            End
+            If (bOk and vFilePathExists(sFile) = False) Begin
+                Increment iGone
+            End
+            Else Begin
+                Move ("  " + aFiles[i].sFilename + " of the last run could not be removed: it is replaced if this run writes it.") to asLog[SizeOfArray(asLog)]
+            End
+        Loop
+        If (iGone > 0) Begin
+            Move (String(iGone) + " file(s) of the last run moved to the Recycle Bin.") to asLog[SizeOfArray(asLog)]
+            If (bRecycle = False) Begin
+                Move (String(iGone) + " file(s) of the last run deleted.") to asLog[SizeOfArray(asLog) - 1]
+            End
+        End
+        Function_Return iGone
+    End_Function
+
+    // Lines to a file, in the code page DataFlex source files use; False when it could not be written.
+    Function WriteLines String sFile String[] asLines Returns Boolean
+        Boolean bOk
+        Get rfWriteEncodedFileFromStringArray (&asLines) sFile C_NewLine False to bOk
+        Function_Return bOk
+    End_Function
+
+    // The test stubs for the iTop riskiest methods no test calls: a test fixture file per source file, in the order
+    // of its riskiest method, into sFolder (made when needed); a file of the same name there is replaced. asLog gets
+    // a line per file written, in plain words. A stub file never takes the name of a file the workspace has: copying
+    // it to the test folder would overwrite that one. Returns the number of stubs written.
+    Function WriteStubs tBuilderResult R Integer iTop String sFolder String[] ByRef asLog Returns Integer
+        tCoverageMethod[] aFileMethods aNone
+        String[] asDone asExisting asOut asUsed
+        String sShown sFixture sStubFile sNote sWritten
+        Handle hoCoverage
+        Integer i j iWritten iSuffix iPos
+        Boolean bOk
+        DateTime dtNow
+
+        Get phoCoverage to hoCoverage
+        Get TopCount R iTop to iTop
+        If (iTop = 0) Begin
+            Function_Return 0
+        End
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+        If (bOk = False) Begin
+            Move ("The folder " + sFolder + " could not be made, so no test stubs were written.") to asLog[SizeOfArray(asLog)]
+            Function_Return 0
+        End
+        Move (CurrentDateTime()) to dtNow
+        Move (String(DateGetYear(dtNow)) + "-" + Right(("0" + String(DateGetMonth(dtNow))), 2) + "-" + Right(("0" + String(DateGetDay(dtNow))), 2)) to sWritten
+
+        For i from 0 to (SizeOfArray(R.asFiles) - 1)
+            Move (RightPos("\", R.asFiles[i])) to iPos
+            Move (Lowercase(Mid(R.asFiles[i], Length(R.asFiles[i]), (iPos + 1)))) to asExisting[SizeOfArray(asExisting)]
+        Loop
+
+        Move 0 to iWritten
+        For i from 0 to (iTop - 1)
+            If (SearchArray(R.aRisk[i].sFile, asDone) = -1) Begin
+                Move R.aRisk[i].sFile to asDone[SizeOfArray(asDone)]
+                Move aNone to aFileMethods
+                For j from i to (iTop - 1)
+                    If (R.aRisk[j].sFile = R.aRisk[i].sFile) Begin
+                        Move R.aRisk[j] to aFileMethods[SizeOfArray(aFileMethods)]
+                    End
+                Loop
+                Get ShownPath of hoCoverage R.aRisk[i].sFile R.WS.sHome to sShown
+                Get FixtureName of hoCoverage R.aRisk[i].sFile to sFixture
+                Move "" to sNote
+                If (SearchArray(Lowercase(sFixture), asExisting) <> -1) Begin
+                    Move ("   (" + sFixture + " exists: add these stubs to it, or use this file beside it)") to sNote
+                    Move (Replaces("-Tests.pkg", sFixture, "-MoreTests.pkg")) to sFixture
+                End
+                // two source files of the same name (in two folders) get a number
+                Move sFixture to sStubFile
+                Move 1 to iSuffix
+                While (SearchArray(Lowercase(sStubFile), asUsed) <> -1)
+                    Increment iSuffix
+                    Move (Left(sFixture, (Length(sFixture) - 4)) + String(iSuffix) + ".pkg") to sStubFile
+                Loop
+                Move (Lowercase(sStubFile)) to asUsed[SizeOfArray(asUsed)]
+                Get FixtureFile of hoCoverage R.aRisk[i].sFile sStubFile sShown aFileMethods sWritten to asOut
+                Get WriteLines (sFolder + sStubFile) asOut to bOk
+                If (bOk) Begin
+                    Add (SizeOfArray(aFileMethods)) to iWritten
+                    Move ("  " + Pad(sStubFile, 40) + Right(("    " + String(SizeOfArray(aFileMethods))), 4) + " stub(s), for " + sShown + sNote) to asLog[SizeOfArray(asLog)]
+                End
+                Else Begin
+                    Move ("  " + sFolder + sStubFile + " could not be written.") to asLog[SizeOfArray(asLog)]
+                End
+            End
+        Loop
+        Function_Return iWritten
+    End_Function
+
+    // A run's files into sFolder (made when needed): the report (CS_BuilderReportFile), with the iTop riskiest
+    // methods as the ones to test first, and - when bStubs - their test stubs. bClearFirst: the last run's files go
+    // first (ClearRunFolder) - for the builder's own folder only. The window and /batch both save a run this way.
+    // asLog gets a line per file, in plain words. False when the report could not be written.
+    Function SaveRun tBuilderResult R Integer iTop Boolean bStubs String sFolder Boolean bClearFirst String[] ByRef asLog Returns Boolean
+        String[] asReport
+        Integer iStubs
+        Boolean bOk
+
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+        If (bOk = False) Begin
+            Move ("The folder " + sFolder + " could not be made, so nothing was written.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        If (bClearFirst) Begin
+            Get ClearRunFolder sFolder (&asLog) to iStubs
+        End
+        Get ReportLines R iTop to asReport
+        Get WriteLines (sFolder + CS_BuilderReportFile) asReport to bOk
+        If (bOk = False) Begin
+            Move ("The report " + sFolder + CS_BuilderReportFile + " could not be written.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Move ("  " + CS_BuilderReportFile) to asLog[SizeOfArray(asLog)]
+        If (bStubs and R.WS.sError = "") Begin
+            Get WriteStubs R iTop sFolder (&asLog) to iStubs
+            Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return True
+    End_Function
+
+End_Class

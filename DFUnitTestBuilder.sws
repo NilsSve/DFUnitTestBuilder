@@ -11,9 +11,35 @@
             "source": "https://github.com/NilsSve/Library-DFSourceReader.git",
             "sws": "RDC-DFSourceReader-Library.sws",
             "version": "0.2.0"
+        },
+        {
+            "source": "https://github.com/NilsSve/Library-RDCToolsLib.git",
+            "sws": "RDC-Windows-Sub-Classes-Library.sws",
+            "version": "1.0.22"
+        },
+        {
+            "source": "https://github.com/NilsSve/Library-DFAbout.git",
+            "sws": "RDC-DFAbout-Library.sws",
+            "version": "1.0.7"
+        },
+        {
+            "source": "https://github.com/NilsSve/Library-vwin32fh.git",
+            "sws": "StudioLibrary/vWin32fh-Library-DF26.0.sws",
+            "version": "1.0.1"
+        },
+        "DataFlex-dev/Web UI FlexTron#1.0.56",
+        "DataFlex-dev/Web UI Material Theme#1.0.4",
+        {
+            "source": "https://github.com/NilsSve/Library-RDCFlexTron.git",
+            "sws": "RDC-FlexTron-Library.sws",
+            "version": "0.9.41"
         }
     ],
+    "paths": {
+        "indexHtml": "AppSrc/FlexTronScriptIncludes.html"
+    },
     "projects": [
+        "DFUnitTestBuilder.src",
         "UnitTests.src"
     ]
 }

@@ -1,0 +1,254 @@
+// oTestBuilder-Tests.pkg - cTestBuilder: the INI reading and the paths it makes (pure), and then a whole run on two
+// small workspaces written to the temp folder - one in the INI format of earlier releases, one a DataFlex 26 JSON
+// workspace: the files found, the analysis, the report and the stub files.
+
+    Object oTestBuilder_Tests is a cTestFixture
+        Set psTestFixtureName to "Test builder"
+
+        // The object under test (DFUnit runs only the fixtures among its children)
+        Object oBuilder is a cTestBuilder
+            Set pbRecycle to False      // the tests' own files are deleted, not sent to the Recycle Bin
+        End_Object
+
+        // ---- helpers ---------------------------------------------------------------------------------------------
+
+        // The scratch folder of these tests, under the temp folder, ending in "\"
+        Function _Root Returns String
+            String sTemp
+            Get_Environment "TEMP" to sTemp
+            Function_Return (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilderTests_Builder\")
+        End_Function
+
+        Procedure _WriteFile String sFile String[] asLines
+            Boolean bOk
+            Move (rfDirectoryCreateEx(Left(sFile, RightPos("\", sFile)), False)) to bOk
+            Get rfWriteEncodedFileFromStringArray (&asLines) sFile C_NewLine False to bOk
+            Send Assert bOk ("written: " + sFile)
+        End_Procedure
+
+        // A package with a class whose method decides a lot, one a test calls, and a short one
+        Function _SamplePackage Returns String[]
+            String[] asLines
+            Move "Class cOrder is a cObject" to asLines[0]
+            Move "    Function Total Integer iCount Returns Integer" to asLines[1]
+            Move "        Integer iTotal" to asLines[2]
+            Move "        If (iCount > 10) Begin" to asLines[3]
+            Move "            Move 10 to iTotal" to asLines[4]
+            Move "        End" to asLines[5]
+            Move "        Else If (iCount > 5) Begin" to asLines[6]
+            Move "            Move 5 to iTotal" to asLines[7]
+            Move "        End" to asLines[8]
+            Move "        Function_Return iTotal" to asLines[9]
+            Move "    End_Function" to asLines[10]
+            Move "    Procedure Recalc" to asLines[11]
+            Move "        Integer i" to asLines[12]
+            Move "        For i from 1 to 3" to asLines[13]
+            Move "            Send Total i" to asLines[14]
+            Move "        Loop" to asLines[15]
+            Move "    End_Procedure" to asLines[16]
+            Move "    Procedure Short" to asLines[17]
+            Move "    End_Procedure" to asLines[18]
+            Move "End_Class" to asLines[19]
+            Function_Return asLines
+        End_Function
+
+        // ---- pure ------------------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure TestBuilder_IniValue
+            String[] asLines
+            Move "[WorkspacePaths]" to asLines[0]
+            Move "ConfigFile=.\Programs\Config.ws" to asLines[1]
+            Move "[Workspace]" to asLines[2]
+            Move "; AppSrcPath=.\Old" to asLines[3]
+            Move "  appsrcpath = .\AppSrc;.\Tests  " to asLines[4]
+            Send AssertSAreEqual ".\Programs\Config.ws" (IniValue(oBuilder, &asLines, "WorkspacePaths", "ConfigFile"))
+            Send AssertSAreEqual ".\AppSrc;.\Tests" (IniValue(oBuilder, &asLines, "workspace", "AppSrcPath"))
+            Send AssertSAreEqual "" (IniValue(oBuilder, &asLines, "WorkspacePaths", "AppSrcPath"))
+            Send AssertSAreEqual "" (IniValue(oBuilder, &asLines, "Workspace", "DataPath"))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_FullFolder
+            Send AssertSAreEqual "C:\WS\AppSrc\"     (FullFolder(oBuilder, ".\AppSrc", "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\AppSrc\"     (FullFolder(oBuilder, "AppSrc", "C:\WS"))
+            Send AssertSAreEqual "C:\Lib\"           (FullFolder(oBuilder, "..\Lib", "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\AppSrc\Sub\" (FullFolder(oBuilder, "AppSrc/Sub", "C:\WS\"))
+            Send AssertSAreEqual "D:\Other\"         (FullFolder(oBuilder, "D:\Other", "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\"            (FullFolder(oBuilder, ".", "C:\WS\"))
+            Send AssertSAreEqual ""                  (FullFolder(oBuilder, "  ", "C:\WS\"))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_ReadWsLines
+            String[] asWs
+            tBuilderWorkspace WS
+            Move "[Workspace]" to asWs[0]
+            Move "Home=..\" to asWs[1]
+            Move "AppSrcPath=.\AppSrc;.\Tests" to asWs[2]
+            Move "DDSrcPath=.\appsrc" to asWs[3]
+            Move "ProgramPath=.\Programs" to asWs[4]
+            Send ReadWsLines of oBuilder (&asWs) "C:\WS\Programs\Config.ws" (&WS)
+            Send AssertSAreEqual "C:\WS\" WS.sHome
+            Send AssertIAreEqual 2 (SizeOfArray(WS.asSourceFolders)) "a folder named twice counts once"
+            Send AssertSAreEqual "C:\WS\AppSrc\" WS.asSourceFolders[0]
+            Send AssertSAreEqual "C:\WS\Tests\" WS.asSourceFolders[1]
+            Send AssertSAreEqual "C:\WS\Programs\" WS.sPrograms
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_IsSourceFile
+            Send Assert (IsSourceFile(oBuilder, "C:\WS\AppSrc\cOrder.pkg")) "a package"
+            Send Assert (IsSourceFile(oBuilder, "C:\WS\AppSrc\Order.VW")) "a view, in any case"
+            Send Assert (IsSourceFile(oBuilder, "C:\WS\DDSrc\Order.dd")) "a data dictionary"
+            Send AssertFalse (IsSourceFile(oBuilder, "C:\WS\AppSrc\Order.prn")) "a compiler listing"
+            Send AssertFalse (IsSourceFile(oBuilder, "C:\WS\AppSrc\Order.pkgx")) "a longer extension"
+            Send AssertFalse (IsSourceFile(oBuilder, "C:\WS.pkg\AppSrc\README")) "no extension"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_StubFolder
+            Send AssertSAreEqual "C:\WS\DFUnitTestBuilder\" (StubFolder(oBuilder, "C:\WS"))
+            Send AssertSAreEqual "C:\WS\DFUnitTestBuilder\" (StubFolder(oBuilder, "C:\WS\"))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_MissingWorkspace
+            tBuilderWorkspace WS
+            Get ReadWorkspace of oBuilder (_Root(Self) + "NoSuch\NoSuch.sws") to WS
+            Send Assert (WS.sError contains "was not found") "says so, in words"
+            Send AssertSAreEqual "NoSuch" WS.sName
+        End_Procedure
+
+        // ---- a whole run -----------------------------------------------------------------------------------------
+
+        // An INI workspace of earlier releases: the .sws names Programs\Config.ws, which holds the paths. A test
+        // has called Recalc; Total is the method to test first; Short is not worth a test.
+        {Published = True}
+        Procedure TestBuilder_IniWorkspaceRun
+            String sRoot sFolder sAll
+            String[] asLines asReport asLog asStub
+            tBuilderWorkspace WS
+            tBuilderResult R
+            Integer iWritten
+            Boolean bOk
+
+            Move (_Root(Self) + "Ini\") to sRoot
+            Move "[WorkspacePaths]" to asLines[0]
+            Move "ConfigFile=.\Programs\Config.ws" to asLines[1]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Move "[Workspace]" to asLines[0]
+            Move "Home=..\" to asLines[1]
+            Move "AppSrcPath=.\AppSrc" to asLines[2]
+            Move "ProgramPath=.\Programs" to asLines[3]
+            Send _WriteFile (sRoot + "Programs\Config.ws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Move "Shop.src is a program: its methods are hard to test" to asLines[0]
+            Move "" to asLines[1]
+            Move "" to asLines[2]
+            Move "" to asLines[3]
+            Send _WriteFile (sRoot + "AppSrc\notes.txt") asLines
+            Move "# DFUnit coverage" to asLines[0]
+            Move "msg_recalc" to asLines[1]
+            Move "" to asLines[2]
+            Move "" to asLines[3]
+            Send _WriteFile (sRoot + "Programs\UnitTests.coverage.txt") asLines
+
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Send AssertSAreEqual "" WS.sError
+            Send AssertSAreEqual "Shop" WS.sName
+            Send AssertSAreEqual sRoot WS.sHome
+            Send AssertSAreEqual (sRoot + "Programs\") WS.sPrograms
+
+            Get Analyze of oBuilder WS to R
+            Send AssertIAreEqual 1 (SizeOfArray(R.asFiles)) "the package; notes.txt is no source file"
+            Send AssertIAreEqual 1 (SizeOfArray(R.aCoverageFiles))
+            Send AssertIAreEqual 2 R.iLogic "Total and Recalc"
+            Send AssertIAreEqual 1 R.iLogicCalled "Recalc"
+            Send AssertIAreEqual 1 R.iTrivial "Short"
+            Send AssertIAreEqual 1 (SizeOfArray(R.aRisk))
+            If (SizeOfArray(R.aRisk) = 1) Begin
+                Send AssertSAreEqual "Total" R.aRisk[0].sName
+            End
+
+            Get ReportLines of oBuilder R 20 to asReport
+            Move (StrJoinFromArray(asReport, Character(10))) to sAll
+            Send Assert (sAll contains "Test coverage of Shop") "the title"
+            Send Assert (sAll contains "UnitTests.coverage.txt") "the coverage file read"
+            Send Assert (sAll contains "THE 1 METHODS TO TEST FIRST") "the methods to test first"
+            Send Assert (sAll contains "AppSrc\cOrder.pkg  Ln 2") "the method, from the home folder"
+            Send Assert (sAll contains "1 of the 2 methods worth a test") "the summary"
+            Send AssertSAreEqual "SUMMARY" asReport[SizeOfArray(asReport) - 7]
+
+            Move (sRoot + "Out\") to sFolder
+            Get WriteStubs of oBuilder R 20 sFolder (&asLog) to iWritten
+            Send AssertIAreEqual 1 iWritten
+            Send AssertIAreEqual 1 (SizeOfArray(asLog))
+            Send Assert (vFilePathExists(sFolder + "oOrder-Tests.pkg")) "the stub file"
+            Move (rfReadEncodedFileAsStringArray(sFolder + "oOrder-Tests.pkg")) to asStub
+            Move (StrJoinFromArray(asStub, Character(10))) to sAll
+            Send Assert (sAll contains "Procedure Test_Total") "the stub"
+
+            // a second run replaces the file; no numbered copy beside it
+            Move (ResizeArray(asLog, 0)) to asLog
+            Get WriteStubs of oBuilder R 20 sFolder (&asLog) to iWritten
+            Send AssertIAreEqual 1 iWritten
+            Send AssertFalse (vFilePathExists(sFolder + "oOrder-Tests2.pkg")) "no number for the second run"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // A DataFlex 26 JSON workspace: paths in the .sws; the Programs folder is the default one, and there is no
+        // coverage file, so every method counts as untested.
+        {Published = True}
+        Procedure TestBuilder_JsonWorkspaceRun
+            String sRoot sAll
+            String[] asLines asReport asLog
+            tBuilderWorkspace WS
+            tBuilderResult R
+            Boolean bOk
+
+            Move (_Root(Self) + "Json\") to sRoot
+            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc", "Shared" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop26.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+
+            Get ReadWorkspace of oBuilder (sRoot + "Shop26.sws") to WS
+            Send AssertSAreEqual "" WS.sError
+            Send AssertSAreEqual "Shop26" WS.sName
+            Send AssertIAreEqual 3 (SizeOfArray(WS.asSourceFolders)) "AppSrc and Shared, and the DDSrc default folder"
+            Send AssertSAreEqual (sRoot + "Programs\") WS.sPrograms
+
+            Get Analyze of oBuilder WS to R
+            Send AssertIAreEqual 0 (SizeOfArray(R.aCoverageFiles))
+            Send AssertIAreEqual 0 R.iLogicCalled
+            Send AssertIAreEqual 2 (SizeOfArray(R.aRisk)) "Total and Recalc, neither called"
+            Get ReportLines of oBuilder R 20 to asReport
+            Move (StrJoinFromArray(asReport, Character(10))) to sAll
+            Send Assert (sAll contains "every method counts as not tested") "says there was no coverage file"
+
+            // SaveRun: the report, and the stubs when asked for - into a folder it makes
+            Get SaveRun of oBuilder R 1 True (sRoot + "Run\Deep\") True (&asLog) to bOk
+            Send Assert bOk "the run saved"
+            Send Assert (vFilePathExists(sRoot + "Run\Deep\" + CS_BuilderReportFile)) "the report file"
+            Send Assert (vFilePathExists(sRoot + "Run\Deep\oOrder-Tests.pkg")) "the stub file"
+            Send AssertIAreEqual 3 (SizeOfArray(asLog)) "the report, the stub file, the count"
+
+            // the next run clears the last one's files first: a stub left from it is gone; a file of another kind stays
+            Send _WriteFile (sRoot + "Run\Deep\oOld-Tests.pkg") asLines
+            Send _WriteFile (sRoot + "Run\Deep\Notes.txt") asLines
+            Move (ResizeArray(asLog, 0)) to asLog
+            Get SaveRun of oBuilder R 1 True (sRoot + "Run\Deep\") True (&asLog) to bOk
+            Send Assert bOk "the second run saved"
+            Send AssertFalse (vFilePathExists(sRoot + "Run\Deep\oOld-Tests.pkg")) "the old stub is gone"
+            Send Assert (vFilePathExists(sRoot + "Run\Deep\Notes.txt")) "another file stays"
+            Send Assert (vFilePathExists(sRoot + "Run\Deep\oOrder-Tests.pkg")) "the stub written again"
+            Send AssertSAreEqual "3 file(s) of the last run deleted." asLog[0]
+
+            // without bClearFirst nothing is removed
+            Send _WriteFile (sRoot + "Run\Deep\oOld-Tests.pkg") asLines
+            Get SaveRun of oBuilder R 1 True (sRoot + "Run\Deep\") False (&asLog) to bOk
+            Send Assert (vFilePathExists(sRoot + "Run\Deep\oOld-Tests.pkg")) "kept when not cleared"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+    End_Object

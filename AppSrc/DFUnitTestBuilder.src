@@ -1,0 +1,213 @@
+﻿// DFUnitTestBuilder.src - which methods of a DataFlex workspace to unit test first, and DFUnit test stubs for them.
+//
+//     DFUnitTestBuilder64.exe                 the window: choose a workspace, Analyze, Write test stubs
+//     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
+//                                             no window: the report (and the stubs) written, exit code 0 = done,
+//                                             1 = the workspace could not be read (BuilderBatch.pkg)
+//
+// Built on the same libraries as HolidaysFuncLibDemo: RDCToolsLib's classes, RDCFlexTron's theme and About page.
+Use DFAllEnt.pkg
+Use cRDCCJCommandBarSystem.pkg
+
+// giFTThemeMode and the CI_FTTheme* modes (RDCFlexTron): the theme is read after the application object (BuilderTheme.pkg).
+Use FTConstants.h.pkg
+
+Use cRDCApplication.pkg
+Object oApplication is a cRDCApplication
+    Set pbPreserveEnvironment to True
+    Set psCompany to "RDC Tools International"
+    Set psProduct to "DFUnit Test Builder"
+End_Object
+
+// /batch: the run, without a window - before any window is built. BuilderRunBatch never returns.
+Use BuilderBatch.pkg
+If (BuilderIsBatch()) Begin
+    Send BuilderRunBatch
+End
+
+// THE THEME - Light, Dark or Follow Windows, the toolbar's Theme button: read now, before the windows are built.
+Use BuilderTheme.pkg
+Send BuilderSeedTheme
+
+Use cRDCTooltipController.pkg
+Object oToolTipController is a cRDCTooltipController
+End_Object
+
+Use oEditContextMenu.pkg
+
+Object oMain is a Panel
+    Set Label to (psProduct(ghoApplication))
+    Set Location to 4 3
+    Set Size to 380 620
+//    Set Locate_Mode to Center_On_Screen
+    Set Icon to "UnitTesting.ico"
+
+    // In the dark theme the title bar is dark too - once the window exists.
+    Procedure Page Integer iPageObject
+        Forward Send Page iPageObject
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+    End_Procedure
+
+    Object oCommandBarSystem is a cRDCCJCommandBarSystem
+        Set peVisualTheme to (FTCJTheme())    // Visual Studio 2022 Light, or 2017 Dark (RDCFlexTron)
+
+        Object oMenuBar is a cCJMenuBar
+
+            Object oFileMenu is a cCJMenuItem
+                Set peControlType to xtpControlPopup
+                Set psCaption to "&File"
+                Set psDescription to "Quit the program."
+                Set psCategory to "Menus"
+
+                Object oExitMenu is a cCJExitMenuItem
+                End_Object
+            End_Object
+
+            Object oHelpMenu is a cCJMenuItem
+                Set peControlType to xtpControlPopup
+                Set psCaption to "&Help"
+                Set psDescription to "About the program, and where to report a bug."
+                Set psToolTip to "Help"
+
+                Object oAboutMenuItem is a cCJAboutMenuItem
+                End_Object
+
+                Object oSuggestion_MenuItem is a cCJMenuItem
+                    Set psCaption to "Suggest a feature, or report a bug..."
+                    Set psDescription to "The program's issues on GitHub"
+                    Set psImage to "Suggestion.ico"
+                    Procedure OnExecute Variant vCommandBarControl
+                        Runprogram Shell Background "https://github.com/NilsSve/DFUnitTestBuilder/issues"
+                    End_Procedure
+                End_Object
+
+                Object oKoFi_MenuItem is a cCJMenuItem
+                    Set psCaption to "Buy me a coffee"
+                    Set psDescription to "Support the work on the program"
+                    Set psImage to "Ko-fi.ico"
+                    Procedure OnExecute Variant vCommandBarControl
+                        Runprogram Shell Background "https://ko-fi.com/nilss"
+                    End_Procedure
+                End_Object
+            End_Object
+
+        End_Object
+
+        Object oMain_Toolbar is a cCJToolbar
+            Set psTitle to "Main Toolbar"
+
+            // THE THEME: a drop-down of the three choices, the one in use ticked. A new choice is saved and the
+            // program restarts in it (BuilderSwitchTheme).
+            Object oThemeToolItem is a cCJMenuItem
+                Set psCaption to "Theme"
+                Set psToolTip to "Theme"
+                Set psDescription to "Light, Dark or Follow Windows - the program restarts in the new theme"
+                Set psImage to "Themes.ico"
+                Set peControlType to xtpControlSplitButtonPopup
+
+                Object oThemeLightToolItem is a cCJMenuItem
+                    Set psCaption to "Light"
+                    Set psDescription to "The light theme"
+                    Function IsChecked Returns Boolean
+                        Function_Return (BuilderThemeChoice() = CI_FTThemeLight)
+                    End_Function
+                    Procedure OnExecute Variant vCommandBarControl
+                        Send BuilderSwitchTheme CI_FTThemeLight
+                    End_Procedure
+                End_Object
+
+                Object oThemeDarkToolItem is a cCJMenuItem
+                    Set psCaption to "Dark"
+                    Set psDescription to "The dark theme"
+                    Function IsChecked Returns Boolean
+                        Function_Return (BuilderThemeChoice() = CI_FTThemeDark)
+                    End_Function
+                    Procedure OnExecute Variant vCommandBarControl
+                        Send BuilderSwitchTheme CI_FTThemeDark
+                    End_Procedure
+                End_Object
+
+                Object oThemeSystemToolItem is a cCJMenuItem
+                    Set psCaption to "Follow Windows"
+                    Set psDescription to "Light or dark, as Windows has it for apps (read when the program starts)"
+                    Function IsChecked Returns Boolean
+                        Function_Return (BuilderThemeChoice() = CI_FTThemeSystem)
+                    End_Function
+                    Procedure OnExecute Variant vCommandBarControl
+                        Send BuilderSwitchTheme CI_FTThemeSystem
+                    End_Procedure
+                End_Object
+            End_Object
+
+            Object oAboutToolItem is a cCJAboutMenuItem
+                Set peControlStyle to xtpButtonIcon
+                Set pbControlBeginGroup to True
+            End_Object
+
+            Object oKoFiToolItem is a cCJMenuItem
+                Set psToolTip to "Coffee time!"
+                Set psDescription to "Buy me a coffee, to support me"
+                Set psImage to "Ko-fi.ico"
+                Procedure OnExecute Variant vCommandBarControl
+                    Runprogram Shell Background "https://ko-fi.com/nilss"
+                End_Procedure
+            End_Object
+
+            Object oSuggestionToolItem is a cCJMenuItem
+                Set psToolTip to "Suggest"
+                Set psDescription to "Suggest a feature, or report a bug..."
+                Set psImage to "Suggestion.ico"
+                Procedure OnExecute Variant vCommandBarControl
+                    Runprogram Shell Background "https://github.com/NilsSve/DFUnitTestBuilder/issues"
+                End_Procedure
+            End_Object
+
+            Object oExitToolItem is a cCJExitMenuItem
+                Set psImage to "ActionExit.ico"
+                Set psToolTip to "Exit"
+                Set psDescription to "Exit the program (Alt+F4)"
+                Set pbControlBeginGroup to True
+            End_Object
+
+        End_Object
+
+        Object oStatusBar is a cCJStatusBar
+            Object oStatusPane1 is a cCJStatusBarPane
+                Set piID to sbpIDIdlePane
+                Set pbStyleStretch to True
+            End_Object
+        End_Object
+
+    End_Object
+
+    Object oClientArea is a ClientArea
+        Use FTStdAbout.pkg              // the About dialog as a FlexTron page (RDCFlexTron); Help\About.html is its file
+
+        Use oTestBuilder.vw
+
+        Procedure Activate_About
+            Send DoAbout "" "" "" "" "" "E-mail: mailto:support@rdctools.com" "This is a FREE program. Please make a contribution if you find it useful. Just click the toolbar button to make a small donation." ("This tool was created with DataFlex" * String(C_DFVersion) * "from Data Access Worldwide. Please visit http://www.dataaccess.com for a free personal copy of DataFlex.")
+        End_Procedure
+
+    End_Object
+
+    // One view, always open: closing it would leave an empty window.
+    Function Exit_Loss_Confirmation For cUIObject Returns Integer
+        Function_Return 1
+    End_Function
+
+    Function Verify_Exit_Application Returns Integer
+        Function_Return 0
+    End_Function
+
+    // Setting the icon here as well puts it in the Windows taskbar.
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Set Icon to "UnitTesting.ico"
+    End_Procedure
+
+End_Object
+
+// The view opens by itself (pbAutoActivate) when Start_UI shows the window, after the window's saved place and
+// size are restored - activating it here, before Start_UI, showed the window too early: it came up maximized.
+Start_UI
