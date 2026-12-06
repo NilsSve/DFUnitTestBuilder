@@ -1,0 +1,54 @@
+# Files to be ignored by git in a DataFlex workspace
+
+# AppHtml
+**/apphtml/global.asa
+
+# AppSrc - compiler output
+**/appsrc/**/*.prn
+**/appsrc/**/*.dep
+**/appsrc/**/*.dbg
+**/appsrc/**/*.exe
+**/appsrc/**/*.err
+**/appsrc/**/*.fld
+**/appsrc/**/*.pbg
+**/appsrc/**/*.pdp
+**/appsrc/**/*.pkd
+**/appsrc/**/*.prp
+**/appsrc/config/classlist.xml
+# AppSrc\LoginEncryptionKey.inc IS tracked: this tool stores no passwords, and a fresh clone needs the
+# file to compile.
+
+# Data - table files and logs (Filelist.cfg is tracked)
+**/Data/**/*.log*
+**/Data/**/*.dat
+**/Data/**/*.vld
+**/Data/**/*.k*
+**/Data/**/*.bad
+**/Data/**/*.hdr
+**/Data/**/*.cch
+**/Data/**/*.tag
+
+# DDSrc
+**/ddsrc/**/*.def
+
+# IdeSrc
+**/idesrc/*.dsk
+**/idesrc/*.loc
+**/idesrc/*.mtd
+
+# Programs - built programs and their run output (Config.ws is tracked)
+**/programs/*.dbg
+**/programs/*.exe
+**/programs/*.log
+**/Programs/*.coverage.txt
+results.xml
+
+# Owned by the DataFlex package manager
+/DfPkg/
+*.sws.lock
+# DFUnit's package drops its scaffold launcher into the workspace root
+/SetupUnitTests.bat
+/SetupUnitTests.ps1
+
+*.tmp
+*.stackdump

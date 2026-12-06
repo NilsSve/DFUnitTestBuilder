@@ -1,0 +1,11 @@
+{
+    "description": "Building DFUnit tests",
+    "df": 26.0,
+    "dependencies": [
+        {
+            "source": "https://github.com/NilsSve/Library-DFUnit.git",
+            "sws": "RDC-DFUnit-Library.sws",
+            "version": "0.1.2"
+        }
+    ]
+}
