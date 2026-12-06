@@ -446,7 +446,8 @@ Class cTestCoverage is a cObject
     // A DFUnit test stub for a method: a published fixture procedure that calls it, the
     // parameters declared as locals, and an Assert to fill in - lines to paste into an Object ... is a cTestFixture,
     // indented for that. A class's method is called on an object the stub creates and destroys; a global method
-    // directly; any other on hoSubject, which the developer points at the object that declares it. Pure.
+    // directly; any other on hoSubject, which the developer points at the object that declares it - until then the
+    // test fails with a TODO, and nothing is sent to object 0. Pure.
     Function TestStub tCoverageMethod M Returns String[]
         String[] asOut asSplit asWord asType asParam
         Boolean[] abByRef
@@ -536,7 +537,13 @@ Class cTestCoverage is a cObject
             Move ("        Get Create (RefClass(" + M.sClass + ")) to hoSubject") to asOut[SizeOfArray(asOut)]
         End
         Else If (bObject) Begin
+            // Until the developer points hoSubject at the object, the test fails with the TODO: a message sent to
+            // object 0 is an "Invalid message" error box (error 98) in the middle of the test run.
             Move ("        Move 0 to hoSubject   // TODO: the object that declares " + M.sName) to asOut[SizeOfArray(asOut)]
+            Move "        If (hoSubject = 0) Begin" to asOut[SizeOfArray(asOut)]
+            Move ("            Send Assert False " + '"' + M.sName + ": TODO - point hoSubject at the object that declares it" + '"') to asOut[SizeOfArray(asOut)]
+            Move "            Procedure_Return" to asOut[SizeOfArray(asOut)]
+            Move "        End" to asOut[SizeOfArray(asOut)]
         End
         If (bParsed = False) Begin
             Move "        // TODO: the declaration's parameters could not be read - add them to the call." to asOut[SizeOfArray(asOut)]

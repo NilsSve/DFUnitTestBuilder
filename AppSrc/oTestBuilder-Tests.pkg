@@ -270,6 +270,7 @@
             Send Assert (sAll contains (Character(10) + "Define DFUNIT_ENABLE_COVERAGE for 1" + Character(10) + "Use DFUnit.pkg")) "DFUnit, recording the calls"
             Send Assert (sAll contains (Character(10) + "Use cOrder.pkg" + Character(10) + "Use Customer.dd" + Character(10))) "the files under test, in order"
             Send Assert (sAll contains '"Shop Unit Tests"') "the product name"
+            Send Assert (Pos("Object oApplication", sAll) < Pos("Use cOrder.pkg", sAll)) "the application object first: a data dictionary opens its table as it is Used"
             Send Assert (sAll contains "    Use oUnit_Tests.pkg") "the root fixture"
             Send AssertSAreEqual "Send AutoRun of ghoTestApplication" asLines[SizeOfArray(asLines) - 1] "runs last"
 
@@ -342,12 +343,12 @@
             Send Assert (sLow contains '"dependencies":["other/lib#1.0"]') "kept as it was"
         End_Procedure
 
-        // DFUnit counts as there when a dependency names it - a package or a library path - or DFUnit.pkg is in a
-        // source folder.
+        // DFUnit is there as DFUnit.pkg in a source folder, a library named by its path, or a package named AND
+        // installed (its DfPkg folder); a package named but not installed is told apart; else none.
         {Published = True}
-        Procedure TestBuilder_WorkspaceHasDFUnit
+        Procedure TestBuilder_DFUnitState
             String sRoot
-            String[] asLines
+            String[] asLines asLog
             tBuilderResult R
             Boolean bOk
 
@@ -357,21 +358,41 @@
             Move '{ "df": 26.0, "dependencies": [ "Other/Lib#1.0" ] }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
             Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to R.WS
-            Send AssertFalse (WorkspaceHasDFUnit(oBuilder, R)) "another library only"
+            Send AssertIAreEqual CI_DFUnitNone (DFUnitState(oBuilder, R)) "another package only"
 
             Move '{ "df": 26.0, "dependencies": [ "Libraries/DFUnit/RDC-DFUnit-Library.sws" ] }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
-            Send Assert (WorkspaceHasDFUnit(oBuilder, R)) "a library, by its path"
+            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, R)) "a library, by its path"
 
             Move '{ "df": 26.0, "dependencies": [ { "source": "https://github.com/NilsSve/Library-DFUnit.git", "version": "0.1.3" } ] }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
-            Send Assert (WorkspaceHasDFUnit(oBuilder, R)) "a package"
+            Send AssertIAreEqual CI_DFUnitNotInstalled (DFUnitState(oBuilder, R)) "a package named, not installed"
+            Move (rfDirectoryCreateEx((sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.3\"), False)) to bOk
+            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, R)) "the package installed"
 
+            // EnsureDFUnit: nothing to do when it is there - no df-cli run, no backup
+            Get EnsureDFUnit of oBuilder R (&asLog) to bOk
+            Send Assert bOk "there already"
+            Send AssertSAreEqual "DFUnit is in the workspace already." asLog[0]
+            Send AssertFalse (vFilePathExists(sRoot + "Shop.sws.bak")) "the workspace file not touched"
+
+            Move (rfRemoveFolderTree(sRoot + "DfPkg")) to bOk
             Move '{ "df": 26.0 }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
             Send _WriteFile (sRoot + "AppSrc\DFUnit.pkg") asLines
-            Send Assert (WorkspaceHasDFUnit(oBuilder, R)) "DFUnit.pkg in a source folder"
+            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, R)) "DFUnit.pkg in a source folder"
             Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // SwsChanged with DFUnit only: the dependency added, the paths and projects left as they are
+        {Published = True}
+        Procedure TestBuilder_SwsChangedDFUnitOnly
+            String sOut sError sLow
+            Get SwsChanged of oBuilder '{ "df": 26.0, "projects": [ "Shop.src" ] }' False True (&sError) to sOut
+            Move (Lowercase(Replaces(" ", Replaces(Character(10), sOut, ""), ""))) to sLow
+            Send Assert (sLow contains "library-dfunit") "DFUnit added"
+            Send AssertFalse (sLow contains '"paths"') "no paths made"
+            Send Assert (sLow contains '"projects":["shop.src"]') "the projects as they were"
         End_Procedure
 
         // df-cli.exe of the DataFlex these tests are built with
@@ -409,6 +430,8 @@
             Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests.src")) "the test program"
             Send Assert (vFilePathExists(sRoot + "UnitTests\oUnit_Tests.pkg")) "the root fixture"
             Send Assert (vFilePathExists(sRoot + "UnitTests\oOrder-Tests.pkg")) "the stubs"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.cfg"), Character(10))) to sAll
+            Send Assert (sAll contains "64BitSuffix=64") "the project file: built as UnitTests64.exe"
             Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\oUnit_Tests.pkg"), Character(10))) to sAll
             Send Assert (sAll contains "    Use oOrder-Tests.pkg") "the stubs' Use line"
             Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.src"), Character(10))) to sAll
@@ -430,7 +453,7 @@
             // a second set-up is refused, and writes nothing
             Move (ResizeArray(asLog, 0)) to asLog
             Get SetUpTestProgram of oBuilder R 20 False (&asLog) to iResult
-            Send AssertIAreEqual CI_BuilderSetUpRefused iResult
+            Send AssertIAreEqual CI_BuilderSetUpHasProgram iResult
             Send Assert (asLog[0] contains "has a test program already") "says why"
             Send AssertFalse (vFilePathExists(sSws + ".bak2")) "no second backup"
             Move (rfRemoveFolderTree(sRoot)) to bOk

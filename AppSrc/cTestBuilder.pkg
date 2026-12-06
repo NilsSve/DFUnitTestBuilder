@@ -34,6 +34,7 @@ Define CS_BuilderFolder      for "DFUnitTestBuilder"
 // program is built with.
 Define CS_BuilderTestFolder    for "UnitTests"
 Define CS_BuilderTestProgram   for "UnitTests.src"
+Define CS_BuilderTestConfig    for "UnitTests.cfg"
 Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
@@ -44,7 +45,13 @@ Define CI_BuilderSetUpDone    for 0
 Define CI_BuilderSetUpRefused for 1     // nothing written: the log says why (a test program there already, ...)
 Define CI_BuilderSetUpFailed  for 2     // a file could not be written
 Define CI_BuilderSetUpNotInstalled for 3    // set up, but DFUnit could not be installed: the log says why
+Define CI_BuilderSetUpHasProgram for 4      // nothing set up: the workspace has a test program already
 Define CI_BuilderInstallSeconds for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
+
+// Where DFUnit is in a workspace (DFUnitState)
+Define CI_DFUnitNone         for 0
+Define CI_DFUnitNotInstalled for 1
+Define CI_DFUnitThere        for 2
 #IFNDEF vFOF_NOERRORUI
 Define vFOF_NOERRORUI for |CI$0400
 #ENDIF
@@ -700,14 +707,16 @@ Class cTestBuilder is a cObject
         Move "Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
         Move "Use DFUnit.pkg" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
+        Move "// First: the application object opens the workspace - its data files among it - before the code under test" to asOut[SizeOfArray(asOut)]
+        Move "// opens a table (a data dictionary's Open)." to asOut[SizeOfArray(asOut)]
+        Move "Object oApplication is a cApplication" to asOut[SizeOfArray(asOut)]
+        Move ('    Set psProduct to "' + sName + ' Unit Tests"') to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
         Move "// The code under test" to asOut[SizeOfArray(asOut)]
         For i from 0 to (SizeOfArray(asUses) - 1)
             Move ("Use " + asUses[i]) to asOut[SizeOfArray(asOut)]
         Loop
-        Move "" to asOut[SizeOfArray(asOut)]
-        Move "Object oApplication is a cApplication" to asOut[SizeOfArray(asOut)]
-        Move ('    Set psProduct to "' + sName + ' Unit Tests"') to asOut[SizeOfArray(asOut)]
-        Move "End_Object" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "Object oTestApplication is a cDFUnitTestApplication" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
@@ -718,6 +727,22 @@ Class cTestBuilder is a cObject
         Move "" to asOut[SizeOfArray(asOut)]
         Move "// Reads the command line, then shows the test-runner window or runs the tests on the console and exits." to asOut[SizeOfArray(asOut)]
         Move "Send AutoRun of ghoTestApplication" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The test program's project file, UnitTests.cfg, beside it: x64, and the "64" suffix its comments name
+    // (UnitTests64.exe). Without one the Studio wrote its own at the first compile, but looked for UnitTests.exe -
+    // "The program file cannot be found" - when the program was up to date. Pure.
+    Function TestConfigLines Returns String[]
+        String[] asOut
+        Move "[Application]" to asOut[0]
+        Move "BuildManifestFile=1" to asOut[SizeOfArray(asOut)]
+        Move "EmbedManifestFile=1" to asOut[SizeOfArray(asOut)]
+        Move "DPIAware=1" to asOut[SizeOfArray(asOut)]
+        Move "CompilerWarnings=1" to asOut[SizeOfArray(asOut)]
+        Move "[Compiler]" to asOut[SizeOfArray(asOut)]
+        Move "Platform=x64" to asOut[SizeOfArray(asOut)]
+        Move "64BitSuffix=64" to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -965,11 +990,11 @@ Class cTestBuilder is a cObject
         Function_Return hoArray
     End_Function
 
-    // A DataFlex 26 workspace file's JSON, with what the test program needs: the test folder among the source
-    // folders, UnitTests.src among the projects - as a test project - and, when bAddDFUnit, the DFUnit library
-    // among the dependencies. What is there is kept, in its order; what is there already is not added twice.
-    // Returns "" - and sError says why - when sJson is no JSON object. Pure.
-    Function SwsWithTestProgram String sJson Boolean bAddDFUnit String ByRef sError Returns String
+    // A DataFlex 26 workspace file's JSON, changed: when bTestProgram, the test folder among the source folders and
+    // UnitTests.src among the projects - as a test project; when bAddDFUnit, the DFUnit library among the
+    // dependencies. What is there is kept, in its order; what is there already is not added twice. Returns "" - and
+    // sError says why - when sJson is no JSON object. Pure.
+    Function SwsChanged String sJson Boolean bTestProgram Boolean bAddDFUnit String ByRef sError Returns String
         Handle hoJson hoNew hoItem hoChanged
         String sMember sOut
         Integer i
@@ -1000,11 +1025,11 @@ Class cTestBuilder is a cObject
                 Get JsonDependencies hoItem to hoChanged
                 Move True to bDeps
             End
-            Else If (sMember = "paths") Begin
+            Else If (sMember = "paths" and bTestProgram) Begin
                 Get JsonPaths hoItem to hoChanged
                 Move True to bPaths
             End
-            Else If (sMember = "projects") Begin
+            Else If (sMember = "projects" and bTestProgram) Begin
                 Get JsonProjects hoItem to hoChanged
                 Move True to bProjects
             End
@@ -1022,12 +1047,12 @@ Class cTestBuilder is a cObject
             Send SetMember of hoNew "dependencies" hoChanged
             Send Destroy of hoChanged
         End
-        If (bPaths = False) Begin
+        If (bPaths = False and bTestProgram) Begin
             Get JsonPaths 0 to hoChanged
             Send SetMember of hoNew "paths" hoChanged
             Send Destroy of hoChanged
         End
-        If (bProjects = False) Begin
+        If (bProjects = False and bTestProgram) Begin
             Get JsonProjects 0 to hoChanged
             Send SetMember of hoNew "projects" hoChanged
             Send Destroy of hoChanged
@@ -1039,6 +1064,11 @@ Class cTestBuilder is a cObject
         Send Destroy of hoNew
         Send Destroy of hoJson
         Function_Return (JsonIndented(Self, sOut))
+    End_Function
+
+    // SwsChanged for a test program: the test folder, UnitTests.src and - when bAddDFUnit - DFUnit. Pure.
+    Function SwsWithTestProgram String sJson Boolean bAddDFUnit String ByRef sError Returns String
+        Function_Return (SwsChanged(Self, sJson, True, bAddDFUnit, &sError))
     End_Function
 
     // A file's bytes, as they are; none when it cannot be read.
@@ -1098,24 +1128,44 @@ Class cTestBuilder is a cObject
 
     // ---- DFUnit in the workspace -------------------------------------------------------------------------------
 
-    // Whether the workspace has DFUnit already: named among the .sws's dependencies - as a package, or as a library
-    // by its path - or DFUnit.pkg in one of its source folders.
-    Function WorkspaceHasDFUnit tBuilderResult R Returns Boolean
+    // Where DFUnit is in the workspace: CI_DFUnitThere - DFUnit.pkg in one of its source folders, a library named
+    // by its path among the .sws's dependencies, or a package named there AND installed (its folder in DfPkg);
+    // CI_DFUnitNotInstalled - a package named, but not installed (the Studio, or df-cli config, has not run since);
+    // CI_DFUnitNone - not named at all.
+    Function DFUnitState tBuilderResult R Returns Integer
         tSwsFile Sws
+        tRFSearchResult[] aFolders
+        String sNamed
         Integer i
+        Boolean bNamed
 
-        Move (rfReadSwsJsonFile(R.WS.sSwsFile)) to Sws
-        For i from 0 to (SizeOfArray(Sws.aDependencies) - 1)
-            If (Lowercase(Sws.aDependencies[i].sSource + " " + Sws.aDependencies[i].sSws + " " + Sws.aDependencies[i].sPath) contains "dfunit") Begin
-                Function_Return True
-            End
-        Loop
         For i from 0 to (SizeOfArray(R.WS.asSourceFolders) - 1)
             If (vFilePathExists(R.WS.asSourceFolders[i] + "DFUnit.pkg")) Begin
-                Function_Return True
+                Function_Return CI_DFUnitThere
             End
         Loop
-        Function_Return False
+        Move False to bNamed
+        Move (rfReadSwsJsonFile(R.WS.sSwsFile)) to Sws
+        For i from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            Move (Lowercase(Sws.aDependencies[i].sSource + " " + Sws.aDependencies[i].sSws + " " + Sws.aDependencies[i].sPath)) to sNamed
+            If (sNamed contains "dfunit") Begin
+                Move True to bNamed
+                // a library: a path to its .sws, not a package name (Owner/Name#version) nor a repository
+                If (Sws.aDependencies[i].bIsObject = False and (Pos("#", Sws.aDependencies[i].sPath) = 0) and Lowercase(Right(Trim(Sws.aDependencies[i].sPath), 4)) = ".sws") Begin
+                    Function_Return CI_DFUnitThere
+                End
+            End
+        Loop
+        If (bNamed = False) Begin
+            Function_Return CI_DFUnitNone
+        End
+        Move (rfFileSearch((vFolderFormat(R.WS.sHome) + "DfPkg\*"), DIRMODE_DIRECTORIES_ONLY, False)) to aFolders
+        For i from 0 to (SizeOfArray(aFolders) - 1)
+            If (Lowercase(aFolders[i].sFilename) contains "dfunit") Begin
+                Function_Return CI_DFUnitThere
+            End
+        Loop
+        Function_Return CI_DFUnitNotInstalled
     End_Function
 
     // df-cli.exe of the DataFlex this program runs on, found by its install folder in the registry; "" when it is
@@ -1202,23 +1252,77 @@ Class cTestBuilder is a cObject
         Function_Return False
     End_Function
 
+    // The workspace file changed (SwsChanged): the old one kept first (BackupName), then the new one written as
+    // UTF-8. sBackup gets the backup's name. False - and asLog says why - when it could not be changed; the old file
+    // is then as it was.
+    Function ChangeSws tBuilderWorkspace WS Boolean bTestProgram Boolean bAddDFUnit String ByRef sBackup String[] ByRef asLog Returns Boolean
+        UChar[] ucOld
+        String sJson sNew sError
+        Boolean bOk
+
+        Move "" to sBackup
+        Get ReadBytes WS.sSwsFile to ucOld
+        Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
+        Get SwsChanged sJson bTestProgram bAddDFUnit (&sError) to sNew
+        If (sError <> "") Begin
+            Move sError to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get BackupName WS.sSwsFile to sBackup
+        Get WriteBytes sBackup ucOld to bOk
+        If (bOk = False) Begin
+            Move ("The backup " + sBackup + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get WriteBytes WS.sSwsFile (rfStringToUtf8Bytes(sNew)) to bOk
+        If (bOk = False) Begin
+            Move ("The workspace file " + WS.sSwsFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Function_Return True
+    End_Function
+
+    // DFUnit in the workspace, installed: named in the .sws when it is not (ChangeSws, with a backup), then
+    // installed (InstallPackages). Nothing to do when it is there already (DFUnitState). False - and asLog says
+    // why - when it could not be.
+    Function EnsureDFUnit tBuilderResult R String[] ByRef asLog Returns Boolean
+        String sBackup
+        Integer iState
+        Boolean bOk
+
+        Get DFUnitState R to iState
+        If (iState = CI_DFUnitThere) Begin
+            Move "DFUnit is in the workspace already." to asLog[SizeOfArray(asLog)]
+            Function_Return True
+        End
+        If (iState = CI_DFUnitNone) Begin
+            Get ChangeSws R.WS False True (&sBackup) (&asLog) to bOk
+            If (bOk = False) Begin
+                Function_Return False
+            End
+            Move ("The workspace file now names the DFUnit library. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+        End
+        Get InstallPackages R.WS (&asLog) to bOk
+        Function_Return bOk
+    End_Function
+
     // ---- Setting up --------------------------------------------------------------------------------------------
 
     // The workspace gets a DFUnit test program, ready to build: in TestFolder - made here - UnitTests.src, its root
     // fixture and the test stubs for the iTop riskiest methods; and the .sws names that folder and the program
-    // (SwsWithTestProgram), the old .sws kept beside it (BackupName). DFUnit: a workspace that has it already
-    // (WorkspaceHasDFUnit) keeps it as it is; else bAddDFUnit adds it to the .sws and installs it at once
-    // (InstallPackages), and without bAddDFUnit the log says to add it. Only for a DataFlex 26 workspace without a
-    // test program and without that folder: else nothing is written, and the log says why. asLog gets a line per
-    // step, in plain words. Returns CI_BuilderSetUpDone, -Refused, -Failed or -NotInstalled.
+    // (ChangeSws), the old .sws kept beside it. DFUnit: a workspace that has it (DFUnitState) keeps it as it is;
+    // else bAddDFUnit names it in the .sws when it is not named, and installs it at once (InstallPackages); without
+    // bAddDFUnit the log says what to do. Only for a DataFlex 26 workspace without a test program and without that
+    // folder: else nothing is written, and the log says why - CI_BuilderSetUpHasProgram when it has a test program
+    // (EnsureDFUnit can still install DFUnit for it). asLog gets a line per step, in plain words. Returns
+    // CI_BuilderSetUpDone, -Refused, -HasProgram, -Failed or -NotInstalled.
     Function SetUpTestProgram tBuilderResult R Integer iTop Boolean bAddDFUnit String[] ByRef asLog Returns Integer
         tSwsFile Sws
         tRFSearchResult[] aFound
         String[] asFixtures asLines
-        String sFolder sExisting sWritten sJson sNew sError sBackup
-        UChar[] ucOld
-        Integer i iStubs
-        Boolean bOk bHasDFUnit
+        String sFolder sExisting sWritten sBackup
+        Integer i iStubs iState
+        Boolean bOk bInstall
         DateTime dtNow
 
         If (R.WS.sError <> "") Begin
@@ -1235,7 +1339,7 @@ Class cTestBuilder is a cObject
         If (sExisting <> "") Begin
             Move ("The workspace has a test program already: " + ShownPath(phoCoverage(Self), sExisting, R.WS.sHome) + ".") to asLog[SizeOfArray(asLog)]
             Move "Write test stubs instead, and copy the ones you want to the folder of its test files." to asLog[SizeOfArray(asLog)]
-            Function_Return CI_BuilderSetUpRefused
+            Function_Return CI_BuilderSetUpHasProgram
         End
         Get TestFolder R.WS.sHome to sFolder
         If (vFilePathExists(Left(sFolder, (Length(sFolder) - 1)))) Begin
@@ -1274,44 +1378,44 @@ Class cTestBuilder is a cObject
             Function_Return CI_BuilderSetUpFailed
         End
         Move ("  " + Pad(CS_BuilderTestProgram, 40) + "the test program") to asLog[SizeOfArray(asLog)]
+        Get WriteLines (sFolder + CS_BuilderTestConfig) (TestConfigLines(Self)) to bOk
+        If (bOk = False) Begin
+            Move ("  " + sFolder + CS_BuilderTestConfig + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Move ("  " + Pad(CS_BuilderTestConfig, 40) + "its project settings: x64, built as UnitTests64.exe") to asLog[SizeOfArray(asLog)]
         Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
 
-        // The workspace file: the backup first, then the new one
-        Get WorkspaceHasDFUnit R to bHasDFUnit
-        Move (bAddDFUnit and (bHasDFUnit = False)) to bAddDFUnit
-        Get ReadBytes R.WS.sSwsFile to ucOld
-        Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
-        Get SwsWithTestProgram sJson bAddDFUnit (&sError) to sNew
-        If (sError <> "") Begin
-            Move sError to asLog[SizeOfArray(asLog)]
-            Function_Return CI_BuilderSetUpFailed
-        End
-        Get BackupName R.WS.sSwsFile to sBackup
-        Get WriteBytes sBackup ucOld to bOk
+        // The workspace file (the backup first), and DFUnit: added when it is not named, installed when it is not
+        // installed - when asked
+        Get DFUnitState R to iState
+        Move (bAddDFUnit and iState <> CI_DFUnitThere) to bInstall
+        Get ChangeSws R.WS True (bAddDFUnit and iState = CI_DFUnitNone) (&sBackup) (&asLog) to bOk
         If (bOk = False) Begin
-            Move ("The backup " + sBackup + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpFailed
         End
-        Get WriteBytes R.WS.sSwsFile (rfStringToUtf8Bytes(sNew)) to bOk
-        If (bOk = False) Begin
-            Move ("The workspace file " + R.WS.sSwsFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
-            Function_Return CI_BuilderSetUpFailed
-        End
-        If (bHasDFUnit) Begin
+        If (iState = CI_DFUnitThere) Begin
             Move ("The workspace file now names the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + " - DFUnit it has already. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
         End
-        Else If (bAddDFUnit) Begin
+        Else If (bInstall and iState = CI_DFUnitNone) Begin
             Move ("The workspace file now names the DFUnit library, the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
-            // At once: the Studio reloads a workspace whose .sws changed, and DFUnit has to be there by then
-            Get InstallPackages R.WS (&asLog) to bOk
         End
         Else Begin
             Move ("The workspace file now names the " + CS_BuilderTestFolder + " folder and " + CS_BuilderTestProgram + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+        End
+        If (bInstall) Begin
+            // At once: the Studio reloads a workspace whose .sws changed, and DFUnit has to be there by then
+            Get InstallPackages R.WS (&asLog) to bOk
+        End
+        Else If (iState = CI_DFUnitNone) Begin
             Move ("DFUnit was not installed: add it to the workspace - as a library or a package - before you compile " + CS_BuilderTestProgram + ".") to asLog[SizeOfArray(asLog)]
+        End
+        Else If (iState = CI_DFUnitNotInstalled) Begin
+            Move "DFUnit is named in the workspace file but not installed: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
         End
         Move "Next: if the workspace is open in the Studio, close it and open it again." to asLog[SizeOfArray(asLog)]
         Move ("Compile " + CS_BuilderTestProgram + ", and fill in each TODO of the stubs.") to asLog[SizeOfArray(asLog)]
-        If (bAddDFUnit and bOk = False) Begin
+        If (bInstall and bOk = False) Begin
             Function_Return CI_BuilderSetUpNotInstalled
         End
         Function_Return CI_BuilderSetUpDone

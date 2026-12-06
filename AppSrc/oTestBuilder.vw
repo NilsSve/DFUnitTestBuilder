@@ -112,14 +112,52 @@ Object oTestBuilder is a cRDCView
         Send FTInfoBox (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder) "Write test stubs"
     End_Procedure
 
+    // Yes, when DFUnit - missing from the workspace as iState says (DFUnitState) - is to be installed now. sIntro
+    // opens the question; sNo says, as a whole sentence, what happens on No. Each answer says what it does, step by
+    // step. A package the workspace file names already, on a computer without df-cli, is not asked about: only the
+    // Studio can install it, and it does so by itself.
+    Function AskInstallDFUnit Integer iState String sIntro String sNo Returns Boolean
+        String sCRLF sWhat sYes
+        Integer iAnswer
+        Boolean bDfCli
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Move (DfCliFile(oBuilder) <> "") to bDfCli
+        If (iState = CI_DFUnitNotInstalled and bDfCli = False) Begin
+            Function_Return False
+        End
+
+        If (iState = CI_DFUnitNotInstalled) Begin
+            Move "The workspace file names DFUnit, but DFUnit is not installed: the workspace's DfPkg folder does not have it." to sWhat
+            Move ("Yes: DataFlex's df-cli installs DFUnit " + CS_BuilderDFUnitVersion + " into the workspace now.") to sYes
+        End
+        Else If (bDfCli) Begin
+            Move "The workspace does not have DFUnit - neither as a library nor as a package." to sWhat
+            Move ("Yes: DFUnit " + CS_BuilderDFUnitVersion + " is added to the workspace file, and DataFlex's df-cli installs it into the workspace now.") to sYes
+        End
+        Else Begin
+            Move "The workspace does not have DFUnit - neither as a library nor as a package." to sWhat
+            Move ("Yes: DFUnit " + CS_BuilderDFUnitVersion + " is added to the workspace file. It cannot be installed now - DataFlex's df-cli.exe is not on this computer - so the Studio installs it the next time it opens the workspace.") to sYes
+        End
+        If (bDfCli) Begin
+            Move (sYes + " If this computer does not have DFUnit yet, df-cli downloads it from GitHub first. That can take a minute.") to sYes
+        End
+
+        Get FTYesNoBox (sIntro + sWhat + sCRLF + sCRLF + "Install DFUnit now?" + sCRLF + sCRLF + ;
+            sYes + sCRLF + sCRLF + ;
+            "No: " + sNo) "Install DFUnit" MB_DEFBUTTON1 to iAnswer
+        Function_Return (iAnswer = MBR_Yes)
+    End_Function
+
     // A DFUnit test program for the workspace, ready to build (cTestBuilder's SetUpTestProgram), after a Yes: it
-    // changes the workspace file.
+    // changes the workspace file. DFUnit is installed too, after a Yes, when it is missing - also for a workspace that
+    // has a test program already (EnsureDFUnit): one set up before DFUnit was installed, say.
     Procedure SetUpTestProgram
         tBuilderResult R
         String[] asLog
-        String sSws sFolder sCRLF sHow
-        Integer iResult iAnswer
-        Boolean bInstall
+        String sSws sFolder sCRLF sExisting sNo
+        Integer iResult iAnswer iState
+        Boolean bInstall bOk
 
         Move (Character(13) + Character(10)) to sCRLF
         Get Value of oWorkspace_fm to sSws
@@ -132,35 +170,62 @@ Object oTestBuilder is a cRDCView
         If (R.WS.sError <> "") Begin
             Procedure_Return
         End
+        Get DFUnitState of oBuilder R to iState
+
+        // A test program there already: nothing to set up - but DFUnit can still be missing
+        Get ExistingTestProgram of oBuilder R to sExisting
+        If (sExisting <> "") Begin
+            Move (ShownPath(phoCoverage(oBuilder), sExisting, R.WS.sHome)) to sExisting
+            If (iState = CI_DFUnitThere) Begin
+                Send FTInfoBox (R.WS.sName + " has a test program already, " + sExisting + ", and DFUnit is installed: there is nothing to set up." + sCRLF + sCRLF + ;
+                    "To compile the test program: open the workspace in the Studio and compile " + sExisting + ". If the workspace is open in the Studio already, close it and open it again first - the Studio reads the workspace file only when it opens it." + sCRLF + sCRLF + ;
+                    "For more tests: Write test stubs, and copy the stubs you want into the test program's folder.") "Set up test program"
+                Procedure_Return
+            End
+            If (iState = CI_DFUnitNotInstalled and DfCliFile(oBuilder) = "") Begin
+                Send FTInfoBox (R.WS.sName + " has a test program already, " + sExisting + "." + sCRLF + sCRLF + ;
+                    "The workspace file names DFUnit, but DFUnit is not installed, and it cannot be installed from here: DataFlex's df-cli.exe is not on this computer." + sCRLF + sCRLF + ;
+                    "Open the workspace in the Studio: it installs DFUnit by itself.") "Set up test program"
+                Procedure_Return
+            End
+            Get AskInstallDFUnit iState (R.WS.sName + " has a test program already, " + sExisting + ". The test program cannot be compiled until DFUnit is installed." + sCRLF + sCRLF) ;
+                "Nothing is changed or installed." to bInstall
+            If (bInstall = False) Begin
+                Procedure_Return
+            End
+            Send Cursor_Wait of Cursor_Control
+            Get EnsureDFUnit of oBuilder R (&asLog) to bOk
+            Send Cursor_Ready of Cursor_Control
+            Set psAnalyzed to ""
+            Send FTInfoBox (StrJoinFromArray(asLog, sCRLF) + sCRLF + sCRLF + "Next: if the workspace is open in the Studio, close it and open it again.") "Install DFUnit"
+            Procedure_Return
+        End
+
         Get TestFolder of oBuilder R.WS.sHome to sFolder
         Get FTYesNoBox ("Set up a DFUnit test program for " + R.WS.sName + "?" + sCRLF + sCRLF + ;
             "The test program, its root fixture and the test stubs for the methods the combo names go into a new folder: " + sFolder + sCRLF + sCRLF + ;
-            "The workspace file is changed to name the DFUnit library, that folder and the test program. The old one is kept beside it, as a .bak file." + sCRLF + sCRLF + ;
+            "The workspace file is changed to name that folder and the test program. The old one is kept beside it, as a .bak file." + sCRLF + sCRLF + ;
             "If the workspace is open in the Studio, close it first.") "Set up test program" MB_DEFBUTTON1 to iAnswer
         If (iAnswer <> MBR_Yes) Begin
             Procedure_Return
         End
 
-        // DFUnit: installed now, or left to the user - asked only when the workspace has none
+        // DFUnit: installed now, or left to the user - asked only when it is missing
         Move False to bInstall
-        If (WorkspaceHasDFUnit(oBuilder, R) = False) Begin
-            If (DfCliFile(oBuilder) = "") Begin
-                Move "The Studio installs it the next time it opens the workspace (DataFlex's df-cli.exe is not on this computer)." to sHow
+        If (iState <> CI_DFUnitThere) Begin
+            If (iState = CI_DFUnitNone) Begin
+                Move "The test program is set up, but DFUnit is not added. Add DFUnit to the workspace yourself - as a library or a package - before you compile the test program." to sNo
             End
             Else Begin
-                Move "It is installed now, by DataFlex's df-cli (from GitHub) - that can take a minute." to sHow
+                Move "The test program is set up, but DFUnit is not installed now. The Studio installs it the next time it opens the workspace." to sNo
             End
-            Get FTYesNoBox ("DFUnit is not in " + R.WS.sName + " - neither as a library nor as a package - and the test program needs it." + sCRLF + sCRLF + ;
-                "Install DFUnit?" + sCRLF + sCRLF + ;
-                "Yes: DFUnit " + CS_BuilderDFUnitVersion + " is added to the workspace file as a package. " + sHow + sCRLF + sCRLF + ;
-                "No: the test program is set up without it. Add DFUnit to the workspace yourself - as a library or a package - before you compile it.") "Install DFUnit" MB_DEFBUTTON1 to iAnswer
-            Move (iAnswer = MBR_Yes) to bInstall
+            Get AskInstallDFUnit iState ("The test program needs DFUnit." + sCRLF + sCRLF) sNo to bInstall
         End
 
         Send Cursor_Wait of Cursor_Control
         Get SetUpTestProgram of oBuilder R (TopWanted(Self)) bInstall (&asLog) to iResult
         Send Cursor_Ready of Cursor_Control
-        If (iResult <> CI_BuilderSetUpRefused) Begin
+        If (iResult <> CI_BuilderSetUpRefused and iResult <> CI_BuilderSetUpHasProgram) Begin
             Set Value of oOutput_fm to sFolder
         End
         // The workspace file has changed: the next step analyzes it again

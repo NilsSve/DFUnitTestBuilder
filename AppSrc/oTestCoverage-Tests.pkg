@@ -309,6 +309,8 @@
             Send Assert (sAll contains "String[] asRows") "an array parameter, without ByRef"
             Send Assert (sAll contains "Send Fill of hoSubject (&asRows) iMax") "ByRef passed with &"
             Send Assert (sAll contains "Move 0 to hoSubject") "the object to point at"
+            Send Assert (sAll contains "If (hoSubject = 0) Begin") "never sent to object 0"
+            Send Assert (Pos("Procedure_Return", sAll) < Pos("Send Fill of hoSubject", sAll)) "the TODO returns before the call"
             Send Assert (sAll contains "Send Assert False") "a procedure: check what it changed"
 
             Move "Procedure Set Label String sLabel" to M.sDecl

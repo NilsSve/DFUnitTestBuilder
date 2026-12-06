@@ -6,7 +6,7 @@
 // With /program it sets up a DFUnit test program for the workspace instead, ready to build: in <workspace>\UnitTests\,
 // with the stubs for the N riskiest methods (20 when /stubs does not say), and named in the workspace file - the old
 // one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). A workspace without DFUnit gets it, installed
-// by df-cli. Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
+// by df-cli - also one that has a test program already, which is not set up again (exit code 4). Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
 //
 // Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
 // into the /out folder, or else into <workspace>\DFUnitTestBuilder\. What it did is written to
@@ -173,6 +173,11 @@ Procedure BuilderRunBatch Global
     If (bProgram) Begin
         // No one to ask: a workspace without DFUnit gets it, installed
         Get SetUpTestProgram of hoBuilder R iTop True (&asLog) to iCode
+        // A test program there already: nothing set up, but DFUnit installed when it is missing
+        If (iCode = CI_BuilderSetUpHasProgram) Begin
+            Get EnsureDFUnit of hoBuilder R (&asLog) to bOk
+            Move (If(bOk, CI_BuilderSetUpRefused, CI_BuilderSetUpNotInstalled)) to iCode
+        End
         For i from 0 to (SizeOfArray(asLog) - 1)
             Send BuilderConsoleLine asLog[i]
         Loop
