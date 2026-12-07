@@ -6,8 +6,12 @@
     <li><b>Analyze</b> reads the workspace's source files and the coverage file its DFUnit test program wrote, and
     ranks the methods no test calls: the more a method decides, and the more places call it, the higher;</li>
     <li><b>Write test stubs</b> writes the report and a test fixture file per source file into the workspace's
-    DFUnitTestBuilder folder, where the last run's files go to the Recycle Bin; no source file is changed.</li>
+    DFUnitTestBuilder folder, where the last run's files go to the Recycle Bin; no source file is changed;</li>
+    <li><b>Set up test program</b> writes a DFUnit test program, ready to build, for a workspace that has none -
+    into its UnitTests folder, and named in the workspace file, the old one kept as a .bak file. DFUnit is
+    installed too, when the workspace does not have it and you say yes.</li>
 </ul>
-<p>Without a window: <code>DFUnitTestBuilder64.exe /batch &lt;workspace.sws&gt; [/stubs N|All] [/out &lt;folder&gt;]</code>.</p>
-<p>The program is free. Source code:
+<p>Without a window: <code>DFUnitTestBuilder64.exe /batch &lt;workspace.sws&gt; [/stubs N|All] [/out &lt;folder&gt;]</code>,
+or with <code>/program</code> to set up a test program.</p>
+<p>The program is free, under the MIT licence. Source code:
 <span class="ab-link" data-ServerOnClick="url" data-OnClickParam="https://github.com/NilsSve/DFUnitTestBuilder">github.com/NilsSve/DFUnitTestBuilder</span>.</p>

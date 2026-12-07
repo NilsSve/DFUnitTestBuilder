@@ -1,24 +1,79 @@
 # DFUnitTestBuilder
 
-Finds the DataFlex code that most needs a unit test, and writes the DFUnit test stubs for it.
+Finds the DataFlex code that most needs a unit test, and writes the [DFUnit](https://github.com/NilsSve/Library-DFUnit) test stubs for it. For a workspace with no tests yet, it sets up a DFUnit test program, ready to build.
 
-> **Work in progress.** Nothing to download yet.
+A free Windows program, with a `/batch` mode for build servers and scripts.
 
-## What it will do
+## What it does
 
-- Open any DataFlex workspace (`.sws`, JSON or INI format).
-- Read the coverage file(s) a [DFUnit](https://github.com/NilsSve/Library-DFUnit) test program writes when it runs with `--coverage`. With no tests yet, every method counts as untested.
-- Rank the methods without a test by risk - how much they decide (`If`, `Case`, loops), how long they are, and how many places call them - and say why, in plain words.
-- Write a DFUnit test fixture file per source file, with a test stub for each of those methods, ready to fill in.
-- For a workspace with no tests yet: write a ready test program to start from.
+- **Analyze** reads every source file of a DataFlex workspace (`.sws`, JSON or INI format), and the coverage file its DFUnit test program wrote when it ran with `--coverage`. With no tests yet, every method counts as untested.
+- It ranks the methods no test calls by risk - how much they decide (`If`, `Case`, loops), how long they are, and how many places call them - and says why, in plain words. Methods in views, dialogs and programs are only counted per file, not ranked: they are hard to test with DFUnit.
+- **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
+- **Set up test program** writes a test program for a workspace that has none: `UnitTests.src`, its project file, its root fixture and the test stubs, in the workspace's `UnitTests` folder. The workspace file is changed to name that folder and the test program - the old one is kept beside it, as a `.bak` file. When the workspace does not have DFUnit, the program offers to add it and install it (with DataFlex's `df-cli`).
 
-A Windows program, with a `/batch` mode for build servers.
+A test stub calls its method and fails with a TODO until you fill in what the method should do. Filling them in is the real work: the stubs only save the typing, and point at where to start.
+
+## Requirements
+
+- Windows, 64-bit, with DataFlex 26 installed.
+- **Set up test program** needs a DataFlex 26 workspace (a `.sws` file in JSON). Analyze and Write test stubs work on older workspaces too.
+- To compile the tests: [DFUnit](https://github.com/NilsSve/Library-DFUnit) 0.1.3 or later in the workspace - Set up test program can install it.
+
+## Download
+
+From the [Releases](https://github.com/NilsSve/DFUnitTestBuilder/releases) page: unzip it into a folder of its own, and start `Programs\DFUnitTestBuilder64.exe`.
+
+## Using it
+
+1. Choose the workspace's `.sws` file, and click **Analyze**.
+2. Choose how many methods get a stub, and click **Write test stubs** - or, for a workspace without tests, **Set up test program...**.
+3. Copy the stubs you want into your test program's folder (Set up test program already did that), and add a `Use` line for each new file to its root fixture.
+4. Compile the test program, and fill in each TODO.
+5. Run the test program with `--coverage`, and Analyze again: the methods your tests call drop off the list.
+
+After Set up test program, close the workspace in the Studio and open it again: the Studio reads the workspace file only when it opens it.
+
+## Without a window
+
+```
+DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
+DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
+```
+
+The first writes the report - and the stubs for the N riskiest methods, with `/stubs` - into `<workspace>\DFUnitTestBuilder\`, or into the `/out` folder. The second sets up a test program (20 stubs when `/stubs` does not say), and installs DFUnit when the workspace does not have it. What it did is written to the console it was started from. No window opens.
+
+| Exit code | Means |
+| --- | --- |
+| 0 | done |
+| 1 | the workspace could not be read |
+| 2 | the files could not be written |
+| 3 | the command line is wrong |
+| 4 | `/program`: no test program was set up - the console says why (one is there already, say) |
+| 5 | `/program`: set up, but DFUnit could not be installed |
+
+## The test program it writes
+
+`UnitTests.src` runs from the workspace's `Programs` folder:
+
+```
+UnitTests64.exe                                  the test-runner window
+UnitTests64.exe -c                               on the console: exit code 0 when all tests passed
+UnitTests64.exe -c -o results.xml                the same, plus JUnit XML for a build server
+UnitTests64.exe -c --coverage UnitTests.coverage.txt   also the methods the tests called
+```
 
 ## Built with
 
 - [DFUnit](https://github.com/NilsSve/Library-DFUnit) - the DataFlex unit test framework, which records the coverage.
-- DFSourceReader - reads DataFlex source: strings, comments, macro blocks and the rest (in preparation).
+- [DFSourceReader](https://github.com/NilsSve/Library-DFSourceReader) - reads DataFlex source: strings, comments, macro blocks and the rest.
+- [RDCToolsLib](https://github.com/NilsSve/Library-RDCToolsLib), [RDCFlexTron](https://github.com/NilsSve/Library-RDCFlexTron) and [DFAbout](https://github.com/NilsSve/Library-DFAbout) - the window, the theme and the About page.
+
+To build it yourself: open `DFUnitTestBuilder.sws` in the DataFlex 26 Studio - it installs these as packages - and compile `DFUnitTestBuilder.src`.
+
+## Suggestions and bugs
+
+On the [Issues](https://github.com/NilsSve/DFUnitTestBuilder/issues) page.
 
 ## Licence
 
-To be decided.
+[MIT](LICENSE) - free to use, change and share.
