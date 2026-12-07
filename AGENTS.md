@@ -14,7 +14,10 @@ test stubs for them, and can set up a DFUnit test program for a workspace that h
 ## Filling in the stubs
 
 This section is for an AI coding tool asked to fill in the test stubs DFUnitTestBuilder wrote for **another**
-workspace - the one the user works on, not this repository.
+workspace - the one the user works on, not this repository. Since 1.1.0 the program writes these instructions into
+that workspace too, beside the stubs: `AGENTS.md` (made by `AgentLines` in `cTestBuilder.pkg`, with that workspace's
+methods and commands) and a `CLAUDE.md` that brings it in. Read that file first when it is there; change the two
+together.
 
 Where they are: after Set up test program, in `<workspace>\UnitTests\` (`o<File>-Tests.pkg`, already `Use`d by
 `oUnit_Tests.pkg`); after Write test stubs, in `<workspace>\DFUnitTestBuilder\`, with `TestCoverageReport.txt`. The
@@ -50,7 +53,7 @@ below.
 | `cTestCoverage.pkg` | The pure core: finds the methods in source lines, measures them (lines, decisions, callers), ranks the untested ones, writes a test stub. No file I/O - the caller hands it the lines. |
 | `cTestBuilder.pkg` | The engine: reads a workspace (`ReadWorkspace`, JSON or INI `.sws`), `Analyze`, the report, `WriteStubs`, and `SetUpTestProgram` - the test program's files, the `.sws` change (`SwsChanged`, with a `.bak`), DFUnit's state (`DFUnitState`) and its install by df-cli (`InstallPackages`, `EnsureDFUnit`). |
 | `BuilderBatch.pkg` | `/batch` and `/batch /program`: the command line, the console, the exit codes. |
-| `oTestBuilder.vw` | The window's one view: Analyze, Write test stubs, Set up test program, and their questions. |
+| `oTestBuilder.vw` | The window's one view: Analyze, Write test stubs, Set up test program, Fill in with Claude Code, and their questions. |
 | `BuilderTheme.pkg` | Light / Dark / Follow Windows (RDCFlexTron). |
 | `DFUnitTestBuilder.src` | The program: the menu, toolbar and theme, then the view. `/batch` runs before any window is built. |
 | `UnitTests.src`, `oUnit_Tests.pkg`, `o*-Tests.pkg` | This program's own DFUnit tests. A new test file gets a `Use` line in `oUnit_Tests.pkg`. |
@@ -100,6 +103,11 @@ and run it with `-c`. Never on someone's own workspace without asking.
   dictionary opens its table as it is used - error 74 otherwise). `UnitTests.cfg` sets `Platform=x64`,
   `64BitSuffix=64` and `BuildManifestFile=0` with a fixed `UnitTests64.exe.manifest` beside it: df-cli writes no
   manifest, so a written one fails a build server. A stub for a method outside a class must never send to object 0.
+- **The `AGENTS.md` it writes** is read by a tool that runs its commands as they stand: no `\` before a closing quote
+  (on a Windows command line `\"` is a quote character), and `.\UnitTests64.exe` - Claude Code's shells, and
+  PowerShell, do not run a program from the current folder by its bare name. Only a file whose first line is
+  `CS_BuilderAgentsMark` is ever replaced. Claude Code is started in a console window (`cmd /k`), never in the
+  background: it asks before each change, and the user answers there.
 - **`/batch` exit codes are a contract** (build servers read them): 0 done, 1 workspace not read, 2 not written,
   3 bad command line, 4 `/program` not set up, 5 set up but DFUnit not installed. Add, don't renumber.
 - **Icons**: `Set Icon` / `psImage` find an image at run time only on the workspace's `Bitmaps` path, never in

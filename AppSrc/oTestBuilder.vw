@@ -5,8 +5,8 @@
 // and the stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin
 // first - and changes no source file; the folder shows under the buttons, and Open shows it in Explorer. The combo says how many of the
 // riskiest methods are named first in the report and get a stub. Set up test program gives a workspace without a
-// DFUnit test program one, ready to build, after a Yes: it changes the workspace file. The last workspace is
-// remembered.
+// DFUnit test program one, ready to build, after a Yes: it changes the workspace file. Both write AGENTS.md beside the
+// stubs, and Fill in with Claude Code starts Claude Code on them, after a Yes. The last workspace is remembered.
 Use cRDCView.pkg
 Use cRDCForm.pkg
 Use cRDCButton.pkg
@@ -107,6 +107,9 @@ Object oTestBuilder is a cRDCView
         Get StubFolder of oBuilder R.WS.sHome to sFolder
         Send Cursor_Wait of Cursor_Control
         Get SaveRun of oBuilder R (TopWanted(Self)) True sFolder True (&asLog) to bOk
+        If (bOk) Begin
+            Get WriteAgentFiles of oBuilder R (TopWanted(Self)) sFolder (ExistingTestProgram(oBuilder, R)) (&asLog) to bOk
+        End
         Send Cursor_Ready of Cursor_Control
         Set Value of oOutput_fm to sFolder
         Send FTInfoBox (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder) "Write test stubs"
@@ -235,6 +238,95 @@ Object oTestBuilder is a cRDCView
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
     End_Procedure
 
+    // The stubs filled in by an AI coding tool: Claude Code, started in a console window in the workspace folder with
+    // the first prompt (FillPrompt) - it reads AGENTS.md beside the stubs, and asks before each change it makes and
+    // each command it runs, so the user watches it work and answers there. Without Claude Code on this computer the
+    // prompt goes on the clipboard, for whichever AI coding tool the user has. The stubs are the ones written last
+    // (the Written to folder), else the test program's - a test program set up before AGENTS.md was written gets one
+    // now - else the builder's own folder.
+    Procedure FillInWithAI
+        tBuilderResult R
+        String[] asFolders asLog
+        String sSws sFolder sPrompt sClaude sCRLF sComSpec sGit sProgram sTestFolder
+        Integer iAnswer
+        Boolean bOk
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Get Value of oWorkspace_fm to sSws
+        If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
+            If (AnalyzeWorkspace(Self) = False) Begin
+                Procedure_Return
+            End
+        End
+        Get pResult to R
+        If (R.WS.sError <> "") Begin
+            Procedure_Return
+        End
+
+        // The stubs written last, in this session
+        Get Value of oOutput_fm to sFolder
+        Move sFolder to asFolders[0]
+        Get AgentsFolder of oBuilder asFolders to sFolder
+        // Else the test program's: its stubs are the ones it compiles. One set up before this program wrote
+        // AGENTS.md gets one now.
+        If (sFolder = "") Begin
+            Get TestFolder of oBuilder R.WS.sHome to sTestFolder
+            Get ExistingTestProgram of oBuilder R to sProgram
+            If (sProgram <> "" and Lowercase(Left(sProgram, RightPos("\", sProgram))) = Lowercase(sTestFolder)) Begin
+                Move sTestFolder to asFolders[0]
+                Get AgentsFolder of oBuilder asFolders to sFolder
+                If (sFolder = "") Begin
+                    Get WriteAgentFiles of oBuilder R (TopWanted(Self)) sTestFolder sProgram (&asLog) to bOk
+                    Get AgentsFolder of oBuilder asFolders to sFolder
+                End
+            End
+        End
+        // Else the builder's own folder
+        If (sFolder = "") Begin
+            Get StubFolder of oBuilder R.WS.sHome to sTestFolder
+            Move sTestFolder to asFolders[0]
+            Get AgentsFolder of oBuilder asFolders to sFolder
+        End
+        If (sFolder = "") Begin
+            Send FTInfoBox ("There are no test stubs to fill in yet." + sCRLF + sCRLF + ;
+                "Write test stubs, or Set up test program, first: both write the stubs, and " + CS_BuilderAgentsFile + " beside them - the instructions for an AI coding tool.") "Fill in the stubs"
+            Procedure_Return
+        End
+
+        Get FillPrompt of oBuilder sFolder R.WS.sHome to sPrompt
+        Move (rfSetClipboardText(sPrompt)) to bOk
+        Get ClaudeCodeFile of oBuilder to sClaude
+        If (sClaude = "") Begin
+            Send FTInfoBox ("Claude Code was not found on this computer, so it cannot be started from here." + sCRLF + sCRLF + ;
+                "Any AI coding tool can fill in the stubs: start it in the workspace folder, " + R.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
+                sPrompt + sCRLF + sCRLF + ;
+                "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") "Fill in the stubs"
+            Procedure_Return
+        End
+
+        Move "" to sGit
+        If (InGitRepository(oBuilder, R.WS.sHome) = False) Begin
+            Move ("Careful: the workspace is not in a git repository, so what Claude changes cannot easily be seen or undone. Work on a copy of the workspace, or put it in git first." + sCRLF + sCRLF) to sGit
+        End
+        Get FTYesNoBox ("Claude Code can fill in the test stubs for you." + sCRLF + sCRLF + ;
+            "It opens in a new window, in " + R.WS.sHome + ", and starts with this instruction:" + sCRLF + sCRLF + ;
+            sPrompt + sCRLF + sCRLF + ;
+            "It reads " + sFolder + CS_BuilderAgentsFile + " and fills in the stubs, riskiest first. Before each change and each command it asks you, in that window. It uses your Claude plan or account, and the model set in Claude Code - type /model in its window to change it." + sCRLF + sCRLF + ;
+            sGit + ;
+            "The instruction is also copied, so you can paste it into another AI coding tool instead." + sCRLF + sCRLF + ;
+            "Start Claude Code now?" + sCRLF + ;
+            "Yes - start it." + sCRLF + ;
+            "No - do not start it.") "Fill in the stubs" (If((sGit = ""), MB_DEFBUTTON1, MB_DEFBUTTON2)) to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Procedure_Return
+        End
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Send vShellExecute "open" (Trim(sComSpec)) (ClaudeCodeParameters(oBuilder, sClaude, sPrompt)) R.WS.sHome
+    End_Procedure
+
     // ---- The controls ---------------------------------------------------------------------------------------------
 
     Object oWorkspace_fm is a cRDCForm
@@ -331,6 +423,17 @@ Object oTestBuilder is a cRDCView
 
         Procedure OnClick
             Send SetUpTestProgram
+        End_Procedure
+    End_Object
+
+    Object oFillIn_btn is a cRDCButton
+        Set Size to 13 110
+        Set Location to 46 412
+        Set Label to "Fill in with Claude Code..."
+        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool"
+
+        Procedure OnClick
+            Send FillInWithAI
         End_Procedure
     End_Object
 

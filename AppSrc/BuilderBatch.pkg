@@ -8,6 +8,9 @@
 // one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). A workspace without DFUnit gets it, installed
 // by df-cli - also one that has a test program already, which is not set up again (exit code 4). Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
 //
+// With the stubs it writes AGENTS.md and CLAUDE.md beside them - how an AI coding tool fills them in - and the console
+// ends with the prompt to give that tool.
+//
 // Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
 // into the /out folder, or else into <workspace>\DFUnitTestBuilder\. What it did is written to
 // the console it was started from. No window opens and no message box can show. In <workspace>\DFUnitTestBuilder\ the
@@ -99,6 +102,18 @@ Function BuilderFullPath Global String sPath Returns String
     Function_Return (rfCanonicalPath(vFolderFormat(sCurrent) + sPath))
 End_Function
 
+// The prompt for an AI coding tool, when stubs were written into sFolder with AGENTS.md beside them.
+Procedure BuilderPromptLines Global Handle hoBuilder String sFolder String sHome
+    String sPrompt
+    If (vFilePathExists(vFolderFormat(sFolder) + CS_BuilderAgentsFile) = 0) Begin
+        Procedure_Return
+    End
+    Get FillPrompt of hoBuilder sFolder sHome to sPrompt
+    Send BuilderConsoleLine ""
+    Send BuilderConsoleLine ("To fill in the stubs with an AI coding tool, start it in " + vFolderFormat(sHome) + " and give it this prompt:")
+    Send BuilderConsoleLine ("  " + sPrompt)
+End_Procedure
+
 // ---- The run --------------------------------------------------------------------------------------------------------
 
 Procedure BuilderRunBatch Global
@@ -106,7 +121,7 @@ Procedure BuilderRunBatch Global
     String sArg sSws sOut sStubs
     Handle hoBuilder
     Integer i iTop iCode
-    Boolean bStubs bOk bOwnFolder bProgram
+    Boolean bStubs bOk bOwnFolder bProgram bAgents
     tBuilderWorkspace WS
     tBuilderResult R
 
@@ -181,6 +196,9 @@ Procedure BuilderRunBatch Global
         For i from 0 to (SizeOfArray(asLog) - 1)
             Send BuilderConsoleLine asLog[i]
         Loop
+        If (iCode = CI_BuilderSetUpDone or iCode = CI_BuilderSetUpNotInstalled) Begin
+            Send BuilderPromptLines hoBuilder (TestFolder(hoBuilder, WS.sHome)) WS.sHome
+        End
         Send BuilderExit (If((iCode = CI_BuilderSetUpDone), 0, If((iCode = CI_BuilderSetUpRefused), 4, If((iCode = CI_BuilderSetUpNotInstalled), 5, 2))))
     End
     Move (sOut = "") to bOwnFolder
@@ -191,10 +209,16 @@ Procedure BuilderRunBatch Global
         Move (BuilderFullPath(sOut)) to sOut
     End
     Get SaveRun of hoBuilder R iTop bStubs sOut bOwnFolder (&asLog) to bOk
+    If (bOk and bStubs) Begin
+        Get WriteAgentFiles of hoBuilder R iTop sOut (ExistingTestProgram(hoBuilder, R)) (&asLog) to bAgents
+    End
     Send BuilderConsoleLine ("Written to " + vFolderFormat(sOut) + ":")
     For i from 0 to (SizeOfArray(asLog) - 1)
         Send BuilderConsoleLine asLog[i]
     Loop
+    If (bOk and bStubs) Begin
+        Send BuilderPromptLines hoBuilder sOut WS.sHome
+    End
     Move (If(bOk, 0, 2)) to iCode
     Send BuilderExit iCode
 End_Procedure

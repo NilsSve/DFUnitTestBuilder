@@ -283,6 +283,125 @@
             Send AssertSAreEqual "End_Object" asLines[SizeOfArray(asLines) - 1]
         End_Procedure
 
+        // ---- filling in the stubs: AGENTS.md, the prompt, Claude Code ---------------------------------------------
+
+        // A DataFlex 26 workspace with the sample package, analyzed: Total and Recalc, neither called.
+        Function _AnalyzedShop String sRoot Returns tBuilderResult
+            String[] asLines
+            tBuilderWorkspace WS
+            tBuilderResult R
+            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop26.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Get ReadWorkspace of oBuilder (sRoot + "Shop26.sws") to WS
+            Get Analyze of oBuilder WS to R
+            Function_Return R
+        End_Function
+
+        {Published = True}
+        Procedure TestBuilder_AgentLines
+            tBuilderResult R
+            String[] asLines
+            String sRoot sAll
+            Boolean bOk
+
+            Move (_Root(Self) + "Agents\") to sRoot
+            Get _AnalyzedShop sRoot to R
+            Send AssertIAreEqual 2 (SizeOfArray(R.aRisk)) "Total and Recalc"
+
+            // the stubs in the test program's folder, df-cli on this computer
+            Get AgentLines of oBuilder R 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "C:\DF\Bin64\df-cli.exe" "2026-12-07" to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send AssertSAreEqual CS_BuilderAgentsMark (Left(asLines[0], Length(CS_BuilderAgentsMark))) "marked as this program's"
+            Send Assert (sAll contains "# Filling in the DFUnit test stubs of Shop26") "the title"
+            Send Assert (sAll contains ("1. `Total` (class cOrder) - AppSrc\cOrder.pkg, line 2 - ")) "the riskiest method first, with where it is"
+            Send Assert (sAll contains "2. `Recalc` (class cOrder)") "the next one"
+            Send Assert (sAll contains "Never change the code under test") "the rule"
+            Send Assert (sAll contains ('"C:\DF\Bin64\df-cli.exe" build-file "' + sRoot + 'UnitTests\UnitTests.src" --workspace "' + sRoot + 'Shop26.sws"')) "the compile command"
+            Send AssertFalse (sAll contains "--cfg") "no .cfg there, so none named"
+            Send Assert (sAll contains ('--output-dir "' + sRoot + 'Programs"')) "into the Programs folder - no \ before the closing quote"
+            Send Assert (sAll contains ".\UnitTests64.exe -c --coverage UnitTests.coverage.txt") "the run command, from the current folder"
+            Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
+
+            // the builder's own folder, no test program, no df-cli
+            Get AgentLines of oBuilder R 1 (sRoot + "DFUnitTestBuilder\") "" "" "2026-12-07" to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains "1. `Total`") "the one method asked for"
+            Send AssertFalse (sAll contains "2. `Recalc`") "...and no more"
+            Send Assert (sAll contains "The workspace has no DFUnit test program yet") "says to set one up first"
+            Send AssertFalse (sAll contains "## Compile and run") "nothing to compile"
+
+            // the builder's folder, with a test program elsewhere: copy the stubs there; compile in the Studio
+            Get AgentLines of oBuilder R 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains ("Copy each file you fill in into the test program's folder, `" + sRoot + "Tests\`")) "where to copy them"
+            Send Assert (sAll contains "compile the test program in the DataFlex Studio") "no df-cli: the Studio"
+            Send Assert (sAll contains "MyTests64.exe -c --coverage MyTests.coverage.txt") "the program's own name"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // Written beside the stubs, replaced by the next run - but a file of someone else's is never replaced.
+        {Published = True}
+        Procedure TestBuilder_WriteAgentFiles
+            tBuilderResult R
+            String[] asLines asLog asFolders
+            String sRoot sFolder
+            Boolean bOk
+
+            Move (_Root(Self) + "AgentFiles\") to sRoot
+            Get _AnalyzedShop sRoot to R
+            Move (sRoot + "Stubs\") to sFolder
+            Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+            Get WriteAgentFiles of oBuilder R 20 sFolder "" (&asLog) to bOk
+            Send Assert bOk "written"
+            Send Assert (vFilePathExists(sFolder + CS_BuilderAgentsFile)) "AGENTS.md"
+            Move (rfReadEncodedFileAsStringArray(sFolder + CS_BuilderClaudeFile)) to asLines
+            Send AssertSAreEqual "@AGENTS.md" asLines[SizeOfArray(asLines) - 1] "CLAUDE.md brings in AGENTS.md"
+
+            Move (sRoot + "Elsewhere\") to asFolders[0]
+            Move sFolder to asFolders[1]
+            Send AssertSAreEqual sFolder (AgentsFolder(oBuilder, asFolders)) "the folder that has it"
+
+            // someone else's AGENTS.md stays as it is, and is no folder to point a tool at
+            Move "# My own AGENTS.md" to asLines[0]
+            Move (ResizeArray(asLines, 1)) to asLines
+            Send _WriteFile (sFolder + CS_BuilderAgentsFile) asLines
+            Move (ResizeArray(asLog, 0)) to asLog
+            Get WriteAgentFiles of oBuilder R 20 sFolder "" (&asLog) to bOk
+            Send Assert bOk "CLAUDE.md written again"
+            Move (rfReadEncodedFileAsStringArray(sFolder + CS_BuilderAgentsFile)) to asLines
+            Send AssertSAreEqual "# My own AGENTS.md" asLines[0] "left as it was"
+            Send Assert (asLog[0] contains "not DFUnitTestBuilder's") "the log says so"
+            Send AssertSAreEqual "" (AgentsFolder(oBuilder, asFolders)) "not this program's"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_FillPromptAndClaude
+            String sPrompt
+            Get FillPrompt of oBuilder "C:\WS\UnitTests" "C:\WS\" to sPrompt
+            Send Assert (Left(sPrompt, 23) = "Read UnitTests\AGENTS.m") "the instructions, from the workspace folder"
+            Send AssertFalse (sPrompt contains '"') "no double quote: it is one argument on a command line"
+            Get FillPrompt of oBuilder "D:\Elsewhere\" "C:\WS" to sPrompt
+            Send Assert (sPrompt contains "Read D:\Elsewhere\AGENTS.md") "in full, outside the workspace"
+            Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (ClaudeCodeParameters(oBuilder, "C:\Bin\claude.exe", 'Fill "in"')) "one argument; a double quote becomes a single one"
+            Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_InGitRepository
+            String sRoot
+            Boolean bOk
+            Move (_Root(Self) + "Git\") to sRoot
+            Move (rfDirectoryCreateEx((sRoot + "Repo\.git\"), False)) to bOk
+            Move (rfDirectoryCreateEx((sRoot + "Repo\A\B\"), False)) to bOk
+            Move (rfDirectoryCreateEx((sRoot + "Plain\"), False)) to bOk
+            Send Assert (InGitRepository(oBuilder, (sRoot + "Repo\A\B"))) "a folder above has .git"
+            Send Assert (InGitRepository(oBuilder, (sRoot + "Repo\"))) "the folder itself"
+            Send AssertFalse (InGitRepository(oBuilder, (sRoot + "Plain\"))) "none"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_JsonIndented
             String sLF

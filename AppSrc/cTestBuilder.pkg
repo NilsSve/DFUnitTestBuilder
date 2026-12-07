@@ -13,6 +13,10 @@
 // fixture and the stubs in a folder of their own (<workspace>\UnitTests\, never cleared), and the .sws changed to
 // name that folder and the program - the old .sws kept beside it as a backup. A workspace without DFUnit gets it
 // too, when asked: named in the .sws and installed at once by df-cli (InstallPackages).
+//
+// Beside the stubs, WriteAgentFiles writes AGENTS.md (and a CLAUDE.md that brings it in): how an AI coding tool fills
+// them in - the riskiest methods, the rules, and the commands that compile and run this workspace's test program.
+// FillPrompt is the first prompt to give that tool; ClaudeCodeFile finds Claude Code, to start it with that prompt.
 
 Use VDFBase.pkg
 Use vWin32fh.pkg             // vFolderFormat, vFilePathExists
@@ -29,6 +33,12 @@ Use cRDCAsyncProcess.pkg     // RDCRunProgramBounded - RDCToolsLib
 Define CS_BuilderSourceTypes for "src,pkg,vw,dg,sl,dd,bp,inc,wo,rv"
 Define CS_BuilderReportFile  for "TestCoverageReport.txt"
 Define CS_BuilderFolder      for "DFUnitTestBuilder"
+
+// The instructions for an AI coding tool, beside the stubs (WriteAgentFiles); the first line of each marks it as
+// this program's, so only such a file is ever replaced.
+Define CS_BuilderAgentsFile for "AGENTS.md"
+Define CS_BuilderClaudeFile for "CLAUDE.md"
+Define CS_BuilderAgentsMark for "<!-- Written by DFUnitTestBuilder"
 
 // The test program SetUpTestProgram writes, and the DFUnit library it adds to the workspace: the release this
 // program is built with.
@@ -1341,6 +1351,283 @@ Class cTestBuilder is a cObject
         Function_Return bOk
     End_Function
 
+    // ---- Filling in the stubs: the instructions for an AI coding tool ------------------------------------------
+
+    // The test program's compiled file: <name>64.exe in the Programs folder (UnitTests.cfg's 64BitSuffix). Pure.
+    Function TestProgramExe String sProgram Returns String
+        String sBase
+        Move (Mid(sProgram, Length(sProgram), (RightPos("\", sProgram) + 1))) to sBase
+        If (Lowercase(Right(sBase, 4)) = ".src") Begin
+            Move (Left(sBase, (Length(sBase) - 4))) to sBase
+        End
+        Function_Return (sBase + "64.exe")
+    End_Function
+
+    // AGENTS.md for the stubs in sFolder: what an AI coding tool needs to fill them in - the riskiest methods (the
+    // iTop first of R.aRisk), how to fill in a stub, and how to compile and run the test program sProgram ("" when
+    // the workspace has none) with sDfCli ("" when this computer has no df-cli). sWritten is the date. The first
+    // line marks the file as this program's (CS_BuilderAgentsMark): only such a file is replaced. Pure, but for
+    // whether the test program's .cfg is there (--cfg).
+    Function AgentLines tBuilderResult R Integer iTop String sFolder String sProgram String sDfCli String sWritten Returns String[]
+        String[] asOut
+        String sHome sShown sClass sProgramFolder sCfg sExe sBase sOutDir
+        Handle hoCoverage
+        Integer i
+        Boolean bInProgramFolder
+
+        Get phoCoverage to hoCoverage
+        Get TopCount R iTop to iTop
+        Move R.WS.sHome to sHome
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move "" to sProgramFolder
+        If (sProgram <> "") Begin
+            Move (Left(sProgram, RightPos("\", sProgram))) to sProgramFolder
+        End
+        Move (sProgram <> "" and Lowercase(sProgramFolder) = Lowercase(sFolder)) to bInProgramFolder
+
+        Move (CS_BuilderAgentsMark + " " + sWritten + ". It writes this file again at its next run: change the stubs, not this file. -->") to asOut[0]
+        Move ("# Filling in the DFUnit test stubs of " + R.WS.sName) to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Instructions for an AI coding tool asked to fill in the test stubs in this folder. Claude Code reads them" to asOut[SizeOfArray(asOut)]
+        Move "through `CLAUDE.md` beside this file; Codex, Copilot and Cursor read `AGENTS.md` itself." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "DFUnitTestBuilder (https://github.com/NilsSve/DFUnitTestBuilder) wrote a DFUnit test stub for each of the" to asOut[SizeOfArray(asOut)]
+        Move "riskiest methods no test calls. A stub declares the method's parameters, calls the method, and fails with" to asOut[SizeOfArray(asOut)]
+        Move '`Send Assert False "...: TODO ..."`. It proves nothing until it is filled in: real values, the expected result.' to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move ("- The workspace: `" + R.WS.sSwsFile + "`") to asOut[SizeOfArray(asOut)]
+        Move ("- The stubs: `" + sFolder + "` - one `o<File>-Tests.pkg` per source file") to asOut[SizeOfArray(asOut)]
+        If (sProgram <> "") Begin
+            Move ("- The test program: `" + sProgram + "`") to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move "- The test program: none yet" to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+
+        Move "## The methods, riskiest first" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Work from the top. Each method's stub is the procedure `Test_<method>` in the stub file of its source file." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        For i from 0 to (iTop - 1)
+            Get ShownPath of hoCoverage R.aRisk[i].sFile sHome to sShown
+            Move (If((R.aRisk[i].sClass = ""), "", (" (class " + R.aRisk[i].sClass + ")"))) to sClass
+            Move (String(i + 1) + ". `" + R.aRisk[i].sName + "`" + sClass + " - " + sShown + ", line " + String(R.aRisk[i].iLine) + " - " + Reason(hoCoverage, R.aRisk[i])) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
+
+        Move "## How to fill in a stub" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "1. Read the method under test, and its callers, until you know what it is for. The stub cannot know that." to asOut[SizeOfArray(asOut)]
+        Move "2. Replace the TODOs: real parameter values, the object to call, and an assertion of the expected result -" to asOut[SizeOfArray(asOut)]
+        Move "   `AssertIAreEqual`, `AssertSAreEqual`, `AssertNAreEqual`... (expected value first), or the changed state for a" to asOut[SizeOfArray(asOut)]
+        Move "   procedure. Copy the procedure for each branch worth a test (`If`, `Case`, the edge values), each with its own" to asOut[SizeOfArray(asOut)]
+        Move "   name and its own `{ Published = True }`." to asOut[SizeOfArray(asOut)]
+        Move "3. A class's method is called on an object the stub creates and destroys. Any other is called on `hoSubject`," to asOut[SizeOfArray(asOut)]
+        Move "   which is 0 - and the stub returns early - until you point it at the object that declares the method. Never" to asOut[SizeOfArray(asOut)]
+        Move "   send a message to a handle that may be 0: that is error 98 in the middle of the run." to asOut[SizeOfArray(asOut)]
+        Move "4. Set up what the method needs in the fixture's `Setup`, and undo it in `TearDown`. A test that changes records" to asOut[SizeOfArray(asOut)]
+        Move "   runs on a copy of the data, never the live database: if you cannot tell which this workspace has, ask." to asOut[SizeOfArray(asOut)]
+        Move "5. Never change the code under test to make a test pass. A test that shows a bug stays failing; report it." to asOut[SizeOfArray(asOut)]
+        Move "6. Delete the stubs not worth a test (`Construct_Object`, `End_Construct_Object`, events the runtime sends)." to asOut[SizeOfArray(asOut)]
+        Move "7. Keep the files' CRLF line ends and plain ASCII text. Never change a file under `DfPkg\`: it is a package." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+
+        If (bInProgramFolder = False) Begin
+            Move "## Into the test program" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "These stubs are in DFUnitTestBuilder's own folder, which its next run replaces." to asOut[SizeOfArray(asOut)]
+            If (sProgram <> "") Begin
+                Move ("Copy each file you fill in into the test program's folder, `" + sProgramFolder + "`, and add a `Use` line") to asOut[SizeOfArray(asOut)]
+                Move "for it to the root fixture there (the file the test program `Use`s inside its `cDFUnitTestApplication`)." to asOut[SizeOfArray(asOut)]
+                Move "A file of the same name there already: add the stubs to it instead." to asOut[SizeOfArray(asOut)]
+            End
+            Else Begin
+                Move "The workspace has no DFUnit test program yet, so the stubs cannot be compiled. Stop, and ask the user to set" to asOut[SizeOfArray(asOut)]
+                Move ("one up first: Set up test program in DFUnitTestBuilder, or `DFUnitTestBuilder64.exe /batch " + '"' + R.WS.sSwsFile + '"' + " /program`.") to asOut[SizeOfArray(asOut)]
+            End
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        If (sProgram <> "") Begin
+            Move (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") to sCfg
+            Get TestProgramExe sProgram to sExe
+            Move (Left(sExe, (Length(sExe) - 6))) to sBase
+            // No "\" before a closing quote: on a command line \" is a quote character, not the end of the argument
+            Move R.WS.sPrograms to sOutDir
+            If (Right(sOutDir, 1) = "\") Begin
+                Move (Left(sOutDir, (Length(sOutDir) - 1))) to sOutDir
+            End
+            Move "## Compile and run" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            If (sDfCli <> "") Begin
+                Move ("After each file you fill in: compile the test program, from the workspace folder `" + sHome + "`:") to asOut[SizeOfArray(asOut)]
+                Move "" to asOut[SizeOfArray(asOut)]
+                Move "```" to asOut[SizeOfArray(asOut)]
+                Move ('"' + sDfCli + '" build-file "' + sProgram + '" --workspace "' + R.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-64 --output-dir "' + sOutDir + '"') to asOut[SizeOfArray(asOut)]
+                Move "```" to asOut[SizeOfArray(asOut)]
+                Move "" to asOut[SizeOfArray(asOut)]
+                Move ("A compile error names the file and line: fix the test file, not the code under test. Then run it, from `" + R.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
+            End
+            Else Begin
+                Move "After each file you fill in: ask the user to compile the test program in the DataFlex Studio (this computer has" to asOut[SizeOfArray(asOut)]
+                Move ("no df-cli). Then run it, from `" + R.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
+            End
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "```" to asOut[SizeOfArray(asOut)]
+            Move (".\" + sExe + " -c --coverage " + sBase + ".coverage.txt") to asOut[SizeOfArray(asOut)]
+            Move "```" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "With `.\` - from PowerShell, or any shell that does not look in the current folder (`./` in bash). `-c` runs" to asOut[SizeOfArray(asOut)]
+            Move "the tests on the console, with no window. Exit code 0: every test passed; -1: one failed. Each test" to asOut[SizeOfArray(asOut)]
+            Move "must pass, or fail for a reason you can name. The coverage file tells DFUnitTestBuilder which methods have a test." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        Move "## When you are done" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Tell the user which stubs you filled in, which tests fail and why, and which stubs you deleted. Analyze in" to asOut[SizeOfArray(asOut)]
+        Move "DFUnitTestBuilder then shows the methods still without a test." to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // CLAUDE.md beside AGENTS.md: Claude Code reads CLAUDE.md, and this one brings in AGENTS.md (@AGENTS.md). Pure.
+    Function ClaudeLines String sWritten Returns String[]
+        String[] asOut
+        Move (CS_BuilderAgentsMark + " " + sWritten + ", with AGENTS.md beside it. -->") to asOut[0]
+        Move "# CLAUDE.md" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move ("The instructions for filling in the test stubs in this folder are in " + CS_BuilderAgentsFile + ", shared by every AI coding tool:") to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move ("@" + CS_BuilderAgentsFile) to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // True when sFile can be written: it is not there, or this program wrote it (its first line is
+    // CS_BuilderAgentsMark). A file of someone else's is never replaced.
+    Function IsOwnAgentsFile String sFile Returns Boolean
+        String[] asLines
+        If (vFilePathExists(sFile) = False) Begin
+            Function_Return True
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
+        If (SizeOfArray(asLines) = 0) Begin
+            Function_Return True
+        End
+        Function_Return (Left(asLines[0], Length(CS_BuilderAgentsMark)) = CS_BuilderAgentsMark)
+    End_Function
+
+    // AGENTS.md and CLAUDE.md into sFolder, beside the stubs (AgentLines, ClaudeLines), for the test program
+    // sProgram ("" = none). A file of the same name that this program did not write is left as it is, and asLog says
+    // so. False when neither could be written.
+    Function WriteAgentFiles tBuilderResult R Integer iTop String sFolder String sProgram String[] ByRef asLog Returns Boolean
+        String sWritten
+        Boolean bAgents bClaude
+        DateTime dtNow
+
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (CurrentDateTime()) to dtNow
+        Move (String(DateGetYear(dtNow)) + "-" + Right(("0" + String(DateGetMonth(dtNow))), 2) + "-" + Right(("0" + String(DateGetDay(dtNow))), 2)) to sWritten
+        Move False to bAgents
+        Move False to bClaude
+        If (IsOwnAgentsFile(Self, (sFolder + CS_BuilderAgentsFile))) Begin
+            Get WriteLines (sFolder + CS_BuilderAgentsFile) (AgentLines(Self, R, iTop, sFolder, sProgram, DfCliFile(Self), sWritten)) to bAgents
+        End
+        Else Begin
+            Move ("  " + CS_BuilderAgentsFile + " is there already, and not DFUnitTestBuilder's: it was left as it is.") to asLog[SizeOfArray(asLog)]
+        End
+        If (IsOwnAgentsFile(Self, (sFolder + CS_BuilderClaudeFile))) Begin
+            Get WriteLines (sFolder + CS_BuilderClaudeFile) (ClaudeLines(Self, sWritten)) to bClaude
+        End
+        Else Begin
+            Move ("  " + CS_BuilderClaudeFile + " is there already, and not DFUnitTestBuilder's: it was left as it is.") to asLog[SizeOfArray(asLog)]
+        End
+        If (bAgents) Begin
+            Move ("  " + Pad((CS_BuilderAgentsFile + If(bClaude, (", " + CS_BuilderClaudeFile), "")), 40) + "how an AI coding tool fills in the stubs") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return (bAgents or bClaude)
+    End_Function
+
+    // The folder that has the stubs and AGENTS.md - the one an AI coding tool is pointed at - of those in
+    // asFolders, the first with an AGENTS.md this program wrote; "" when none has one.
+    Function AgentsFolder String[] asFolders Returns String
+        Integer i
+        String sFile
+        For i from 0 to (SizeOfArray(asFolders) - 1)
+            If (Trim(asFolders[i]) <> "") Begin
+                Move (vFolderFormat(Trim(asFolders[i])) + CS_BuilderAgentsFile) to sFile
+                If (vFilePathExists(sFile) and IsOwnAgentsFile(Self, sFile)) Begin
+                    Function_Return (vFolderFormat(Trim(asFolders[i])))
+                End
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The first prompt for an AI coding tool started in the workspace folder sHome: read AGENTS.md in sFolder, and
+    // fill in the stubs. No double quote in it: it goes on a command line as one argument. Pure.
+    Function FillPrompt String sFolder String sHome Returns String
+        String sShown
+        Move (vFolderFormat(sFolder)) to sFolder
+        Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fill in the DFUnit test stubs it lists, riskiest first: one stub file at a time, compiling and running the tests after each file as it says. Do not change the code under test.")
+    End_Function
+
+    // Claude Code's program, claude.exe (or claude.cmd from npm), found on the PATH or where its installer puts it
+    // (%USERPROFILE%\.local\bin); "" when this computer does not have it.
+    Function ClaudeCodeFile Returns String
+        String sPath sProfile sFolder
+        String[] asFolders
+        Integer i
+
+        Get_Environment "PATH" to sPath
+        Move (StrSplitToArray(sPath, ";")) to asFolders
+        Get_Environment "USERPROFILE" to sProfile
+        If (Trim(sProfile) <> "") Begin
+            Move (vFolderFormat(Trim(sProfile)) + ".local\bin") to asFolders[SizeOfArray(asFolders)]
+        End
+        For i from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Trim(Replaces('"', asFolders[i], ""))) to sFolder
+            If (sFolder <> "") Begin
+                Move (vFolderFormat(sFolder)) to sFolder
+                If (vFilePathExists(sFolder + "claude.exe")) Begin
+                    Function_Return (sFolder + "claude.exe")
+                End
+                If (vFilePathExists(sFolder + "claude.cmd")) Begin
+                    Function_Return (sFolder + "claude.cmd")
+                End
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The parameters for cmd.exe that start Claude Code (sClaude) with the first prompt sPrompt, in a console
+    // window that stays open after it ends (/k): its last words stay readable. Pure.
+    Function ClaudeCodeParameters String sClaude String sPrompt Returns String
+        Function_Return ('/k ""' + sClaude + '" "' + Replaces('"', sPrompt, "'") + '""')
+    End_Function
+
+    // True when sFolder is in a git repository: it, or a folder above it, has .git (a folder, or a file in a
+    // worktree). Then what an AI coding tool changes can be seen and undone.
+    Function InGitRepository String sFolder Returns Boolean
+        Integer iPos
+        Move (vFolderFormat(Trim(sFolder))) to sFolder
+        While (sFolder <> "")
+            If (vFolderExists(sFolder + ".git")) Begin
+                Function_Return True
+            End
+            Move (Left(sFolder, (Length(sFolder) - 1))) to sFolder
+            Move (RightPos("\", sFolder)) to iPos
+            If (iPos = 0) Begin
+                Move "" to sFolder
+            End
+            Else Begin
+                Move (Left(sFolder, iPos)) to sFolder
+            End
+        Loop
+        Function_Return False
+    End_Function
+
     // ---- Setting up --------------------------------------------------------------------------------------------
 
     // The workspace gets a DFUnit test program, ready to build: in TestFolder - made here - UnitTests.src, its root
@@ -1425,6 +1712,7 @@ Class cTestBuilder is a cObject
             Function_Return CI_BuilderSetUpFailed
         End
         Move ("  " + Pad(CS_BuilderTestManifest, 40) + "its manifest, built into it") to asLog[SizeOfArray(asLog)]
+        Get WriteAgentFiles R iTop sFolder (sFolder + CS_BuilderTestProgram) (&asLog) to bOk
         Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
 
         // The workspace file (the backup first), and DFUnit: added when it is not named, installed when it is not
@@ -1455,7 +1743,7 @@ Class cTestBuilder is a cObject
             Move "DFUnit is named in the workspace file but not installed: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
         End
         Move "Next: if the workspace is open in the Studio, close it and open it again." to asLog[SizeOfArray(asLog)]
-        Move ("Compile " + CS_BuilderTestProgram + ", and fill in each TODO of the stubs.") to asLog[SizeOfArray(asLog)]
+        Move ("Compile " + CS_BuilderTestProgram + ", and fill in each TODO of the stubs: by hand, or with an AI coding tool - " + CS_BuilderAgentsFile + " tells it how.") to asLog[SizeOfArray(asLog)]
         If (bInstall and bOk = False) Begin
             Function_Return CI_BuilderSetUpNotInstalled
         End

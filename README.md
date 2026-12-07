@@ -11,7 +11,8 @@ A free Windows program, with a `/batch` mode for build servers and scripts.
 - **Set up test program** writes a test program for a workspace that has none: `UnitTests.src`, its project file, its root fixture and the test stubs, in the workspace's `UnitTests` folder. The workspace file is changed to name that folder and the test program - the old one is kept beside it, as a `.bak` file.
 - **DFUnit, installed for you.** When the workspace does not have DFUnit - neither as a library nor as a package - Set up test program asks whether to install it. Yes adds the DFUnit package to the workspace file, and DataFlex's `df-cli` installs it into the workspace at once: from GitHub, when this computer does not have that version yet (that can take a minute). The same question comes when the workspace has a test program already, but DFUnit is not installed. `/batch /program` installs it without asking. A workspace that has DFUnit as a library keeps it as it is.
 - **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
-- **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or point an AI coding tool at [Filling in the stubs](https://github.com/NilsSve/DFUnitTestBuilder/blob/main/AGENTS.md#filling-in-the-stubs) in this repository's `AGENTS.md` and ask it to fill them in from the code under test.
+- **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or with an AI coding tool.
+- **Instructions for an AI coding tool.** Beside the stubs go `AGENTS.md` - the riskiest methods, how to fill in a stub, and the exact commands that compile and run this workspace's test program - and a `CLAUDE.md` that brings it in for Claude Code. **Fill in with Claude Code...** starts Claude Code in a console window in the workspace folder, with the prompt to read `AGENTS.md` and fill in the stubs; it asks before each change, so you watch it work. Without Claude Code on the computer, the prompt goes on the clipboard, for any other AI coding tool. A workspace that is not in git gets a warning first: what the tool changes cannot easily be undone.
 
 ## Requirements
 
@@ -25,11 +26,13 @@ In the workspace you choose - `<workspace>` is the folder of its `.sws` file:
 
 | What | Where |
 | --- | --- |
-| The report and the test stubs (Write test stubs) | `<workspace>\DFUnitTestBuilder\` - `TestCoverageReport.txt` and `o<File>-Tests.pkg` (`o<File>-MoreTests.pkg` when the workspace has a file of that name already) |
-| The test program (Set up test program) | `<workspace>\UnitTests\` - `UnitTests.src`, `UnitTests.cfg`, `UnitTests64.exe.manifest`, the root fixture `oUnit_Tests.pkg` and the stubs |
+| The report and the test stubs (Write test stubs) | `<workspace>\DFUnitTestBuilder\` - `TestCoverageReport.txt` and `o<File>-Tests.pkg` (`o<File>-MoreTests.pkg` when the workspace has a file of that name already), with `AGENTS.md` and `CLAUDE.md` |
+| The test program (Set up test program) | `<workspace>\UnitTests\` - `UnitTests.src`, `UnitTests.cfg`, `UnitTests64.exe.manifest`, the root fixture `oUnit_Tests.pkg` and the stubs, with `AGENTS.md` and `CLAUDE.md` |
 | The old workspace file | `<workspace>\<name>.sws.bak` (`.bak2`, `.bak3`... when there is one already) |
 | DFUnit, installed | `<workspace>\DfPkg\NilsSve_RDC_DFUnit_Library-<version>\` - the package's source. The `DfPkg` folder belongs to DataFlex's package manager: don't change files in it. DFUnit's package also puts `SetupUnitTests.bat` and `SetupUnitTests.ps1` into `<workspace>` |
 | The compiled test program and its coverage file | `<workspace>\Programs\` - `UnitTests64.exe`, and `UnitTests.coverage.txt` when run with `--coverage` |
+
+`AGENTS.md` and `CLAUDE.md` are written again at each run. One that DFUnitTestBuilder did not write is never replaced.
 
 Installing DFUnit also updates the package manager's own files, `<name>.sws.lock` and `Programs\Config.ws`. No other file of the workspace is changed, and no source file at all.
 
@@ -42,7 +45,7 @@ From the [Releases](https://github.com/NilsSve/DFUnitTestBuilder/releases) page:
 1. Choose the workspace's `.sws` file, and click **Analyze**.
 2. Choose how many methods get a stub, and click **Write test stubs** - or, for a workspace without tests, **Set up test program...**.
 3. Copy the stubs you want into your test program's folder (Set up test program already did that), and add a `Use` line for each new file to its root fixture.
-4. Compile the test program, and fill in each TODO.
+4. Fill in each TODO - by hand, or click **Fill in with Claude Code...** - and compile the test program.
 5. Run the test program with `--coverage`, and Analyze again: the methods your tests call drop off the list.
 
 After Set up test program, close the workspace in the Studio and open it again: the Studio reads the workspace file only when it opens it.
@@ -54,7 +57,7 @@ DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
 DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
 ```
 
-The first writes the report - and the stubs for the N riskiest methods, with `/stubs` - into `<workspace>\DFUnitTestBuilder\`, or into the `/out` folder. The second sets up a test program (20 stubs when `/stubs` does not say), and installs DFUnit when the workspace does not have it. What it did is written to the console it was started from. No window opens.
+The first writes the report - and the stubs for the N riskiest methods, with `/stubs` - into `<workspace>\DFUnitTestBuilder\`, or into the `/out` folder. The second sets up a test program (20 stubs when `/stubs` does not say), and installs DFUnit when the workspace does not have it. With the stubs come `AGENTS.md` and `CLAUDE.md`, and the console ends with the prompt to give an AI coding tool. What it did is written to the console it was started from. No window opens.
 
 | Exit code | Means |
 | --- | --- |
