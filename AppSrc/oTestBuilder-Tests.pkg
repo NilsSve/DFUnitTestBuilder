@@ -129,7 +129,7 @@
             String sRoot sFolder sAll
             String[] asLines asReport asLog asStub
             tBuilderWorkspace WS
-            tBuilderResult R
+            tBuilderResult Analysis
             Integer iWritten
             Boolean bOk
 
@@ -160,18 +160,18 @@
             Send AssertSAreEqual sRoot WS.sHome
             Send AssertSAreEqual (sRoot + "Programs\") WS.sPrograms
 
-            Get Analyze of oBuilder WS to R
-            Send AssertIAreEqual 1 (SizeOfArray(R.asFiles)) "the package; notes.txt is no source file"
-            Send AssertIAreEqual 1 (SizeOfArray(R.aCoverageFiles))
-            Send AssertIAreEqual 2 R.iLogic "Total and Recalc"
-            Send AssertIAreEqual 1 R.iLogicCalled "Recalc"
-            Send AssertIAreEqual 1 R.iTrivial "Short"
-            Send AssertIAreEqual 1 (SizeOfArray(R.aRisk))
-            If (SizeOfArray(R.aRisk) = 1) Begin
-                Send AssertSAreEqual "Total" R.aRisk[0].sName
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 1 (SizeOfArray(Analysis.asFiles)) "the package; notes.txt is no source file"
+            Send AssertIAreEqual 1 (SizeOfArray(Analysis.aCoverageFiles))
+            Send AssertIAreEqual 2 Analysis.iLogic "Total and Recalc"
+            Send AssertIAreEqual 1 Analysis.iLogicCalled "Recalc"
+            Send AssertIAreEqual 1 Analysis.iTrivial "Short"
+            Send AssertIAreEqual 1 (SizeOfArray(Analysis.aRisk))
+            If (SizeOfArray(Analysis.aRisk) = 1) Begin
+                Send AssertSAreEqual "Total" Analysis.aRisk[0].sName
             End
 
-            Get ReportLines of oBuilder R 20 to asReport
+            Get ReportLines of oBuilder Analysis 20 to asReport
             Move (StrJoinFromArray(asReport, Character(10))) to sAll
             Send Assert (sAll contains "Test coverage of Shop") "the title"
             Send Assert (sAll contains "UnitTests.coverage.txt") "the coverage file read"
@@ -181,7 +181,7 @@
             Send AssertSAreEqual "SUMMARY" asReport[SizeOfArray(asReport) - 7]
 
             Move (sRoot + "Out\") to sFolder
-            Get WriteStubs of oBuilder R 20 sFolder (&asLog) to iWritten
+            Get WriteStubs of oBuilder Analysis 20 sFolder (&asLog) to iWritten
             Send AssertIAreEqual 1 iWritten
             Send AssertIAreEqual 1 (SizeOfArray(asLog))
             Send Assert (vFilePathExists(sFolder + "oOrder-Tests.pkg")) "the stub file"
@@ -191,7 +191,7 @@
 
             // a second run replaces the file; no numbered copy beside it
             Move (ResizeArray(asLog, 0)) to asLog
-            Get WriteStubs of oBuilder R 20 sFolder (&asLog) to iWritten
+            Get WriteStubs of oBuilder Analysis 20 sFolder (&asLog) to iWritten
             Send AssertIAreEqual 1 iWritten
             Send AssertFalse (vFilePathExists(sFolder + "oOrder-Tests2.pkg")) "no number for the second run"
             Move (rfRemoveFolderTree(sRoot)) to bOk
@@ -204,7 +204,7 @@
             String sRoot sAll
             String[] asLines asReport asLog
             tBuilderWorkspace WS
-            tBuilderResult R
+            tBuilderResult Analysis
             Boolean bOk
 
             Move (_Root(Self) + "Json\") to sRoot
@@ -218,16 +218,16 @@
             Send AssertIAreEqual 3 (SizeOfArray(WS.asSourceFolders)) "AppSrc and Shared, and the DDSrc default folder"
             Send AssertSAreEqual (sRoot + "Programs\") WS.sPrograms
 
-            Get Analyze of oBuilder WS to R
-            Send AssertIAreEqual 0 (SizeOfArray(R.aCoverageFiles))
-            Send AssertIAreEqual 0 R.iLogicCalled
-            Send AssertIAreEqual 2 (SizeOfArray(R.aRisk)) "Total and Recalc, neither called"
-            Get ReportLines of oBuilder R 20 to asReport
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 0 (SizeOfArray(Analysis.aCoverageFiles))
+            Send AssertIAreEqual 0 Analysis.iLogicCalled
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "Total and Recalc, neither called"
+            Get ReportLines of oBuilder Analysis 20 to asReport
             Move (StrJoinFromArray(asReport, Character(10))) to sAll
             Send Assert (sAll contains "every method counts as not tested") "says there was no coverage file"
 
             // SaveRun: the report, and the stubs when asked for - into a folder it makes
-            Get SaveRun of oBuilder R 1 True (sRoot + "Run\Deep\") True (&asLog) to bOk
+            Get SaveRun of oBuilder Analysis 1 True (sRoot + "Run\Deep\") True (&asLog) to bOk
             Send Assert bOk "the run saved"
             Send Assert (vFilePathExists(sRoot + "Run\Deep\" + CS_BuilderReportFile)) "the report file"
             Send Assert (vFilePathExists(sRoot + "Run\Deep\oOrder-Tests.pkg")) "the stub file"
@@ -237,7 +237,7 @@
             Send _WriteFile (sRoot + "Run\Deep\oOld-Tests.pkg") asLines
             Send _WriteFile (sRoot + "Run\Deep\Notes.txt") asLines
             Move (ResizeArray(asLog, 0)) to asLog
-            Get SaveRun of oBuilder R 1 True (sRoot + "Run\Deep\") True (&asLog) to bOk
+            Get SaveRun of oBuilder Analysis 1 True (sRoot + "Run\Deep\") True (&asLog) to bOk
             Send Assert bOk "the second run saved"
             Send AssertFalse (vFilePathExists(sRoot + "Run\Deep\oOld-Tests.pkg")) "the old stub is gone"
             Send Assert (vFilePathExists(sRoot + "Run\Deep\Notes.txt")) "another file stays"
@@ -246,7 +246,7 @@
 
             // without bClearFirst nothing is removed
             Send _WriteFile (sRoot + "Run\Deep\oOld-Tests.pkg") asLines
-            Get SaveRun of oBuilder R 1 True (sRoot + "Run\Deep\") False (&asLog) to bOk
+            Get SaveRun of oBuilder Analysis 1 True (sRoot + "Run\Deep\") False (&asLog) to bOk
             Send Assert (vFilePathExists(sRoot + "Run\Deep\oOld-Tests.pkg")) "kept when not cleared"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
@@ -289,28 +289,29 @@
         Function _AnalyzedShop String sRoot Returns tBuilderResult
             String[] asLines
             tBuilderWorkspace WS
-            tBuilderResult R
+            tBuilderResult Analysis
             Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
             Send _WriteFile (sRoot + "Shop26.sws") asLines
             Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
             Get ReadWorkspace of oBuilder (sRoot + "Shop26.sws") to WS
-            Get Analyze of oBuilder WS to R
-            Function_Return R
+            Get Analyze of oBuilder WS to Analysis
+            Function_Return Analysis
         End_Function
 
         {Published = True}
         Procedure TestBuilder_AgentLines
-            tBuilderResult R
+            tBuilderResult Analysis
+            tBuilderTestFailure[] aNone aFailures
             String[] asLines
             String sRoot sAll
             Boolean bOk
 
             Move (_Root(Self) + "Agents\") to sRoot
-            Get _AnalyzedShop sRoot to R
-            Send AssertIAreEqual 2 (SizeOfArray(R.aRisk)) "Total and Recalc"
+            Get _AnalyzedShop sRoot to Analysis
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "Total and Recalc"
 
             // the stubs in the test program's folder, df-cli on this computer
-            Get AgentLines of oBuilder R 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "C:\DF\Bin64\df-cli.exe" "2026-12-07" to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "C:\DF\Bin64\df-cli.exe" "2026-12-07" aNone to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send AssertSAreEqual CS_BuilderAgentsMark (Left(asLines[0], Length(CS_BuilderAgentsMark))) "marked as this program's"
             Send Assert (sAll contains "# Filling in the DFUnit test stubs of Shop26") "the title"
@@ -324,9 +325,31 @@
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
             Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
+            Send AssertFalse (sAll contains "## Failing tests") "no run yet: nothing to check"
+
+            // the last run's failures: one to check, one known bug
+            Move "Shop26 / oOrder_Tests" to aFailures[0].sFixture
+            Move "Test Tax" to aFailures[0].sTest
+            Move "expected 25" to aFailures[0].sMessage
+            Move (sRoot + "UnitTests\oOrder-Tests.pkg") to aFailures[0].sFile
+            Move "Test_Tax" to aFailures[0].sProcedure
+            Move 12 to aFailures[0].iLine
+            Move "Shop26 / oOrder_Tests" to aFailures[1].sFixture
+            Move "Test Limit" to aFailures[1].sTest
+            Move "Test_Limit" to aFailures[1].sProcedure
+            Move "the limit refuses its own maximum" to aFailures[1].sBug
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aFailures to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains "## Failing tests - check these first") "the failures first"
+            Send Assert (sAll contains "1. `Test_Tax` - UnitTests\oOrder-Tests.pkg, line 12 - fails: expected 25") "each with where it is, and why it fails"
+            Send Assert (sAll contains "`// Shows a bug: <why, in one line>`") "how to mark a bug in the code"
+            Send Assert (sAll contains "## Known bugs - leave these failing") "the known bugs apart"
+            Send Assert (sAll contains "- `Test_Limit` - the limit refuses its own maximum") "...with the reason"
+            Send AssertFalse (sAll contains "`Test_Limit` - fails") "a known bug is not one to check"
+            Send Assert (Pos("## Failing tests", sAll) < Pos("## The methods, riskiest first", sAll)) "before the stubs"
 
             // the builder's own folder, no test program, no df-cli
-            Get AgentLines of oBuilder R 1 (sRoot + "DFUnitTestBuilder\") "" "" "2026-12-07" to asLines
+            Get AgentLines of oBuilder Analysis 1 (sRoot + "DFUnitTestBuilder\") "" "" "2026-12-07" aNone to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "1. `Total`") "the one method asked for"
             Send AssertFalse (sAll contains "2. `Recalc`") "...and no more"
@@ -334,7 +357,7 @@
             Send AssertFalse (sAll contains "## Compile and run") "nothing to compile"
 
             // the builder's folder, with a test program elsewhere: copy the stubs there; compile in the Studio
-            Get AgentLines of oBuilder R 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains ("Copy each file you fill in into the test program's folder, `" + sRoot + "Tests\`")) "where to copy them"
             Send Assert (sAll contains "compile the test program in the DataFlex Studio") "no df-cli: the Studio"
@@ -345,16 +368,16 @@
         // Written beside the stubs, replaced by the next run - but a file of someone else's is never replaced.
         {Published = True}
         Procedure TestBuilder_WriteAgentFiles
-            tBuilderResult R
+            tBuilderResult Analysis
             String[] asLines asLog asFolders
             String sRoot sFolder
             Boolean bOk
 
             Move (_Root(Self) + "AgentFiles\") to sRoot
-            Get _AnalyzedShop sRoot to R
+            Get _AnalyzedShop sRoot to Analysis
             Move (sRoot + "Stubs\") to sFolder
             Move (rfDirectoryCreateEx(sFolder, False)) to bOk
-            Get WriteAgentFiles of oBuilder R 20 sFolder "" (&asLog) to bOk
+            Get WriteAgentFiles of oBuilder Analysis 20 sFolder "" (&asLog) to bOk
             Send Assert bOk "written"
             Send Assert (vFilePathExists(sFolder + CS_BuilderAgentsFile)) "AGENTS.md"
             Move (rfReadEncodedFileAsStringArray(sFolder + CS_BuilderClaudeFile)) to asLines
@@ -369,7 +392,7 @@
             Move (ResizeArray(asLines, 1)) to asLines
             Send _WriteFile (sFolder + CS_BuilderAgentsFile) asLines
             Move (ResizeArray(asLog, 0)) to asLog
-            Get WriteAgentFiles of oBuilder R 20 sFolder "" (&asLog) to bOk
+            Get WriteAgentFiles of oBuilder Analysis 20 sFolder "" (&asLog) to bOk
             Send Assert bOk "CLAUDE.md written again"
             Move (rfReadEncodedFileAsStringArray(sFolder + CS_BuilderAgentsFile)) to asLines
             Send AssertSAreEqual "# My own AGENTS.md" asLines[0] "left as it was"
@@ -430,13 +453,13 @@
 
         {Published = True}
         Procedure TestBuilder_RunArguments
-            tBuilderResult R
-            Move "C:\WS\Programs\" to R.WS.sPrograms
-            Move "C:\WS\Shop.sws" to R.WS.sSwsFile
+            tBuilderResult Analysis
+            Move "C:\WS\Programs\" to Analysis.WS.sPrograms
+            Move "C:\WS\Shop.sws" to Analysis.WS.sSwsFile
             Send AssertSAreEqual "-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt" (RunArguments(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
             Send AssertSAreEqual "MyTests.results.xml" (TestResultsName(oBuilder, "C:\WS\T\MyTests.src"))
             Send AssertSAreEqual ('build-file "C:\WS\NoCfg\UnitTests.src" --workspace "C:\WS\Shop.sws" --toolchain 26.0.0+windows-64 --output-dir "C:\WS\Programs"') ;
-                (BuildArguments(oBuilder, R, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"
+                (BuildArguments(oBuilder, Analysis, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"
         End_Procedure
 
         {Published = True}
@@ -460,6 +483,69 @@
             Get TestResultLines of oBuilder '<testsuites name="UnitTests" tests="0"></testsuites>' to asLines
             Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no test: nothing"
             Send AssertSAreEqual "B" (XmlAttribute(oBuilder, '<testcase classname="A" name="B">', "name")) "name, not classname"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_LocateFailures
+            tBuilderTestFailure[] aFailures
+            String[] asLines asFiles
+            String sRoot
+            Integer iTests
+            Boolean bOk
+            Move (_Root(Self) + "Locate\Tests\") to sRoot
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
+            Move "    { Published = True }" to asLines[1]
+            Move "    Procedure Test_Tax" to asLines[2]
+            Move "    End_Procedure" to asLines[3]
+            Move "" to asLines[4]
+            Move "    // The message says 999,999 is allowed, the code refuses it." to asLines[5]
+            Move "    // Shows a bug: the limit refuses its own maximum" to asLines[6]
+            Move "    { Published = True }" to asLines[7]
+            Move "    Procedure Test_Limit_Is_Allowed" to asLines[8]
+            Move "    End_Procedure" to asLines[9]
+            Move "End_Object" to asLines[10]
+            Move "Object oOther_Tests is a cTestFixture" to asLines[11]
+            Move "    Procedure Test_Tax" to asLines[12]
+            Move "    End_Procedure" to asLines[13]
+            Move "End_Object" to asLines[14]
+            Move "Object oStub_Tests is a cTestFixture" to asLines[15]
+            Move "    Procedure Test_Open" to asLines[16]
+            Move '        Send Assert False "Open: TODO - check what it changed"' to asLines[17]
+            Move "    End_Procedure" to asLines[18]
+            Move "End_Object" to asLines[19]
+            Send _WriteFile (sRoot + "oOrder-Tests.pkg") asLines
+            Move (sRoot + "oOrder-Tests.pkg") to asFiles[0]
+
+            Get TestFailures of oBuilder ('<testsuites><testcase classname="Shop / oOther_Tests" name="Test Tax" assertions="1" time="0"><failure message="expected 25" type="AssertionFailure">x</failure></testcase>' + ;
+                '<testcase classname="Shop / oOrder_Tests" name="Test Limit Is Allowed" assertions="1" time="0"><failure message="999,999 refused" type="AssertionFailure">x</failure></testcase>' + ;
+                '<testcase classname="Shop / oStub_Tests" name="Test Open" assertions="1" time="0"><failure message="Open: TODO - check what it changed" type="AssertionFailure">x</failure></testcase>' + ;
+                '<testcase classname="Shop / oOrder_Tests" name="Test Fine" assertions="1" time="0"></testcase></testsuites>') (&iTests) to aFailures
+            Send AssertIAreEqual 4 iTests "four ran"
+            Send AssertIAreEqual 3 (SizeOfArray(aFailures)) "three failed"
+            Send LocateFailures of oBuilder asFiles (&aFailures)
+            Send AssertIAreEqual 13 aFailures[0].iLine "Test_Tax of oOther_Tests - not the one of oOrder_Tests"
+            Send AssertSAreEqual "Test_Tax" aFailures[0].sProcedure
+            Send AssertSAreEqual "" aFailures[0].sBug "no mark: a failure to check"
+            Send AssertIAreEqual 9 aFailures[1].iLine
+            Send AssertSAreEqual "the limit refuses its own maximum" aFailures[1].sBug "the mark above its meta-tag"
+            Send AssertFalse aFailures[0].bStub "filled in"
+            Send Assert aFailures[2].bStub "a TODO left: a stub not filled in yet"
+            Send AssertIAreEqual 1 (KnownBugCount(oBuilder, aFailures))
+            Send AssertIAreEqual 1 (UnfilledStubCount(oBuilder, aFailures))
+            Send Assert (IsToCheck(oBuilder, aFailures, 0)) "a failure to check"
+            Send AssertFalse (IsToCheck(oBuilder, aFailures, 1)) "a known bug is not"
+            Send AssertFalse (IsToCheck(oBuilder, aFailures, 2)) "nor a stub"
+
+            Get ResultLines of oBuilder 4 aFailures (_Root(Self) + "Locate\") to asLines
+            Send AssertIAreEqual 4 (SizeOfArray(asLines)) "the count, the failure, the known bug, the stubs in one line"
+            Send AssertSAreEqual "Tests run: 4, passed: 1, failed: 3 (1 known bug, 1 stub not filled in yet)." asLines[0]
+            Send AssertSAreEqual "    FAILED  Shop / oOther_Tests / Test Tax: expected 25  (Tests\oOrder-Tests.pkg, line 13)" asLines[1] "where it is, from the workspace"
+            Send AssertSAreEqual "    KNOWN BUG  Shop / oOrder_Tests / Test Limit Is Allowed: 999,999 refused  (Tests\oOrder-Tests.pkg, line 9) - shows a bug: the limit refuses its own maximum" asLines[2]
+            Send AssertSAreEqual "    + 1 stub not filled in yet: it fails until the TODOs are filled in - step 3." asLines[3]
+
+            Send Assert (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "Read UnitTests\AGENTS.md and check the failing tests it lists first") "the prompt to check them"
+            Send AssertFalse (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains '"') "one argument on a command line"
+            Move (rfRemoveFolderTree(_Root(Self) + "Locate\")) to bOk
         End_Procedure
 
         {Published = True}
@@ -542,7 +628,7 @@
         Procedure TestBuilder_DFUnitState
             String sRoot
             String[] asLines asLog
-            tBuilderResult R
+            tBuilderResult Analysis
             Boolean bOk
 
             Move (_Root(Self) + "HasDFUnit\") to sRoot
@@ -550,21 +636,21 @@
             Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
             Move '{ "df": 26.0, "dependencies": [ "Other/Lib#1.0" ] }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
-            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to R.WS
-            Send AssertIAreEqual CI_DFUnitNone (DFUnitState(oBuilder, R)) "another package only"
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to Analysis.WS
+            Send AssertIAreEqual CI_DFUnitNone (DFUnitState(oBuilder, Analysis)) "another package only"
 
             Move '{ "df": 26.0, "dependencies": [ "Libraries/DFUnit/RDC-DFUnit-Library.sws" ] }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
-            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, R)) "a library, by its path"
+            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, Analysis)) "a library, by its path"
 
             Move '{ "df": 26.0, "dependencies": [ { "source": "https://github.com/NilsSve/Library-DFUnit.git", "version": "0.1.3" } ] }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
-            Send AssertIAreEqual CI_DFUnitNotInstalled (DFUnitState(oBuilder, R)) "a package named, not installed"
+            Send AssertIAreEqual CI_DFUnitNotInstalled (DFUnitState(oBuilder, Analysis)) "a package named, not installed"
             Move (rfDirectoryCreateEx((sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.3\"), False)) to bOk
-            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, R)) "the package installed"
+            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, Analysis)) "the package installed"
 
             // EnsureDFUnit: nothing to do when it is there - no df-cli run, no backup
-            Get EnsureDFUnit of oBuilder R (&asLog) to bOk
+            Get EnsureDFUnit of oBuilder Analysis (&asLog) to bOk
             Send Assert bOk "there already"
             Send AssertSAreEqual "DFUnit is in the workspace already." asLog[0]
             Send AssertFalse (vFilePathExists(sRoot + "Shop.sws.bak")) "the workspace file not touched"
@@ -573,7 +659,7 @@
             Move '{ "df": 26.0 }' to asLines[0]
             Send _WriteFile (sRoot + "Shop.sws") asLines
             Send _WriteFile (sRoot + "AppSrc\DFUnit.pkg") asLines
-            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, R)) "DFUnit.pkg in a source folder"
+            Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, Analysis)) "DFUnit.pkg in a source folder"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
@@ -604,7 +690,7 @@
             String sRoot sSws sOriginal sAll
             String[] asLines asLog
             tBuilderWorkspace WS
-            tBuilderResult R
+            tBuilderResult Analysis
             Integer iResult
             Boolean bOk
 
@@ -617,8 +703,8 @@
             Move (rfReadEncodedFileAsString(sSws)) to sOriginal
 
             Get ReadWorkspace of oBuilder sSws to WS
-            Get Analyze of oBuilder WS to R
-            Get SetUpTestProgram of oBuilder R 20 False (&asLog) to iResult
+            Get Analyze of oBuilder WS to Analysis
+            Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpDone iResult (StrJoinFromArray(asLog, " | "))
             Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests.src")) "the test program"
             Send Assert (vFilePathExists(sRoot + "UnitTests\oUnit_Tests.pkg")) "the root fixture"
@@ -641,13 +727,13 @@
             Get ReadWorkspace of oBuilder sSws to WS
             Send AssertSAreEqual "" WS.sError
             Send Assert (SearchArray((sRoot + "UnitTests\"), WS.asSourceFolders) <> -1) "the test folder is a source folder"
-            Get Analyze of oBuilder WS to R
-            Send AssertSAreEqual (sRoot + "UnitTests\UnitTests.src") (ExistingTestProgram(oBuilder, R)) "the program is found"
-            Send AssertIAreEqual 2 (SizeOfArray(R.aRisk)) "Total and Recalc: the stub file is a test, not code under test"
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertSAreEqual (sRoot + "UnitTests\UnitTests.src") (ExistingTestProgram(oBuilder, Analysis)) "the program is found"
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "Total and Recalc: the stub file is a test, not code under test"
 
             // a second set-up is refused, and writes nothing
             Move (ResizeArray(asLog, 0)) to asLog
-            Get SetUpTestProgram of oBuilder R 20 False (&asLog) to iResult
+            Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpHasProgram iResult
             Send Assert (asLog[0] contains "has a test program already") "says why"
             Send AssertFalse (vFilePathExists(sSws + ".bak2")) "no second backup"
@@ -659,7 +745,7 @@
             String sRoot
             String[] asLines asLog
             tBuilderWorkspace WS
-            tBuilderResult R
+            tBuilderResult Analysis
             Integer iResult
             Boolean bOk
 
@@ -674,8 +760,8 @@
             Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
 
             Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
-            Get Analyze of oBuilder WS to R
-            Get SetUpTestProgram of oBuilder R 20 False (&asLog) to iResult
+            Get Analyze of oBuilder WS to Analysis
+            Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpRefused iResult
             Send Assert (asLog[0] contains "DataFlex 26 workspace only") "says why"
             Send AssertFalse (vFilePathExists(sRoot + "UnitTests")) "nothing written"

@@ -157,9 +157,9 @@ Class cTestCoverage is a cObject
     // Code only: comments, strings, block comments, #HEADER regions and macro code (#COMMAND bodies) are skipped. Pure.
     Function ScanFile String[] ByRef asCode String sFile String[] ByRef asCalled tCoverageMethod[] ByRef aMethods String[] ByRef asRefLines Returns Integer
         tLineInfo[] aInfo
-        tCoverageMethod M MEmpty
+        tCoverageMethod MethodInfo MEmpty
         String sCode sLow sMessage sClass sBase sRef
-        Integer i iLast iPos iCur iFirst iFirstRef iFileGroup
+        Integer iItem iLast iPos iCur iFirst iFirstRef iFileGroup
         Boolean bDecision bContinued bSkip
 
         Move False to bContinued
@@ -170,9 +170,9 @@ Class cTestCoverage is a cObject
         Move "" to sClass
         Move (srScanSourceFile(&asCode)) to aInfo
         Move (SizeOfArray(aInfo) - 1) to iLast
-        For i from 0 to iLast
-            If (aInfo[i].eKind = LK_Code and aInfo[i].eMacro = MC_None and aInfo[i].bBlockOpenIn = False) Begin
-                Move (srCodeOnlyLine(asCode[i])) to sCode
+        For iItem from 0 to iLast
+            If (aInfo[iItem].eKind = LK_Code and aInfo[iItem].eMacro = MC_None and aInfo[iItem].bBlockOpenIn = False) Begin
+                Move (srCodeOnlyLine(asCode[iItem])) to sCode
                 Move (Trim(Replaces((Character(9)), sCode, " "))) to sCode
                 Move (Lowercase(sCode)) to sLow
                 If (sLow contains "cdfunitfixture" or sLow contains "ctestfixture" or sLow contains "cdfunittestapplication") Begin
@@ -205,25 +205,25 @@ Class cTestCoverage is a cObject
                     Get MessageName sCode to sMessage
                 End
                 If (sMessage <> "") Begin
-                    Move MEmpty to M
-                    Move sFile to M.sFile
-                    Move (i + 1) to M.iLine
+                    Move MEmpty to MethodInfo
+                    Move sFile to MethodInfo.sFile
+                    Move (iItem + 1) to MethodInfo.iLine
                     Move (Right(sCode, 1) = ";") to bContinued
                     If (bContinued) Begin
-                        Move (Trim(Left(sCode, (Length(sCode) - 1)))) to M.sDecl
+                        Move (Trim(Left(sCode, (Length(sCode) - 1)))) to MethodInfo.sDecl
                     End
                     Else Begin
-                        Move sCode to M.sDecl
+                        Move sCode to MethodInfo.sDecl
                     End
-                    Move sMessage to M.sMessage
+                    Move sMessage to MethodInfo.sMessage
                     // the name as declared: the message name without msg_ / get_ / set_, found after a space
                     Move (Mid(sMessage, Length(sMessage), 5)) to sBase
                     Move (Pos((" " + sBase), sLow)) to iPos
-                    Move (Mid(sCode, Length(sBase), (iPos + 1))) to M.sName
-                    Move sClass to M.sClass
-                    Move (BinarySearchArray(sMessage, asCalled) >= 0) to M.bCalled
+                    Move (Mid(sCode, Length(sBase), (iPos + 1))) to MethodInfo.sName
+                    Move sClass to MethodInfo.sClass
+                    Move (BinarySearchArray(sMessage, asCalled) >= 0) to MethodInfo.bCalled
                     Move (SizeOfArray(aMethods)) to iCur
-                    Move M to aMethods[iCur]
+                    Move MethodInfo to aMethods[iCur]
                 End
                 Else If (sLow <> "" and bSkip = False) Begin
                     // (a blank line, or one with only a comment, is no line of code)
@@ -246,15 +246,15 @@ Class cTestCoverage is a cObject
                 End
             End
         Loop
-        For i from iFirst to (SizeOfArray(aMethods) - 1)
+        For iItem from iFirst to (SizeOfArray(aMethods) - 1)
             If (iFileGroup = CG_UI) Begin
-                Move CG_UI to aMethods[i].eGroup
+                Move CG_UI to aMethods[iItem].eGroup
             End
-            Else If (aMethods[i].iDecisions = 0 and aMethods[i].iLines <= 2) Begin
-                Move CG_Trivial to aMethods[i].eGroup
+            Else If (aMethods[iItem].iDecisions = 0 and aMethods[iItem].iLines <= 2) Begin
+                Move CG_Trivial to aMethods[iItem].eGroup
             End
             Else Begin
-                Move CG_Logic to aMethods[i].eGroup
+                Move CG_Logic to aMethods[iItem].eGroup
             End
         Loop
         Function_Return (SizeOfArray(aMethods) - iFirst)
@@ -265,16 +265,16 @@ Class cTestCoverage is a cObject
     // size alone before this rule), times how many places call it. The callers: at most 5 count, as a common name
     // (Clear, SummaryText) is named in a hundred places, and measured on a large workspace a higher cap ranked
     // 8-decision methods above 50-decision ones. Pure.
-    Function Score tCoverageMethod M Returns Integer
+    Function Score tCoverageMethod MethodInfo Returns Integer
         Integer iCallers iWeight
 
-        Move M.iCallers to iCallers
+        Move MethodInfo.iCallers to iCallers
         If (iCallers > 5) Begin
             Move 5 to iCallers
         End
-        Move ((M.iDecisions * 2) + 1) to iWeight
-        If (M.iDecisions > 0) Begin
-            Move (iWeight + (M.iLines / 10)) to iWeight
+        Move ((MethodInfo.iDecisions * 2) + 1) to iWeight
+        If (MethodInfo.iDecisions > 0) Begin
+            Move (iWeight + (MethodInfo.iLines / 10)) to iWeight
         End
         Function_Return (iWeight * (iCallers + 1))
     End_Function
@@ -285,43 +285,43 @@ Class cTestCoverage is a cObject
     Procedure CountCallers tCoverageMethod[] ByRef aMethods String[] ByRef asRefLines
         String[] asAll asNames asWords
         Integer[] aiCount
-        Integer i j iLast iIdx iScore
+        Integer iItem iInner iLast iIdx iScore
         Boolean bAdd
 
         Move (SizeOfArray(aMethods) - 1) to iLast
-        For i from 0 to iLast
-            Move (Lowercase(aMethods[i].sName)) to asAll[i]
+        For iItem from 0 to iLast
+            Move (Lowercase(aMethods[iItem].sName)) to asAll[iItem]
         Loop
         Move (SortArray(asAll)) to asAll
-        For i from 0 to (SizeOfArray(asAll) - 1)
+        For iItem from 0 to (SizeOfArray(asAll) - 1)
             Move (SizeOfArray(asNames)) to iIdx
             Move True to bAdd
             If (iIdx > 0) Begin
-                Move (asNames[iIdx - 1] <> asAll[i]) to bAdd
+                Move (asNames[iIdx - 1] <> asAll[iItem]) to bAdd
             End
             If (bAdd) Begin
-                Move asAll[i] to asNames[iIdx]
+                Move asAll[iItem] to asNames[iIdx]
                 Move 0 to aiCount[iIdx]
             End
         Loop
-        For i from 0 to (SizeOfArray(asRefLines) - 1)
-            Move (StrSplitToArray(asRefLines[i], " ")) to asWords
-            For j from 0 to (SizeOfArray(asWords) - 1)
-                If (asWords[j] <> "") Begin
-                    Move (BinarySearchArray(asWords[j], asNames)) to iIdx
+        For iItem from 0 to (SizeOfArray(asRefLines) - 1)
+            Move (StrSplitToArray(asRefLines[iItem], " ")) to asWords
+            For iInner from 0 to (SizeOfArray(asWords) - 1)
+                If (asWords[iInner] <> "") Begin
+                    Move (BinarySearchArray(asWords[iInner], asNames)) to iIdx
                     If (iIdx >= 0) Begin
                         Move (aiCount[iIdx] + 1) to aiCount[iIdx]
                     End
                 End
             Loop
         Loop
-        For i from 0 to iLast
-            Move (BinarySearchArray(Lowercase(aMethods[i].sName), asNames)) to iIdx
+        For iItem from 0 to iLast
+            Move (BinarySearchArray(Lowercase(aMethods[iItem].sName), asNames)) to iIdx
             If (iIdx >= 0) Begin
-                Move aiCount[iIdx] to aMethods[i].iCallers
+                Move aiCount[iIdx] to aMethods[iItem].iCallers
             End
-            Get Score aMethods[i] to iScore
-            Move iScore to aMethods[i].iScore
+            Get Score aMethods[iItem] to iScore
+            Move iScore to aMethods[iItem].iScore
         Loop
     End_Procedure
 
@@ -355,16 +355,16 @@ Class cTestCoverage is a cObject
     End_Function
 
     // Why a method is risky, in plain words: "85 lines, 14 decisions, called from 9 places". Pure.
-    Function Reason tCoverageMethod M Returns String
+    Function Reason tCoverageMethod MethodInfo Returns String
         String sReason
 
-        Move (String(M.iLines) + If((M.iLines = 1), " line, ", " lines, ")) to sReason
-        Move (sReason + String(M.iDecisions) + If((M.iDecisions = 1), " decision, ", " decisions, ")) to sReason
-        If (M.iCallers = 0) Begin
+        Move (String(MethodInfo.iLines) + If((MethodInfo.iLines = 1), " line, ", " lines, ")) to sReason
+        Move (sReason + String(MethodInfo.iDecisions) + If((MethodInfo.iDecisions = 1), " decision, ", " decisions, ")) to sReason
+        If (MethodInfo.iCallers = 0) Begin
             Move (sReason + "no call found in the selected files") to sReason
         End
         Else Begin
-            Move (sReason + "called from " + String(M.iCallers) + If((M.iCallers = 1), " place", " places")) to sReason
+            Move (sReason + "called from " + String(MethodInfo.iCallers) + If((MethodInfo.iCallers = 1), " place", " places")) to sReason
         End
         Function_Return sReason
     End_Function
@@ -448,28 +448,28 @@ Class cTestCoverage is a cObject
     // indented for that. A class's method is called on an object the stub creates and destroys; a global method
     // directly; any other on hoSubject, which the developer points at the object that declares it - until then the
     // test fails with a TODO, and nothing is sent to object 0. Pure.
-    Function TestStub tCoverageMethod M Returns String[]
+    Function TestStub tCoverageMethod MethodInfo Returns String[]
         String[] asOut asSplit asWord asType asParam
         Boolean[] abByRef
         String sReturns sLowReturns sType sResult sArgs sLine sTodoArgs
         Boolean bFunction bSet bGlobal bByRef bParsed bObject bCreate
-        Integer i iWords iParams
+        Integer iItem iWords iParams
 
         // the declaration's words
-        Move (StrSplitToArray(M.sDecl, " ")) to asSplit
-        For i from 0 to (SizeOfArray(asSplit) - 1)
-            If (asSplit[i] <> "") Begin
-                Move asSplit[i] to asWord[SizeOfArray(asWord)]
+        Move (StrSplitToArray(MethodInfo.sDecl, " ")) to asSplit
+        For iItem from 0 to (SizeOfArray(asSplit) - 1)
+            If (asSplit[iItem] <> "") Begin
+                Move asSplit[iItem] to asWord[SizeOfArray(asWord)]
             End
         Loop
         Move (SizeOfArray(asWord)) to iWords
         Move (Lowercase(asWord[0]) = "function") to bFunction
         Move False to bSet
-        Move 2 to i
+        Move 2 to iItem
         If (bFunction = False and iWords > 2) Begin
             If (Lowercase(asWord[1]) = "set") Begin
                 Move True to bSet
-                Move 3 to i
+                Move 3 to iItem
             End
         End
         // the parameters: Type [ByRef] Name ... [Returns Type]
@@ -477,39 +477,39 @@ Class cTestCoverage is a cObject
         Move True to bParsed
         Move "" to sReturns
         Move 0 to iParams
-        While (i < iWords)
-            Move (Lowercase(asWord[i])) to sType
+        While (iItem < iWords)
+            Move (Lowercase(asWord[iItem])) to sType
             If (sType = "global") Begin
                 Move True to bGlobal
-                Increment i
+                Increment iItem
             End
             Else If (sType = "returns") Begin
-                If ((i + 1) < iWords) Begin
-                    Move asWord[i + 1] to sReturns
+                If ((iItem + 1) < iWords) Begin
+                    Move asWord[iItem + 1] to sReturns
                 End
-                Move iWords to i
+                Move iWords to iItem
             End
-            Else If (sType = "for" or (i + 1) >= iWords) Begin
+            Else If (sType = "for" or (iItem + 1) >= iWords) Begin
                 Move False to bParsed
-                Move iWords to i
+                Move iWords to iItem
             End
             Else Begin
-                Move asWord[i] to sType
+                Move asWord[iItem] to sType
                 Move False to bByRef
-                Increment i
-                If (Lowercase(asWord[i]) = "byref") Begin
+                Increment iItem
+                If (Lowercase(asWord[iItem]) = "byref") Begin
                     Move True to bByRef
-                    Increment i
+                    Increment iItem
                 End
-                If (i >= iWords) Begin
+                If (iItem >= iWords) Begin
                     Move False to bParsed
                 End
                 Else Begin
                     Move sType to asType[iParams]
-                    Move asWord[i] to asParam[iParams]
+                    Move asWord[iItem] to asParam[iParams]
                     Move bByRef to abByRef[iParams]
                     Increment iParams
-                    Increment i
+                    Increment iItem
                 End
             End
         Loop
@@ -518,14 +518,14 @@ Class cTestCoverage is a cObject
         End
 
         Move (bGlobal = False) to bObject
-        Move (bObject and M.sClass <> "") to bCreate
+        Move (bObject and MethodInfo.sClass <> "") to bCreate
         Move "    { Published = True }" to asOut[SizeOfArray(asOut)]
-        Move ("    Procedure Test_" + M.sName) to asOut[SizeOfArray(asOut)]
+        Move ("    Procedure Test_" + MethodInfo.sName) to asOut[SizeOfArray(asOut)]
         If (bObject) Begin
             Move "        Handle hoSubject" to asOut[SizeOfArray(asOut)]
         End
-        For i from 0 to (iParams - 1)
-            Move ("        " + asType[i] + " " + asParam[i]) to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (iParams - 1)
+            Move ("        " + asType[iItem] + " " + asParam[iItem]) to asOut[SizeOfArray(asOut)]
         Loop
         Move "" to sResult
         If (bFunction and sReturns <> "") Begin
@@ -534,14 +534,14 @@ Class cTestCoverage is a cObject
         End
         Move "" to asOut[SizeOfArray(asOut)]
         If (bCreate) Begin
-            Move ("        Get Create (RefClass(" + M.sClass + ")) to hoSubject") to asOut[SizeOfArray(asOut)]
+            Move ("        Get Create (RefClass(" + MethodInfo.sClass + ")) to hoSubject") to asOut[SizeOfArray(asOut)]
         End
         Else If (bObject) Begin
             // Until the developer points hoSubject at the object, the test fails with the TODO: a message sent to
             // object 0 is an "Invalid message" error box (error 98) in the middle of the test run.
-            Move ("        Move 0 to hoSubject   // TODO: the object that declares " + M.sName) to asOut[SizeOfArray(asOut)]
+            Move ("        Move 0 to hoSubject   // TODO: the object that declares " + MethodInfo.sName) to asOut[SizeOfArray(asOut)]
             Move "        If (hoSubject = 0) Begin" to asOut[SizeOfArray(asOut)]
-            Move ("            Send Assert False " + '"' + M.sName + ": TODO - point hoSubject at the object that declares it" + '"') to asOut[SizeOfArray(asOut)]
+            Move ("            Send Assert False " + '"' + MethodInfo.sName + ": TODO - point hoSubject at the object that declares it" + '"') to asOut[SizeOfArray(asOut)]
             Move "            Procedure_Return" to asOut[SizeOfArray(asOut)]
             Move "        End" to asOut[SizeOfArray(asOut)]
         End
@@ -549,65 +549,65 @@ Class cTestCoverage is a cObject
             Move "        // TODO: the declaration's parameters could not be read - add them to the call." to asOut[SizeOfArray(asOut)]
         End
         Else If (iParams > 0) Begin
-            Move ("        // TODO: give the parameters values, and set up what " + M.sName + " needs.") to asOut[SizeOfArray(asOut)]
+            Move ("        // TODO: give the parameters values, and set up what " + MethodInfo.sName + " needs.") to asOut[SizeOfArray(asOut)]
         End
 
         // the call
         Move "" to sArgs
-        For i from 0 to (iParams - 1)
-            If (abByRef[i]) Begin
-                Move ("(&" + asParam[i] + ")") to sLine
+        For iItem from 0 to (iParams - 1)
+            If (abByRef[iItem]) Begin
+                Move ("(&" + asParam[iItem] + ")") to sLine
             End
             Else Begin
-                Move asParam[i] to sLine
+                Move asParam[iItem] to sLine
             End
             Move (sArgs + " " + sLine) to sArgs
         Loop
         // A global function called with Get, which also takes ByRef parameters: Get Foo a (&b) to c
         If (bFunction and bGlobal) Begin
-            Move ("        Get " + M.sName + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
+            Move ("        Get " + MethodInfo.sName + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
         End
         Else If (bFunction) Begin
-            Move ("        Get " + M.sName + " of hoSubject" + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
+            Move ("        Get " + MethodInfo.sName + " of hoSubject" + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
         End
         Else If (bSet and iParams > 0) Begin
             // the last parameter is the value: Set Foo of hoSubject [a b] to c
             Move "" to sArgs
-            For i from 0 to (iParams - 2)
-                Move (sArgs + " " + asParam[i]) to sArgs
+            For iItem from 0 to (iParams - 2)
+                Move (sArgs + " " + asParam[iItem]) to sArgs
             Loop
-            Move ("        Set " + M.sName + " of hoSubject" + sArgs + " to " + asParam[iParams - 1]) to sLine
+            Move ("        Set " + MethodInfo.sName + " of hoSubject" + sArgs + " to " + asParam[iParams - 1]) to sLine
         End
         Else If (bGlobal) Begin
-            Move ("        Send " + M.sName + sArgs) to sLine
+            Move ("        Send " + MethodInfo.sName + sArgs) to sLine
         End
         Else Begin
-            Move ("        Send " + M.sName + " of hoSubject" + sArgs) to sLine
+            Move ("        Send " + MethodInfo.sName + " of hoSubject" + sArgs) to sLine
         End
         Move sLine to asOut[SizeOfArray(asOut)]
 
         // the assert to fill in
         Move (Lowercase(sReturns)) to sLowReturns
         If (sResult = "") Begin
-            Move ("        Send Assert False " + '"' + M.sName + ": TODO - check what it changed" + '"') to sLine
+            Move ("        Send Assert False " + '"' + MethodInfo.sName + ": TODO - check what it changed" + '"') to sLine
         End
         Else If (sLowReturns = "integer" or sLowReturns = "short" or sLowReturns = "handle") Begin
-            Move ("        Send AssertIAreEqual 0 " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+            Move ("        Send AssertIAreEqual 0 " + sResult + ' "' + MethodInfo.sName + '"   // TODO: the expected value') to sLine
         End
         Else If (sLowReturns = "string") Begin
-            Move ("        Send AssertSAreEqual " + '""' + " " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+            Move ("        Send AssertSAreEqual " + '""' + " " + sResult + ' "' + MethodInfo.sName + '"   // TODO: the expected value') to sLine
         End
         Else If (sLowReturns = "boolean") Begin
-            Move ("        Send Assert (" + sResult + ' = True) "' + M.sName + '"   // TODO: True or False?') to sLine
+            Move ("        Send Assert (" + sResult + ' = True) "' + MethodInfo.sName + '"   // TODO: True or False?') to sLine
         End
         Else If (sLowReturns = "number") Begin
-            Move ("        Send AssertNAreEqual 0 " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+            Move ("        Send AssertNAreEqual 0 " + sResult + ' "' + MethodInfo.sName + '"   // TODO: the expected value') to sLine
         End
         Else If (sLowReturns = "bigint") Begin
-            Move ("        Send AssertBIAreEqual 0 " + sResult + ' "' + M.sName + '"   // TODO: the expected value') to sLine
+            Move ("        Send AssertBIAreEqual 0 " + sResult + ' "' + MethodInfo.sName + '"   // TODO: the expected value') to sLine
         End
         Else Begin
-            Move ("        Send Assert False " + '"' + M.sName + ": TODO - check " + sResult + '"') to sLine
+            Move ("        Send Assert False " + '"' + MethodInfo.sName + ": TODO - check " + sResult + '"') to sLine
         End
         Move sLine to asOut[SizeOfArray(asOut)]
         If (bCreate) Begin
@@ -624,18 +624,18 @@ Class cTestCoverage is a cObject
         tRFSearchResult[] aNone
         String[] asCalled asLines
         String sCoverageFile sName
-        Integer i j
+        Integer iItem iInner
 
         Move aNone to aFound
         If (sPrograms = "") Begin
             Function_Return asCalled
         End
         Move (rfFileSearch((vFolderFormat(sPrograms) + "*.coverage.txt"), DIRMODE_FILES_ONLY, False)) to aFound
-        For i from 0 to (SizeOfArray(aFound) - 1)
-            Move (vFolderFormat(sPrograms) + aFound[i].sFilename) to sCoverageFile
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move (vFolderFormat(sPrograms) + aFound[iItem].sFilename) to sCoverageFile
             Move (rfReadEncodedFileAsStringArray(sCoverageFile)) to asLines
-            For j from 0 to (SizeOfArray(asLines) - 1)
-                Move (Lowercase(Trim(asLines[j]))) to sName
+            For iInner from 0 to (SizeOfArray(asLines) - 1)
+                Move (Lowercase(Trim(asLines[iInner]))) to sName
                 If (sName <> "" and Left(sName, 1) <> "#") Begin
                     Move sName to asCalled[SizeOfArray(asCalled)]
                 End
@@ -677,7 +677,7 @@ Class cTestCoverage is a cObject
     Function FixtureFile String sSourceFile String sFixture String sShown tCoverageMethod[] aMethods String sWritten Returns String[]
         String[] asOut asStub asUsed
         String sObject sBase sExt sProc
-        Integer i j iPos iNumber
+        Integer iItem iInner iPos iNumber
 
         Move (Replaces("-", Left(sFixture, (Length(sFixture) - 4)), "_")) to sObject
         Move (RightPos("\", sSourceFile)) to iPos
@@ -700,23 +700,23 @@ Class cTestCoverage is a cObject
         End
         Move "" to asOut[5]
         Move ("Object " + sObject + " is a cTestFixture") to asOut[6]
-        For i from 0 to (SizeOfArray(aMethods) - 1)
+        For iItem from 0 to (SizeOfArray(aMethods) - 1)
             Move "" to asOut[SizeOfArray(asOut)]
-            Get TestStub aMethods[i] to asStub
-            For j from 0 to (SizeOfArray(asStub) - 1)
-                If (Left(asStub[j], 18) = "    Procedure Test") Begin
-                    Move (Lowercase(asStub[j])) to sProc
+            Get TestStub aMethods[iItem] to asStub
+            For iInner from 0 to (SizeOfArray(asStub) - 1)
+                If (Left(asStub[iInner], 18) = "    Procedure Test") Begin
+                    Move (Lowercase(asStub[iInner])) to sProc
                     Move 1 to iNumber
                     While ((SearchArray(sProc, asUsed)) <> -1)
                         Increment iNumber
-                        Move (Lowercase(asStub[j]) + "_" + String(iNumber)) to sProc
+                        Move (Lowercase(asStub[iInner]) + "_" + String(iNumber)) to sProc
                     Loop
                     Move sProc to asUsed[SizeOfArray(asUsed)]
                     If (iNumber > 1) Begin
-                        Move (asStub[j] + "_" + String(iNumber)) to asStub[j]
+                        Move (asStub[iInner] + "_" + String(iNumber)) to asStub[iInner]
                     End
                 End
-                Move asStub[j] to asOut[SizeOfArray(asOut)]
+                Move asStub[iInner] to asOut[SizeOfArray(asOut)]
             Loop
         Loop
         Move "" to asOut[SizeOfArray(asOut)]

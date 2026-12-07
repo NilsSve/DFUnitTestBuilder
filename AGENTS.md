@@ -99,6 +99,15 @@ and run it with `-c`. Never on someone's own workspace without asking.
 
 ## Things that bite
 
+- **A method name is one message across all classes.** `cTestBuilder` once got a `StubCount` taking an array, but
+  `cTestCoverage` already has `StubCount String sParameter`: the compiler checks a call against the first one it
+  saw, and the array argument failed at run time with error 4381 (Illegal Datatype Conversion). Give a new method
+  a name no other class uses - grep first.
+- **A failed test is found by its displayed name.** DFUnit writes `Test_Tax` as "Test Tax" in results.xml, and the
+  testcase's classname ends with the fixture object's name - or a description, with a space in it.
+  `LocateFailures` turns the spaces back into underscores and looks for that procedure in that object. The
+  `// Shows a bug:` mark counts only among the comments and meta-tags right above the procedure: a blank line ends
+  the search.
 - **Run tests reads `<name>.results.xml`, not the exit code or the console.** DFUnit's `-c` report goes straight
   to the console (it cannot be redirected), and its exit code -1 ("a test failed") is the same number as
   `CI_RDCRunToolFailedToStart`. `RunTestProgram` deletes the old results file first, so a run that writes none is
@@ -128,6 +137,8 @@ and run it with `-c`. Never on someone's own workspace without asking.
 - Source files (`.src`, `.pkg`, `.vw`, `.cfg`) keep **CRLF** line endings; `DFUnitTestBuilder.src` keeps its BOM.
   Markdown files are LF.
 - Comments and every text a user sees: plain words, whole sentences.
+- No one-letter variable names (`tBuilderResult R`, `Integer i`): at least two or three characters that say what
+  it holds - `Analysis`, `Failure`, `iItem`.
 - No customer names, server names or passwords anywhere - the repository is public.
 - Commit and push only when the maintainer asks. Read the whole diff before committing.
 

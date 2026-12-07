@@ -94,6 +94,18 @@ Struct tBuilderResult
     Integer           iTrivial         // methods not worth a test on their own
 End_Struct
 
+// One failed test of a run (TestFailures), and where its procedure is (LocateFailures).
+Struct tBuilderTestFailure
+    String  sFixture     // the testcase's classname: the fixture's path ("Shop / oOrder_Tests")
+    String  sTest        // the testcase's name, as DFUnit shows it ("Test Tax")
+    String  sMessage     // the failure's message
+    String  sFile        // the test file its procedure is in, full path; "" when not found
+    String  sProcedure   // the procedure's name as declared ("Test_Tax")
+    Integer iLine        // its line, from 1; 0 when not found
+    String  sBug         // why it shows a bug in the code under test: the "// Shows a bug:" comment above it; "" = none
+    Boolean bStub        // its procedure still has a TODO: a stub not filled in yet, failing on purpose
+End_Struct
+
 Class cTestBuilder is a cObject
 
     Procedure Construct_Object
@@ -116,13 +128,13 @@ Class cTestBuilder is a cObject
     // any case; a ";" comment line is skipped. Pure.
     Function IniValue String[] ByRef asLines String sSection String sKey Returns String
         String sLine sLow sCurrent
-        Integer i iPos
+        Integer iItem iPos
 
         Move ("[" + Lowercase(sSection) + "]") to sSection
         Move (Lowercase(sKey)) to sKey
         Move "" to sCurrent
-        For i from 0 to (SizeOfArray(asLines) - 1)
-            Move (Trim(asLines[i])) to sLine
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
             Move (Lowercase(sLine)) to sLow
             If (Left(sLine, 1) = "[") Begin
                 Move sLow to sCurrent
@@ -158,9 +170,9 @@ Class cTestBuilder is a cObject
 
     { Visibility=Private }
     Function LowercaseFolders String[] asFolders Returns String[]
-        Integer i
-        For i from 0 to (SizeOfArray(asFolders) - 1)
-            Move (Lowercase(asFolders[i])) to asFolders[i]
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Lowercase(asFolders[iItem])) to asFolders[iItem]
         Loop
         Function_Return asFolders
     End_Function
@@ -169,11 +181,11 @@ Class cTestBuilder is a cObject
     Procedure AddFolders String sList String sBase String[] ByRef asFolders
         String[] asParts
         String sFolder
-        Integer i
+        Integer iItem
 
         Move (StrSplitToArray(sList, ";")) to asParts
-        For i from 0 to (SizeOfArray(asParts) - 1)
-            Get FullFolder asParts[i] sBase to sFolder
+        For iItem from 0 to (SizeOfArray(asParts) - 1)
+            Get FullFolder asParts[iItem] sBase to sFolder
             If (sFolder <> "" and SearchArray(Lowercase(sFolder), (LowercaseFolders(Self, asFolders))) = -1) Begin
                 Move sFolder to asFolders[SizeOfArray(asFolders)]
             End
@@ -202,7 +214,7 @@ Class cTestBuilder is a cObject
         tSwsFile Sws
         String[] asSws asWs
         String sSwsFolder sWsFile sFirst
-        Integer i
+        Integer iItem
 
         Move (Trim(sSwsFile)) to sSwsFile
         Move sSwsFile to WS.sSwsFile
@@ -217,9 +229,9 @@ Class cTestBuilder is a cObject
         Move (Left(sSwsFile, RightPos("\", sSwsFile))) to sSwsFolder
         Move (rfReadEncodedFileAsStringArray(sSwsFile)) to asSws
         Move "" to sFirst
-        For i from 0 to (SizeOfArray(asSws) - 1)
+        For iItem from 0 to (SizeOfArray(asSws) - 1)
             If (sFirst = "") Begin
-                Move (Left(Trim(asSws[i]), 1)) to sFirst
+                Move (Left(Trim(asSws[iItem]), 1)) to sFirst
             End
         Loop
 
@@ -231,11 +243,11 @@ Class cTestBuilder is a cObject
                 Function_Return WS
             End
             Move (vFolderFormat(sSwsFolder)) to WS.sHome
-            For i from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
-                Send AddFolders Sws.Paths.asAppSrc[i] WS.sHome (&WS.asSourceFolders)
+            For iItem from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
+                Send AddFolders Sws.Paths.asAppSrc[iItem] WS.sHome (&WS.asSourceFolders)
             Loop
-            For i from 0 to (SizeOfArray(Sws.Paths.asDdSrc) - 1)
-                Send AddFolders Sws.Paths.asDdSrc[i] WS.sHome (&WS.asSourceFolders)
+            For iItem from 0 to (SizeOfArray(Sws.Paths.asDdSrc) - 1)
+                Send AddFolders Sws.Paths.asDdSrc[iItem] WS.sHome (&WS.asSourceFolders)
             Loop
             If (SizeOfArray(Sws.Paths.asPrograms) > 0) Begin
                 Get FullFolder Sws.Paths.asPrograms[0] WS.sHome to WS.sPrograms
@@ -285,12 +297,12 @@ Class cTestBuilder is a cObject
         tRFSearchResult[] aFound
         String[] asFiles asLow
         String sFile
-        Integer i j
+        Integer iItem iInner
 
-        For i from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
-            Move (rfFileSearch((WS.asSourceFolders[i] + "*.*"), DIRMODE_FILES_ONLY, False)) to aFound
-            For j from 0 to (SizeOfArray(aFound) - 1)
-                Move (WS.asSourceFolders[i] + aFound[j].sFilename) to sFile
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            Move (rfFileSearch((WS.asSourceFolders[iItem] + "*.*"), DIRMODE_FILES_ONLY, False)) to aFound
+            For iInner from 0 to (SizeOfArray(aFound) - 1)
+                Move (WS.asSourceFolders[iItem] + aFound[iInner].sFilename) to sFile
                 If (IsSourceFile(Self, sFile) and SearchArray(Lowercase(sFile), asLow) = -1) Begin
                     Move sFile to asFiles[SizeOfArray(asFiles)]
                     Move (Lowercase(sFile)) to asLow[SizeOfArray(asLow)]
@@ -309,14 +321,14 @@ Class cTestBuilder is a cObject
     Function PendingStubNames String[] asFiles Returns String[]
         String[] asCode asPending
         String sLow sName
-        Integer iFile i
+        Integer iFile iItem
 
         For iFile from 0 to (SizeOfArray(asFiles) - 1)
             If (Lowercase(Right(asFiles[iFile], 10)) = "-tests.pkg") Begin
                 Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
                 Move "" to sName
-                For i from 0 to (SizeOfArray(asCode) - 1)
-                    Move (Lowercase(Trim(asCode[i]))) to sLow
+                For iItem from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Lowercase(Trim(asCode[iItem]))) to sLow
                     If (Left(sLow, 15) = "procedure test_") Begin
                         Move (Trim(Mid(sLow, (Length(sLow) - 15), 16))) to sName
                         If (Pos(" ", sName) > 0) Begin
@@ -326,7 +338,7 @@ Class cTestBuilder is a cObject
                     Else If (Left(sLow, 13) = "end_procedure") Begin
                         Move "" to sName
                     End
-                    Else If (sName <> "" and (asCode[i] contains "TODO")) Begin
+                    Else If (sName <> "" and (asCode[iItem] contains "TODO")) Begin
                         If (SearchArray(sName, asPending) = -1) Begin
                             Move sName to asPending[SizeOfArray(asPending)]
                         End
@@ -342,13 +354,13 @@ Class cTestBuilder is a cObject
     // (PendingStubNames). Pure.
     Function WithoutPending String[] asCalled String[] asPending Returns String[]
         String[] asKept
-        Integer i
+        Integer iItem
         If (SizeOfArray(asPending) = 0) Begin
             Function_Return asCalled
         End
-        For i from 0 to (SizeOfArray(asCalled) - 1)
-            If (BinarySearchArray(Mid(asCalled[i], (Length(asCalled[i]) - 4), 5), asPending) < 0) Begin
-                Move asCalled[i] to asKept[SizeOfArray(asKept)]
+        For iItem from 0 to (SizeOfArray(asCalled) - 1)
+            If (BinarySearchArray(Mid(asCalled[iItem], (Length(asCalled[iItem]) - 4), 5), asPending) < 0) Begin
+                Move asCalled[iItem] to asKept[SizeOfArray(asKept)]
             End
         Loop
         Function_Return asKept
@@ -358,61 +370,61 @@ Class cTestBuilder is a cObject
     // but for a stub not filled in yet), and the ones worth a test that none calls, riskiest first. With no coverage
     // file, no method is called.
     Function Analyze tBuilderWorkspace WS Returns tBuilderResult
-        tBuilderResult R
+        tBuilderResult Analysis
         tCoverageMethod[] aNone
         String[] asCode asCalled asRefLines
         Handle hoCoverage
-        Integer iFile iN i
+        Integer iFile iN iItem
 
-        Move WS to R.WS
+        Move WS to Analysis.WS
         If (WS.sError <> "") Begin
-            Function_Return R
+            Function_Return Analysis
         End
         Get phoCoverage to hoCoverage
-        Get CalledNames of hoCoverage WS.sPrograms (&R.aCoverageFiles) to asCalled
-        Get SourceFiles WS to R.asFiles
+        Get CalledNames of hoCoverage WS.sPrograms (&Analysis.aCoverageFiles) to asCalled
+        Get SourceFiles WS to Analysis.asFiles
         // A stub still to fill in calls its method too: that is no test of it
-        Get WithoutPending asCalled (PendingStubNames(Self, R.asFiles)) to asCalled
+        Get WithoutPending asCalled (PendingStubNames(Self, Analysis.asFiles)) to asCalled
 
         // Pass 1: every file's methods, measured, and its code lines for the caller count
-        For iFile from 0 to (SizeOfArray(R.asFiles) - 1)
-            Move (rfReadEncodedFileAsStringArray(R.asFiles[iFile])) to asCode
-            Get ScanFile of hoCoverage (&asCode) R.asFiles[iFile] (&asCalled) (&R.aMethods) (&asRefLines) to iN
+        For iFile from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+            Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iFile])) to asCode
+            Get ScanFile of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) to iN
             If (iN < 0) Begin
-                Increment R.iTestFiles
+                Increment Analysis.iTestFiles
             End
         Loop
         // Pass 2: how many places call each method; then the untested logic methods, riskiest first
-        Send CountCallers of hoCoverage (&R.aMethods) (&asRefLines)
-        Move aNone to R.aRisk
-        For i from 0 to (SizeOfArray(R.aMethods) - 1)
-            If (R.aMethods[i].eGroup = CG_Logic) Begin
-                Increment R.iLogic
-                If (R.aMethods[i].bCalled) Begin
-                    Increment R.iLogicCalled
+        Send CountCallers of hoCoverage (&Analysis.aMethods) (&asRefLines)
+        Move aNone to Analysis.aRisk
+        For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+            If (Analysis.aMethods[iItem].eGroup = CG_Logic) Begin
+                Increment Analysis.iLogic
+                If (Analysis.aMethods[iItem].bCalled) Begin
+                    Increment Analysis.iLogicCalled
                 End
                 Else Begin
-                    Move R.aMethods[i] to R.aRisk[SizeOfArray(R.aRisk)]
+                    Move Analysis.aMethods[iItem] to Analysis.aRisk[SizeOfArray(Analysis.aRisk)]
                 End
             End
-            Else If (R.aMethods[i].eGroup = CG_UI) Begin
-                Increment R.iUI
-                If (R.aMethods[i].bCalled) Begin
-                    Increment R.iUICalled
+            Else If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                Increment Analysis.iUI
+                If (Analysis.aMethods[iItem].bCalled) Begin
+                    Increment Analysis.iUICalled
                 End
             End
             Else Begin
-                Increment R.iTrivial
+                Increment Analysis.iTrivial
             End
         Loop
-        Move (SortArray(R.aRisk, hoCoverage, (RefFunc(CompareRisk)))) to R.aRisk
-        Function_Return R
+        Move (SortArray(Analysis.aRisk, hoCoverage, (RefFunc(CompareRisk)))) to Analysis.aRisk
+        Function_Return Analysis
     End_Function
 
     // How many methods get a stub: iTop, but no more than there are. Pure.
-    Function TopCount tBuilderResult R Integer iTop Returns Integer
-        If (iTop > SizeOfArray(R.aRisk)) Begin
-            Move (SizeOfArray(R.aRisk)) to iTop
+    Function TopCount tBuilderResult Analysis Integer iTop Returns Integer
+        If (iTop > SizeOfArray(Analysis.aRisk)) Begin
+            Move (SizeOfArray(Analysis.aRisk)) to iTop
         End
         If (iTop < 0) Begin
             Move 0 to iTop
@@ -423,39 +435,39 @@ Class cTestBuilder is a cObject
     // ---- The report --------------------------------------------------------------------------------------------
 
     { Visibility=Private }
-    Function MethodLine tBuilderResult R Integer i Integer iWidth Returns String
+    Function MethodLine tBuilderResult Analysis Integer iItem Integer iWidth Returns String
         String sShown
-        Get ShownPath of (phoCoverage(Self)) R.aRisk[i].sFile R.WS.sHome to sShown
-        Function_Return (Right((Repeat(" ", iWidth) + String(i + 1)), iWidth) + ". " + sShown + "  Ln " + String(R.aRisk[i].iLine) + "  " + R.aRisk[i].sDecl + If((R.aRisk[i].sClass = ""), "", ("   [class " + R.aRisk[i].sClass + "]")))
+        Get ShownPath of (phoCoverage(Self)) Analysis.aRisk[iItem].sFile Analysis.WS.sHome to sShown
+        Function_Return (Right((Repeat(" ", iWidth) + String(iItem + 1)), iWidth) + ". " + sShown + "  Ln " + String(Analysis.aRisk[iItem].iLine) + "  " + Analysis.aRisk[iItem].sDecl + If((Analysis.aRisk[iItem].sClass = ""), "", ("   [class " + Analysis.aRisk[iItem].sClass + "]")))
     End_Function
 
     // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
     // iTop riskiest, the views' counts per file, then the iTop riskiest with their reasons, and the SUMMARY last.
     // Pure.
-    Function ReportLines tBuilderResult R Integer iTop Returns String[]
+    Function ReportLines tBuilderResult Analysis Integer iTop Returns String[]
         String[] asOut
         String sPath sFile sShown
         Handle hoCoverage
-        Integer i iLast iFileMethods iFileCalled iUIFiles
+        Integer iItem iLast iFileMethods iFileCalled iUIFiles
 
         Get phoCoverage to hoCoverage
-        Get TopCount R iTop to iTop
-        Move ("Test coverage of " + R.WS.sName + " - which methods to unit test first.") to asOut[0]
-        Move ("Workspace: " + R.WS.sSwsFile) to asOut[1]
+        Get TopCount Analysis iTop to iTop
+        Move ("Test coverage of " + Analysis.WS.sName + " - which methods to unit test first.") to asOut[0]
+        Move ("Workspace: " + Analysis.WS.sSwsFile) to asOut[1]
         Move "" to asOut[2]
-        If (R.WS.sError <> "") Begin
-            Move R.WS.sError to asOut[3]
+        If (Analysis.WS.sError <> "") Begin
+            Move Analysis.WS.sError to asOut[3]
             Function_Return asOut
         End
 
-        If (SizeOfArray(R.aCoverageFiles) > 0) Begin
+        If (SizeOfArray(Analysis.aCoverageFiles) > 0) Begin
             Move "Coverage files read (the methods the tests called):" to asOut[SizeOfArray(asOut)]
-            For i from 0 to (SizeOfArray(R.aCoverageFiles) - 1)
-                Move ("  " + R.WS.sPrograms + R.aCoverageFiles[i].sFilename + "   (written " + String(R.aCoverageFiles[i].dtLastWriteDateTime) + ")") to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (SizeOfArray(Analysis.aCoverageFiles) - 1)
+                Move ("  " + Analysis.WS.sPrograms + Analysis.aCoverageFiles[iItem].sFilename + "   (written " + String(Analysis.aCoverageFiles[iItem].dtLastWriteDateTime) + ")") to asOut[SizeOfArray(asOut)]
             Loop
         End
         Else Begin
-            Move ("No coverage file (*.coverage.txt) was found in " + R.WS.sPrograms + ", so every method counts as not tested.") to asOut[SizeOfArray(asOut)]
+            Move ("No coverage file (*.coverage.txt) was found in " + Analysis.WS.sPrograms + ", so every method counts as not tested.") to asOut[SizeOfArray(asOut)]
             Move "To write one, when the workspace has a DFUnit test program:" to asOut[SizeOfArray(asOut)]
             Move "  1. In the test program, before Use DFUnit.pkg:  Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
             Move "  2. Compile it, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
@@ -467,35 +479,35 @@ Class cTestBuilder is a cObject
         Move "" to asOut[SizeOfArray(asOut)]
 
         // The rest of the untested logic methods, riskiest first
-        If (SizeOfArray(R.aRisk) > iTop) Begin
+        If (SizeOfArray(Analysis.aRisk) > iTop) Begin
             Move "ALL OTHER METHODS WORTH A TEST THAT NO TEST CALLS - riskiest first" to asOut[SizeOfArray(asOut)]
-            For i from iTop to (SizeOfArray(R.aRisk) - 1)
-                Move (MethodLine(Self, R, i, 4) + "  - " + Reason(hoCoverage, R.aRisk[i])) to asOut[SizeOfArray(asOut)]
+            For iItem from iTop to (SizeOfArray(Analysis.aRisk) - 1)
+                Move (MethodLine(Self, Analysis, iItem, 4) + "  - " + Reason(hoCoverage, Analysis.aRisk[iItem])) to asOut[SizeOfArray(asOut)]
             Loop
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
         // Views, dialogs and programs: a count per file (aMethods is in file order)
-        If (R.iUI > 0) Begin
+        If (Analysis.iUI > 0) Begin
             Move "HARD TO TEST WITH DFUNIT - methods called by a test, of all, per file" to asOut[SizeOfArray(asOut)]
             Move "" to sPath
             Move 0 to iFileMethods
             Move 0 to iFileCalled
             Move 0 to iUIFiles
-            Move (SizeOfArray(R.aMethods) - 1) to iLast
-            For i from 0 to (iLast + 1)
-                If (i > iLast) Begin
+            Move (SizeOfArray(Analysis.aMethods) - 1) to iLast
+            For iItem from 0 to (iLast + 1)
+                If (iItem > iLast) Begin
                     Move "" to sFile
                 End
-                Else If (R.aMethods[i].eGroup = CG_UI) Begin
-                    Move R.aMethods[i].sFile to sFile
+                Else If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                    Move Analysis.aMethods[iItem].sFile to sFile
                 End
                 Else Begin
                     Move sPath to sFile
                 End
                 If (sFile <> sPath) Begin
                     If (iFileMethods > 0) Begin
-                        Get ShownPath of hoCoverage sPath R.WS.sHome to sShown
+                        Get ShownPath of hoCoverage sPath Analysis.WS.sHome to sShown
                         Move ("  " + Right(("     " + String(iFileCalled)), 5) + " of " + Pad(String(iFileMethods), 5) + sShown) to asOut[SizeOfArray(asOut)]
                         Increment iUIFiles
                     End
@@ -503,16 +515,16 @@ Class cTestBuilder is a cObject
                     Move 0 to iFileMethods
                     Move 0 to iFileCalled
                 End
-                If (i <= iLast) Begin
-                    If (R.aMethods[i].eGroup = CG_UI) Begin
+                If (iItem <= iLast) Begin
+                    If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
                         Increment iFileMethods
-                        If (R.aMethods[i].bCalled) Begin
+                        If (Analysis.aMethods[iItem].bCalled) Begin
                             Increment iFileCalled
                         End
                     End
                 End
             Loop
-            Move ("  " + String(R.iUI) + " methods in " + String(iUIFiles) + " files.") to asOut[SizeOfArray(asOut)]
+            Move ("  " + String(Analysis.iUI) + " methods in " + String(iUIFiles) + " files.") to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
@@ -521,19 +533,19 @@ Class cTestBuilder is a cObject
             Move ("THE " + String(iTop) + " METHODS TO TEST FIRST - the most risk without a test") to asOut[SizeOfArray(asOut)]
             Move "  Risk: the more a method decides (If, Case, loops) - and the longer such a method is - times the places that call it." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
-            For i from 0 to (iTop - 1)
-                Move (MethodLine(Self, R, i, 3)) to asOut[SizeOfArray(asOut)]
-                Move ("       " + Reason(hoCoverage, R.aRisk[i]) + ".") to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (iTop - 1)
+                Move (MethodLine(Self, Analysis, iItem, 3)) to asOut[SizeOfArray(asOut)]
+                Move ("       " + Reason(hoCoverage, Analysis.aRisk[iItem]) + ".") to asOut[SizeOfArray(asOut)]
             Loop
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
         Move "SUMMARY" to asOut[SizeOfArray(asOut)]
-        If (R.iLogic = 0) Begin
+        If (Analysis.iLogic = 0) Begin
             Move "  The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[SizeOfArray(asOut)]
         End
         Else Begin
-            Move ("  The logic code is " + String((R.iLogicCalled * 100) / R.iLogic) + "% tested: a test calls " + String(R.iLogicCalled) + " of the " + String(R.iLogic) + " methods worth a test.") to asOut[SizeOfArray(asOut)]
+            Move ("  The logic code is " + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "% tested: a test calls " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test.") to asOut[SizeOfArray(asOut)]
             If (iTop = 0) Begin
                 Move "  Every method worth a test is called by a test." to asOut[SizeOfArray(asOut)]
             End
@@ -541,10 +553,10 @@ Class cTestBuilder is a cObject
                 Move ("  Start with the " + String(iTop) + " methods just above.") to asOut[SizeOfArray(asOut)]
             End
         End
-        Move ("  Worth a test, not called by a test: " + String(R.iLogic - R.iLogicCalled) + If(((R.iLogic - R.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
-        Move ("  Hard to test with DFUnit (views, dialogs, programs): " + String(R.iUI) + ", " + String(R.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
-        Move ("  Not worth a test on their own (no decision, at most two lines): " + String(R.iTrivial)) to asOut[SizeOfArray(asOut)]
-        Move ("  Source files read: " + String(SizeOfArray(R.asFiles)) + ", test files among them skipped: " + String(R.iTestFiles)) to asOut[SizeOfArray(asOut)]
+        Move ("  Worth a test, not called by a test: " + String(Analysis.iLogic - Analysis.iLogicCalled) + If(((Analysis.iLogic - Analysis.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
+        Move ("  Hard to test with DFUnit (views, dialogs, programs): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("  Not worth a test on their own (no decision, at most two lines): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
+        Move ("  Source files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files among them skipped: " + String(Analysis.iTestFiles)) to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -562,7 +574,7 @@ Class cTestBuilder is a cObject
     Function ClearRunFolder String sFolder String[] ByRef asLog Returns Integer
         tRFSearchResult[] aFiles
         String sFile
-        Integer i iGone iFailed
+        Integer iItem iGone iFailed
         Boolean bRecycle bOk
 
         Move (vFolderFormat(sFolder)) to sFolder
@@ -572,8 +584,8 @@ Class cTestBuilder is a cObject
             Move CS_BuilderReportFile to aFiles[SizeOfArray(aFiles)].sFilename
         End
         Move 0 to iGone
-        For i from 0 to (SizeOfArray(aFiles) - 1)
-            Move (sFolder + aFiles[i].sFilename) to sFile
+        For iItem from 0 to (SizeOfArray(aFiles) - 1)
+            Move (sFolder + aFiles[iItem].sFilename) to sFile
             If (bRecycle) Begin
                 Get FileOperation of oShellFileOperations sFile "" vFO_DELETE (vFOF_SILENT ior vFOF_NOCONFIRMATION ior vFOF_ALLOWUNDO ior vFOF_NOERRORUI) to iFailed
                 Move (iFailed = 0) to bOk
@@ -585,7 +597,7 @@ Class cTestBuilder is a cObject
                 Increment iGone
             End
             Else Begin
-                Move ("  " + aFiles[i].sFilename + " of the last run could not be removed: it is replaced if this run writes it.") to asLog[SizeOfArray(asLog)]
+                Move ("  " + aFiles[iItem].sFilename + " of the last run could not be removed: it is replaced if this run writes it.") to asLog[SizeOfArray(asLog)]
             End
         Loop
         If (iGone > 0) Begin
@@ -608,17 +620,17 @@ Class cTestBuilder is a cObject
     // of its riskiest method, into sFolder (made when needed); a file of the same name there is replaced. asLog gets
     // a line per file written, in plain words. A stub file never takes the name of a file the workspace has: copying
     // it to the test folder would overwrite that one. Returns the number of stubs written.
-    Function WriteStubs tBuilderResult R Integer iTop String sFolder String[] ByRef asLog Returns Integer
+    Function WriteStubs tBuilderResult Analysis Integer iTop String sFolder String[] ByRef asLog Returns Integer
         tCoverageMethod[] aFileMethods aNone
         String[] asDone asExisting asOut asUsed
         String sShown sFixture sStubFile sNote sWritten
         Handle hoCoverage
-        Integer i j iWritten iSuffix iPos
+        Integer iItem iInner iWritten iSuffix iPos
         Boolean bOk
         DateTime dtNow
 
         Get phoCoverage to hoCoverage
-        Get TopCount R iTop to iTop
+        Get TopCount Analysis iTop to iTop
         If (iTop = 0) Begin
             Function_Return 0
         End
@@ -631,23 +643,23 @@ Class cTestBuilder is a cObject
         Move (CurrentDateTime()) to dtNow
         Move (String(DateGetYear(dtNow)) + "-" + Right(("0" + String(DateGetMonth(dtNow))), 2) + "-" + Right(("0" + String(DateGetDay(dtNow))), 2)) to sWritten
 
-        For i from 0 to (SizeOfArray(R.asFiles) - 1)
-            Move (RightPos("\", R.asFiles[i])) to iPos
-            Move (Lowercase(Mid(R.asFiles[i], Length(R.asFiles[i]), (iPos + 1)))) to asExisting[SizeOfArray(asExisting)]
+        For iItem from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+            Move (RightPos("\", Analysis.asFiles[iItem])) to iPos
+            Move (Lowercase(Mid(Analysis.asFiles[iItem], Length(Analysis.asFiles[iItem]), (iPos + 1)))) to asExisting[SizeOfArray(asExisting)]
         Loop
 
         Move 0 to iWritten
-        For i from 0 to (iTop - 1)
-            If (SearchArray(R.aRisk[i].sFile, asDone) = -1) Begin
-                Move R.aRisk[i].sFile to asDone[SizeOfArray(asDone)]
+        For iItem from 0 to (iTop - 1)
+            If (SearchArray(Analysis.aRisk[iItem].sFile, asDone) = -1) Begin
+                Move Analysis.aRisk[iItem].sFile to asDone[SizeOfArray(asDone)]
                 Move aNone to aFileMethods
-                For j from i to (iTop - 1)
-                    If (R.aRisk[j].sFile = R.aRisk[i].sFile) Begin
-                        Move R.aRisk[j] to aFileMethods[SizeOfArray(aFileMethods)]
+                For iInner from iItem to (iTop - 1)
+                    If (Analysis.aRisk[iInner].sFile = Analysis.aRisk[iItem].sFile) Begin
+                        Move Analysis.aRisk[iInner] to aFileMethods[SizeOfArray(aFileMethods)]
                     End
                 Loop
-                Get ShownPath of hoCoverage R.aRisk[i].sFile R.WS.sHome to sShown
-                Get FixtureName of hoCoverage R.aRisk[i].sFile to sFixture
+                Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile Analysis.WS.sHome to sShown
+                Get FixtureName of hoCoverage Analysis.aRisk[iItem].sFile to sFixture
                 Move "" to sNote
                 If (SearchArray(Lowercase(sFixture), asExisting) <> -1) Begin
                     Move ("   (" + sFixture + " exists: add these stubs to it, or use this file beside it)") to sNote
@@ -661,7 +673,7 @@ Class cTestBuilder is a cObject
                     Move (Left(sFixture, (Length(sFixture) - 4)) + String(iSuffix) + ".pkg") to sStubFile
                 Loop
                 Move (Lowercase(sStubFile)) to asUsed[SizeOfArray(asUsed)]
-                Get FixtureFile of hoCoverage R.aRisk[i].sFile sStubFile sShown aFileMethods sWritten to asOut
+                Get FixtureFile of hoCoverage Analysis.aRisk[iItem].sFile sStubFile sShown aFileMethods sWritten to asOut
                 Get WriteLines (sFolder + sStubFile) asOut to bOk
                 If (bOk) Begin
                     Add (SizeOfArray(aFileMethods)) to iWritten
@@ -679,7 +691,7 @@ Class cTestBuilder is a cObject
     // methods as the ones to test first, and - when bStubs - their test stubs. bClearFirst: the last run's files go
     // first (ClearRunFolder) - for the builder's own folder only. The window and /batch both save a run this way.
     // asLog gets a line per file, in plain words. False when the report could not be written.
-    Function SaveRun tBuilderResult R Integer iTop Boolean bStubs String sFolder Boolean bClearFirst String[] ByRef asLog Returns Boolean
+    Function SaveRun tBuilderResult Analysis Integer iTop Boolean bStubs String sFolder Boolean bClearFirst String[] ByRef asLog Returns Boolean
         String[] asReport
         Integer iStubs
         Boolean bOk
@@ -693,15 +705,15 @@ Class cTestBuilder is a cObject
         If (bClearFirst) Begin
             Get ClearRunFolder sFolder (&asLog) to iStubs
         End
-        Get ReportLines R iTop to asReport
+        Get ReportLines Analysis iTop to asReport
         Get WriteLines (sFolder + CS_BuilderReportFile) asReport to bOk
         If (bOk = False) Begin
             Move ("The report " + sFolder + CS_BuilderReportFile + " could not be written.") to asLog[SizeOfArray(asLog)]
             Function_Return False
         End
         Move ("  " + CS_BuilderReportFile) to asLog[SizeOfArray(asLog)]
-        If (bStubs and R.WS.sError = "") Begin
-            Get WriteStubs R iTop sFolder (&asLog) to iStubs
+        If (bStubs and Analysis.WS.sError = "") Begin
+            Get WriteStubs Analysis iTop sFolder (&asLog) to iStubs
             Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
         End
         Function_Return True
@@ -717,16 +729,16 @@ Class cTestBuilder is a cObject
 
     // The workspace's DFUnit test program: the first program (.src) read that makes a cDFUnitTestApplication; ""
     // when there is none.
-    Function ExistingTestProgram tBuilderResult R Returns String
+    Function ExistingTestProgram tBuilderResult Analysis Returns String
         String[] asCode
-        Integer i j
+        Integer iItem iInner
 
-        For i from 0 to (SizeOfArray(R.asFiles) - 1)
-            If (Lowercase(Right(R.asFiles[i], 4)) = ".src") Begin
-                Move (rfReadEncodedFileAsStringArray(R.asFiles[i])) to asCode
-                For j from 0 to (SizeOfArray(asCode) - 1)
-                    If ((Lowercase(asCode[j]) contains "cdfunittestapplication") and Left(Trim(asCode[j]), 2) <> "//") Begin
-                        Function_Return R.asFiles[i]
+        For iItem from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+            If (Lowercase(Right(Analysis.asFiles[iItem], 4)) = ".src") Begin
+                Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iItem])) to asCode
+                For iInner from 0 to (SizeOfArray(asCode) - 1)
+                    If ((Lowercase(asCode[iInner]) contains "cdfunittestapplication") and Left(Trim(asCode[iInner]), 2) <> "//") Begin
+                        Function_Return Analysis.asFiles[iItem]
                     End
                 Loop
             End
@@ -736,14 +748,14 @@ Class cTestBuilder is a cObject
 
     // The files the iTop riskiest methods are in, as a Use line names them (the file name), each once, in the order
     // of their riskiest method. An include file (.inc) is left out: the file that includes it is the one to Use. Pure.
-    Function FilesUnderTest tBuilderResult R Integer iTop Returns String[]
+    Function FilesUnderTest tBuilderResult Analysis Integer iTop Returns String[]
         String[] asUses asLow
         String sBase
-        Integer i
+        Integer iItem
 
-        Get TopCount R iTop to iTop
-        For i from 0 to (iTop - 1)
-            Move (Mid(R.aRisk[i].sFile, Length(R.aRisk[i].sFile), (RightPos("\", R.aRisk[i].sFile) + 1))) to sBase
+        Get TopCount Analysis iTop to iTop
+        For iItem from 0 to (iTop - 1)
+            Move (Mid(Analysis.aRisk[iItem].sFile, Length(Analysis.aRisk[iItem].sFile), (RightPos("\", Analysis.aRisk[iItem].sFile) + 1))) to sBase
             If (Lowercase(Right(sBase, 4)) <> ".inc" and SearchArray(Lowercase(sBase), asLow) = -1) Begin
                 Move sBase to asUses[SizeOfArray(asUses)]
                 Move (Lowercase(sBase)) to asLow[SizeOfArray(asLow)]
@@ -756,7 +768,7 @@ Class cTestBuilder is a cObject
     // test (asUses), and the root fixture. sName is the workspace's name, sWritten the date. Pure.
     Function TestProgramLines String sName String[] asUses String sWritten Returns String[]
         String[] asOut
-        Integer i
+        Integer iItem
 
         Move ("// UnitTests.src - the unit-test program of " + sName + ", written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
         Move "//" to asOut[SizeOfArray(asOut)]
@@ -782,8 +794,8 @@ Class cTestBuilder is a cObject
         Move "End_Object" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "// The code under test" to asOut[SizeOfArray(asOut)]
-        For i from 0 to (SizeOfArray(asUses) - 1)
-            Move ("Use " + asUses[i]) to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (SizeOfArray(asUses) - 1)
+            Move ("Use " + asUses[iItem]) to asOut[SizeOfArray(asOut)]
         Loop
         Move "" to asOut[SizeOfArray(asOut)]
         Move "Object oTestApplication is a cDFUnitTestApplication" to asOut[SizeOfArray(asOut)]
@@ -851,7 +863,7 @@ Class cTestBuilder is a cObject
     // The root fixture, oUnit_Tests.pkg: a Use line for each test file (asFixtures). Pure.
     Function TestRootLines String sName String[] asFixtures String sWritten Returns String[]
         String[] asOut
-        Integer i
+        Integer iItem
 
         Move ("// " + CS_BuilderTestRoot + " - the root fixture of " + sName + "'s unit tests, written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
         Move "//" to asOut[SizeOfArray(asOut)]
@@ -870,8 +882,8 @@ Class cTestBuilder is a cObject
         Move "    End_Procedure" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "    // *** Test files below - one Use line per test file: ***" to asOut[SizeOfArray(asOut)]
-        For i from 0 to (SizeOfArray(asFixtures) - 1)
-            Move ("    Use " + asFixtures[i]) to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (SizeOfArray(asFixtures) - 1)
+            Move ("    Use " + asFixtures[iItem]) to asOut[SizeOfArray(asOut)]
         Loop
         Move "" to asOut[SizeOfArray(asOut)]
         Move "End_Object" to asOut[SizeOfArray(asOut)]
@@ -884,7 +896,7 @@ Class cTestBuilder is a cObject
     // line, 4 spaces a level, "name": value; an empty {} or [] stays as it is. Lines end in LF, the last one too. Pure.
     Function JsonIndented String sJson Returns String
         String sOut sChar sNext
-        Integer i iLen iLevel
+        Integer iItem iLen iLevel
         Boolean bInString bEscaped
 
         Move "" to sOut
@@ -892,9 +904,9 @@ Class cTestBuilder is a cObject
         Move False to bInString
         Move False to bEscaped
         Move (Length(sJson)) to iLen
-        Move 1 to i
-        While (i <= iLen)
-            Move (Mid(sJson, 1, i)) to sChar
+        Move 1 to iItem
+        While (iItem <= iLen)
+            Move (Mid(sJson, 1, iItem)) to sChar
             If (bInString) Begin
                 Move (sOut + sChar) to sOut
                 If (bEscaped) Begin
@@ -912,10 +924,10 @@ Class cTestBuilder is a cObject
                 Move (sOut + sChar) to sOut
             End
             Else If (sChar = "{" or sChar = "[") Begin
-                Move (Mid(sJson, 1, (i + 1))) to sNext
+                Move (Mid(sJson, 1, (iItem + 1))) to sNext
                 If ((sChar = "{" and sNext = "}") or (sChar = "[" and sNext = "]")) Begin
                     Move (sOut + sChar + sNext) to sOut
-                    Increment i
+                    Increment iItem
                 End
                 Else Begin
                     Increment iLevel
@@ -935,7 +947,7 @@ Class cTestBuilder is a cObject
             Else If (sChar <> " " and sChar <> Character(9) and sChar <> Character(10) and sChar <> Character(13)) Begin
                 Move (sOut + sChar) to sOut
             End
-            Increment i
+            Increment iItem
         Loop
         Function_Return (sOut + Character(10))
     End_Function
@@ -945,15 +957,15 @@ Class cTestBuilder is a cObject
     { Visibility=Private }
     Function JsonArrayOf Handle hoItem Returns Handle
         Handle hoArray hoElement
-        Integer i iType
+        Integer iItem iType
 
         Get Create (RefClass(cJsonObject)) to hoArray
         Send InitializeJsonType of hoArray jsonTypeArray
         If (hoItem <> 0) Begin
             Get JsonType of hoItem to iType
             If (iType = jsonTypeArray) Begin
-                For i from 0 to (MemberCount(hoItem) - 1)
-                    Get MemberByIndex of hoItem i to hoElement
+                For iItem from 0 to (MemberCount(hoItem) - 1)
+                    Get MemberByIndex of hoItem iItem to hoElement
                     Send AddMember of hoArray hoElement
                     Send Destroy of hoElement
                 Loop
@@ -970,10 +982,10 @@ Class cTestBuilder is a cObject
     Function JsonArrayHas Handle hoArray String sLowText Returns Boolean
         Handle hoElement
         String sText
-        Integer i
+        Integer iItem
 
-        For i from 0 to (MemberCount(hoArray) - 1)
-            Get MemberByIndex of hoArray i to hoElement
+        For iItem from 0 to (MemberCount(hoArray) - 1)
+            Get MemberByIndex of hoArray iItem to hoElement
             Get Stringify of hoElement to sText
             Send Destroy of hoElement
             If (Lowercase(sText) contains sLowText) Begin
@@ -1007,7 +1019,7 @@ Class cTestBuilder is a cObject
     Function JsonAppSrc Handle hoItem Returns Handle
         Handle hoArray hoElement
         String sPath
-        Integer i
+        Integer iItem
         Boolean bFound
 
         Get JsonArrayOf hoItem to hoArray
@@ -1015,8 +1027,8 @@ Class cTestBuilder is a cObject
             Send AddMemberValue of hoArray jsonTypeString "AppSrc"
         End
         Move False to bFound
-        For i from 0 to (MemberCount(hoArray) - 1)
-            Get MemberByIndex of hoArray i to hoElement
+        For iItem from 0 to (MemberCount(hoArray) - 1)
+            Get MemberByIndex of hoArray iItem to hoElement
             If (JsonType(hoElement) = jsonTypeString) Begin
                 Get JsonValue of hoElement to sPath
                 Move (Lowercase(Trim(Replaces("/", sPath, "\")))) to sPath
@@ -1043,7 +1055,7 @@ Class cTestBuilder is a cObject
     Function JsonPaths Handle hoItem Returns Handle
         Handle hoPaths hoMember hoAppSrc
         String sMember
-        Integer i
+        Integer iItem
         Boolean bAppSrc
 
         Get Create (RefClass(cJsonObject)) to hoPaths
@@ -1051,8 +1063,8 @@ Class cTestBuilder is a cObject
         Move False to bAppSrc
         If (hoItem <> 0) Begin
             If (JsonType(hoItem) = jsonTypeObject) Begin
-                For i from 0 to (MemberCount(hoItem) - 1)
-                    Get MemberNameByIndex of hoItem i to sMember
+                For iItem from 0 to (MemberCount(hoItem) - 1)
+                    Get MemberNameByIndex of hoItem iItem to sMember
                     Get Member of hoItem sMember to hoMember
                     If (sMember = "appSrc") Begin
                         Get JsonAppSrc hoMember to hoAppSrc
@@ -1099,7 +1111,7 @@ Class cTestBuilder is a cObject
     Function SwsChanged String sJson Boolean bTestProgram Boolean bAddDFUnit String ByRef sError Returns String
         Handle hoJson hoNew hoItem hoChanged
         String sMember sOut
-        Integer i
+        Integer iItem
         Boolean bOk bDeps bPaths bProjects
 
         Move "" to sError
@@ -1119,8 +1131,8 @@ Class cTestBuilder is a cObject
         Move False to bDeps
         Move False to bPaths
         Move False to bProjects
-        For i from 0 to (MemberCount(hoJson) - 1)
-            Get MemberNameByIndex of hoJson i to sMember
+        For iItem from 0 to (MemberCount(hoJson) - 1)
+            Get MemberNameByIndex of hoJson iItem to sMember
             Get Member of hoJson sMember to hoItem
             Move 0 to hoChanged
             If (sMember = "dependencies" and bAddDFUnit) Begin
@@ -1234,26 +1246,26 @@ Class cTestBuilder is a cObject
     // by its path among the .sws's dependencies, or a package named there AND installed (its folder in DfPkg);
     // CI_DFUnitNotInstalled - a package named, but not installed (the Studio, or df-cli config, has not run since);
     // CI_DFUnitNone - not named at all.
-    Function DFUnitState tBuilderResult R Returns Integer
+    Function DFUnitState tBuilderResult Analysis Returns Integer
         tSwsFile Sws
         tRFSearchResult[] aFolders
         String sNamed
-        Integer i
+        Integer iItem
         Boolean bNamed
 
-        For i from 0 to (SizeOfArray(R.WS.asSourceFolders) - 1)
-            If (vFilePathExists(R.WS.asSourceFolders[i] + "DFUnit.pkg")) Begin
+        For iItem from 0 to (SizeOfArray(Analysis.WS.asSourceFolders) - 1)
+            If (vFilePathExists(Analysis.WS.asSourceFolders[iItem] + "DFUnit.pkg")) Begin
                 Function_Return CI_DFUnitThere
             End
         Loop
         Move False to bNamed
-        Move (rfReadSwsJsonFile(R.WS.sSwsFile)) to Sws
-        For i from 0 to (SizeOfArray(Sws.aDependencies) - 1)
-            Move (Lowercase(Sws.aDependencies[i].sSource + " " + Sws.aDependencies[i].sSws + " " + Sws.aDependencies[i].sPath)) to sNamed
+        Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
+        For iItem from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            Move (Lowercase(Sws.aDependencies[iItem].sSource + " " + Sws.aDependencies[iItem].sSws + " " + Sws.aDependencies[iItem].sPath)) to sNamed
             If (sNamed contains "dfunit") Begin
                 Move True to bNamed
                 // a library: a path to its .sws, not a package name (Owner/Name#version) nor a repository
-                If (Sws.aDependencies[i].bIsObject = False and (Pos("#", Sws.aDependencies[i].sPath) = 0) and Lowercase(Right(Trim(Sws.aDependencies[i].sPath), 4)) = ".sws") Begin
+                If (Sws.aDependencies[iItem].bIsObject = False and (Pos("#", Sws.aDependencies[iItem].sPath) = 0) and Lowercase(Right(Trim(Sws.aDependencies[iItem].sPath), 4)) = ".sws") Begin
                     Function_Return CI_DFUnitThere
                 End
             End
@@ -1261,9 +1273,9 @@ Class cTestBuilder is a cObject
         If (bNamed = False) Begin
             Function_Return CI_DFUnitNone
         End
-        Move (rfFileSearch((vFolderFormat(R.WS.sHome) + "DfPkg\*"), DIRMODE_DIRECTORIES_ONLY, False)) to aFolders
-        For i from 0 to (SizeOfArray(aFolders) - 1)
-            If (Lowercase(aFolders[i].sFilename) contains "dfunit") Begin
+        Move (rfFileSearch((vFolderFormat(Analysis.WS.sHome) + "DfPkg\*"), DIRMODE_DIRECTORIES_ONLY, False)) to aFolders
+        For iItem from 0 to (SizeOfArray(aFolders) - 1)
+            If (Lowercase(aFolders[iItem].sFilename) contains "dfunit") Begin
                 Function_Return CI_DFUnitThere
             End
         Loop
@@ -1337,7 +1349,7 @@ Class cTestBuilder is a cObject
     Function InstallPackages tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
         String[] asOutput asShown
         String sDfCli sTemp sComSpec sOutput sParams
-        Integer iToolExit i
+        Integer iToolExit iItem
         Boolean bVoid
 
         Get DfCliFile to sDfCli
@@ -1368,13 +1380,13 @@ Class cTestBuilder is a cObject
         Else Begin
             Move ("DFUnit could not be installed: df-cli config ended with exit code " + String(iToolExit) + ". Its last lines:") to asLog[SizeOfArray(asLog)]
             Move (rfReadToolOutputLines(sOutput)) to asOutput
-            For i from 0 to (SizeOfArray(asOutput) - 1)
-                If (Trim(asOutput[i]) <> "") Begin
-                    Move ("    " + Trim(asOutput[i])) to asShown[SizeOfArray(asShown)]
+            For iItem from 0 to (SizeOfArray(asOutput) - 1)
+                If (Trim(asOutput[iItem]) <> "") Begin
+                    Move ("    " + Trim(asOutput[iItem])) to asShown[SizeOfArray(asShown)]
                 End
             Loop
-            For i from (If((SizeOfArray(asShown) > 8), (SizeOfArray(asShown) - 8), 0)) to (SizeOfArray(asShown) - 1)
-                Move asShown[i] to asLog[SizeOfArray(asLog)]
+            For iItem from (If((SizeOfArray(asShown) > 8), (SizeOfArray(asShown) - 8), 0)) to (SizeOfArray(asShown) - 1)
+                Move asShown[iItem] to asLog[SizeOfArray(asLog)]
             Loop
         End
         Move "The workspace file names DFUnit: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
@@ -1414,24 +1426,24 @@ Class cTestBuilder is a cObject
     // DFUnit in the workspace, installed: named in the .sws when it is not (ChangeSws, with a backup), then
     // installed (InstallPackages). Nothing to do when it is there already (DFUnitState). False - and asLog says
     // why - when it could not be.
-    Function EnsureDFUnit tBuilderResult R String[] ByRef asLog Returns Boolean
+    Function EnsureDFUnit tBuilderResult Analysis String[] ByRef asLog Returns Boolean
         String sBackup
         Integer iState
         Boolean bOk
 
-        Get DFUnitState R to iState
+        Get DFUnitState Analysis to iState
         If (iState = CI_DFUnitThere) Begin
             Move "DFUnit is in the workspace already." to asLog[SizeOfArray(asLog)]
             Function_Return True
         End
         If (iState = CI_DFUnitNone) Begin
-            Get ChangeSws R.WS False True (&sBackup) (&asLog) to bOk
+            Get ChangeSws Analysis.WS False True (&sBackup) (&asLog) to bOk
             If (bOk = False) Begin
                 Function_Return False
             End
             Move ("The workspace file now names the DFUnit library. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
         End
-        Get InstallPackages R.WS (&asLog) to bOk
+        Get InstallPackages Analysis.WS (&asLog) to bOk
         Function_Return bOk
     End_Function
 
@@ -1449,15 +1461,15 @@ Class cTestBuilder is a cObject
 
     // The arguments for df-cli that compile the test program sProgram into the Programs folder, 64-bit: build-file,
     // the workspace, and the program's .cfg when it has one. Pure, but for whether the .cfg is there.
-    Function BuildArguments tBuilderResult R String sProgram Returns String
+    Function BuildArguments tBuilderResult Analysis String sProgram Returns String
         String sCfg sOutDir
         Move (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") to sCfg
         // No "\" before a closing quote: on a command line \" is a quote character, not the end of the argument
-        Move R.WS.sPrograms to sOutDir
+        Move Analysis.WS.sPrograms to sOutDir
         If (Right(sOutDir, 1) = "\") Begin
             Move (Left(sOutDir, (Length(sOutDir) - 1))) to sOutDir
         End
-        Function_Return ('build-file "' + sProgram + '" --workspace "' + R.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-64 --output-dir "' + sOutDir + '"')
+        Function_Return ('build-file "' + sProgram + '" --workspace "' + Analysis.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-64 --output-dir "' + sOutDir + '"')
     End_Function
 
     // The test program's results file, <name>.results.xml, beside it in the Programs folder (a file name). Pure.
@@ -1476,21 +1488,288 @@ Class cTestBuilder is a cObject
         Function_Return ("-c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt")
     End_Function
 
+    // ---- A test run's results ----------------------------------------------------------------------------------
+
+    // sText with the XML escapes a DFUnit results file uses turned back into characters; a line break or tab
+    // becomes a space. Pure.
+    Function XmlUnescaped String sText Returns String
+        Move (Replaces("&#13;", sText, " ")) to sText
+        Move (Replaces("&#10;", sText, " ")) to sText
+        Move (Replaces("&#9;", sText, " ")) to sText
+        Move (Replaces("&quot;", sText, '"')) to sText
+        Move (Replaces("&apos;", sText, "'")) to sText
+        Move (Replaces("&lt;", sText, "<")) to sText
+        Move (Replaces("&gt;", sText, ">")) to sText
+        Move (Replaces("&amp;", sText, "&")) to sText
+        Function_Return sText
+    End_Function
+
+    // The value of the attribute sName in the XML tag sTag (from "<" to ">"), unescaped; "" when it has none. Pure.
+    Function XmlAttribute String sTag String sName Returns String
+        Integer iPos
+        Move (Pos((" " + sName + '="'), sTag)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Move (Right(sTag, (Length(sTag) - iPos - Length(sName) - 2))) to sTag
+        Move (Pos('"', sTag)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (XmlUnescaped(Self, Left(sTag, (iPos - 1))))
+    End_Function
+
+    // The failed tests of a DFUnit results file's text sXml (JUnit XML) - a <failure> or an <error> - in the order
+    // they ran; iTests gets how many tests ran. Not yet located: LocateFailures finds their procedures. Pure.
+    Function TestFailures String sXml Integer ByRef iTests Returns tBuilderTestFailure[]
+        tBuilderTestFailure[] aFailures
+        tBuilderTestFailure Failure
+        String sTag sBody sFail
+        Integer iPos iEnd
+
+        Move 0 to iTests
+        Move (Pos("<testcase ", sXml)) to iPos
+        While (iPos > 0)
+            Move (Right(sXml, (Length(sXml) - iPos + 1))) to sXml
+            Move (Pos(">", sXml)) to iEnd
+            If (iEnd = 0) Begin
+                Move "" to sXml
+            End
+            Else Begin
+                Move (Left(sXml, iEnd)) to sTag
+                Move (Right(sXml, (Length(sXml) - iEnd))) to sXml
+                Move "" to sBody
+                If (Right(sTag, 2) <> "/>") Begin
+                    Move (Pos("</testcase>", sXml)) to iEnd
+                    If (iEnd > 0) Begin
+                        Move (Left(sXml, (iEnd - 1))) to sBody
+                        Move (Right(sXml, (Length(sXml) - iEnd - 10))) to sXml
+                    End
+                End
+                Increment iTests
+                Move "" to sFail
+                If (Pos("<failure ", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<failure ", sBody) + 1))) to sFail
+                End
+                Else If (Pos("<error ", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<error ", sBody) + 1))) to sFail
+                End
+                If (sFail <> "") Begin
+                    Move (Left(sFail, Pos(">", sFail))) to sFail
+                    Move (XmlAttribute(Self, sTag, "classname")) to Failure.sFixture
+                    Move (XmlAttribute(Self, sTag, "name")) to Failure.sTest
+                    Move (XmlAttribute(Self, sFail, "message")) to Failure.sMessage
+                    Move "" to Failure.sFile
+                    Move "" to Failure.sProcedure
+                    Move 0 to Failure.iLine
+                    Move "" to Failure.sBug
+                    Move False to Failure.bStub
+                    Move Failure to aFailures[SizeOfArray(aFailures)]
+                End
+            End
+            Move (Pos("<testcase ", sXml)) to iPos
+        Loop
+        Function_Return aFailures
+    End_Function
+
+    // The failed tests' procedures found in the test files of asFiles - a file with "test" in its path - by the
+    // test's name (DFUnit shows Test_Tax as "Test Tax") in the object its fixture path ends with - any object when
+    // that is a description, with a space in it: their file, line and declared name. A "// Shows a bug: <why>"
+    // comment among the comments and meta-tags right above one marks it as a known bug (sBug).
+    Procedure LocateFailures String[] asFiles tBuilderTestFailure[] ByRef aFailures
+        String[] asCode
+        String sLow sObject sWanted sFixture sAbove
+        Integer iFile iItem iInner iBack iLeft iPos
+
+        Move (SizeOfArray(aFailures)) to iLeft
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (iLeft > 0 and (Lowercase(asFiles[iFile]) contains "test")) Begin
+                Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
+                Move "" to sObject
+                For iItem from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Lowercase(Trim(asCode[iItem]))) to sLow
+                    If (Left(sLow, 7) = "object ") Begin
+                        Move (Trim(Mid(sLow, (Length(sLow) - 7), 8))) to sObject
+                        If (Pos(" ", sObject) > 0) Begin
+                            Move (Left(sObject, (Pos(" ", sObject) - 1))) to sObject
+                        End
+                    End
+                    Else If (Left(sLow, 10) = "procedure ") Begin
+                        For iInner from 0 to (SizeOfArray(aFailures) - 1)
+                            If (aFailures[iInner].iLine = 0) Begin
+                                Move ("procedure " + Lowercase(Replaces(" ", Trim(aFailures[iInner].sTest), "_"))) to sWanted
+                                Move (Lowercase(Trim(aFailures[iInner].sFixture))) to sFixture
+                                If (RightPos("/", sFixture) > 0) Begin
+                                    Move (Trim(Mid(sFixture, Length(sFixture), (RightPos("/", sFixture) + 1)))) to sFixture
+                                End
+                                If ((sLow = sWanted or Left(sLow, (Length(sWanted) + 1)) = (sWanted + " ")) and (sFixture = "" or sFixture = sObject or Pos(" ", sFixture) > 0)) Begin
+                                    Move asFiles[iFile] to aFailures[iInner].sFile
+                                    Move (iItem + 1) to aFailures[iInner].iLine
+                                    Move (Trim(Mid(Trim(asCode[iItem]), (Length(sWanted) - 10), 11))) to aFailures[iInner].sProcedure
+                                    // the comments and meta-tags right above it
+                                    Move (iItem - 1) to iBack
+                                    While (iBack >= 0)
+                                        Move (Trim(asCode[iBack])) to sAbove
+                                        If (Left(sAbove, 2) <> "//" and Left(sAbove, 1) <> "{") Begin
+                                            Move -1 to iBack
+                                        End
+                                        Else Begin
+                                            Move (Pos("shows a bug:", Lowercase(sAbove))) to iPos
+                                            If (iPos > 0 and aFailures[iInner].sBug = "") Begin
+                                                Move (Trim(Right(sAbove, (Length(sAbove) - iPos - 11)))) to aFailures[iInner].sBug
+                                                If (aFailures[iInner].sBug = "") Begin
+                                                    Move "(no reason given)" to aFailures[iInner].sBug
+                                                End
+                                            End
+                                            Decrement iBack
+                                        End
+                                    Loop
+                                    // a stub not filled in yet: a TODO before its End_Procedure
+                                    Move (iItem + 1) to iBack
+                                    While (iBack < SizeOfArray(asCode))
+                                        If (Left(Lowercase(Trim(asCode[iBack])), 13) = "end_procedure") Begin
+                                            Move (SizeOfArray(asCode)) to iBack
+                                        End
+                                        Else Begin
+                                            If (asCode[iBack] contains "TODO") Begin
+                                                Move True to aFailures[iInner].bStub
+                                            End
+                                            Increment iBack
+                                        End
+                                    Loop
+                                    Decrement iLeft
+                                End
+                            End
+                        Loop
+                    End
+                Loop
+            End
+        Loop
+    End_Procedure
+
+    // How many of aFailures are stubs not filled in yet (bStub) - but for a known bug. Pure.
+    Function UnfilledStubCount tBuilderTestFailure[] aFailures Returns Integer
+        Integer iItem iStubs
+        Move 0 to iStubs
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].bStub and aFailures[iItem].sBug = "") Begin
+                Increment iStubs
+            End
+        Loop
+        Function_Return iStubs
+    End_Function
+
+    // True when the failed test aFailures[iItem] is one to check: neither a known bug nor a stub. Pure.
+    Function IsToCheck tBuilderTestFailure[] aFailures Integer iItem Returns Boolean
+        Function_Return (aFailures[iItem].sBug = "" and aFailures[iItem].bStub = False)
+    End_Function
+
+    // How many of aFailures are known bugs (sBug). Pure.
+    Function KnownBugCount tBuilderTestFailure[] aFailures Returns Integer
+        Integer iItem iKnown
+        Move 0 to iKnown
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].sBug <> "") Begin
+                Increment iKnown
+            End
+        Loop
+        Function_Return iKnown
+    End_Function
+
+    // The report of a run: how many tests ran, passed and failed - and how many of those are known bugs, and stubs
+    // not filled in yet - then one line per failed test - FAILED or KNOWN BUG, its fixture and name, its message, and
+    // where it is (its file shown from sHome, and line) - and the stubs together in one line at the end. Empty when
+    // no test ran. Pure.
+    Function ResultLines Integer iTests tBuilderTestFailure[] aFailures String sHome Returns String[]
+        String[] asOut asApart
+        String sWhere sName
+        Integer iItem iFailed iKnown iStubs
+
+        If (iTests <= 0) Begin
+            Function_Return asOut
+        End
+        Move (SizeOfArray(aFailures)) to iFailed
+        Get KnownBugCount aFailures to iKnown
+        Get UnfilledStubCount aFailures to iStubs
+        Move ("Tests run: " + String(iTests) + ", passed: " + String(iTests - iFailed) + ", failed: " + String(iFailed)) to asOut[0]
+        If (iKnown > 0) Begin
+            Move (String(iKnown) + If((iKnown = 1), " known bug", " known bugs")) to asApart[SizeOfArray(asApart)]
+        End
+        If (iStubs > 0) Begin
+            Move (String(iStubs) + If((iStubs = 1), " stub", " stubs") + " not filled in yet") to asApart[SizeOfArray(asApart)]
+        End
+        If (SizeOfArray(asApart) > 0) Begin
+            Move (asOut[0] + " (" + StrJoinFromArray(asApart, ", ") + ")") to asOut[0]
+        End
+        Move (asOut[0] + If((iFailed = 0), " - every test passed.", ".")) to asOut[0]
+        For iItem from 0 to (iFailed - 1)
+            If (aFailures[iItem].bStub = False or aFailures[iItem].sBug <> "") Begin
+                Move aFailures[iItem].sTest to sName
+                If (aFailures[iItem].sFixture <> "") Begin
+                    Move (aFailures[iItem].sFixture + " / " + sName) to sName
+                End
+                Move "" to sWhere
+                If (aFailures[iItem].sFile <> "") Begin
+                    Move ("  (" + ShownPath(phoCoverage(Self), aFailures[iItem].sFile, sHome) + ", line " + String(aFailures[iItem].iLine) + ")") to sWhere
+                End
+                If (aFailures[iItem].sBug <> "") Begin
+                    Move ("    KNOWN BUG  " + sName + If((aFailures[iItem].sMessage <> ""), (": " + aFailures[iItem].sMessage), "") + sWhere + " - shows a bug: " + aFailures[iItem].sBug) to asOut[SizeOfArray(asOut)]
+                End
+                Else Begin
+                    Move ("    FAILED  " + sName + If((aFailures[iItem].sMessage <> ""), (": " + aFailures[iItem].sMessage), "") + sWhere) to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        // The stubs, in one line: they fail until they are filled in
+        If (iStubs > 0) Begin
+            Move ("    + " + String(iStubs) + If((iStubs = 1), " stub not filled in yet: it fails", " stubs not filled in yet: they fail") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
+        End
+        Function_Return asOut
+    End_Function
+
+    // The report of a DFUnit results file's text sXml (ResultLines), without where the tests are. Pure.
+    Function TestResultLines String sXml Returns String[]
+        tBuilderTestFailure[] aFailures
+        Integer iTests
+        Get TestFailures sXml (&iTests) to aFailures
+        Function_Return (ResultLines(Self, iTests, aFailures, ""))
+    End_Function
+
+    // The failed tests of the test program sProgram's last run, located in the workspace's files (LocateFailures),
+    // from its results file in the Programs folder (TestResultsName). iTests gets how many tests ran: -1 when there
+    // is no results file - the tests have not run yet.
+    Function LastRunFailures tBuilderResult Analysis String sProgram Integer ByRef iTests Returns tBuilderTestFailure[]
+        tBuilderTestFailure[] aFailures
+        String sResults
+
+        Move -1 to iTests
+        If (sProgram = "") Begin
+            Function_Return aFailures
+        End
+        Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
+        If (vFilePathExists(sResults) = 0) Begin
+            Function_Return aFailures
+        End
+        Get TestFailures (rfReadEncodedFileAsString(sResults)) (&iTests) to aFailures
+        Send LocateFailures Analysis.asFiles (&aFailures)
+        Function_Return aFailures
+    End_Function
+
     // AGENTS.md for the stubs in sFolder: what an AI coding tool needs to fill them in - the riskiest methods (the
-    // iTop first of R.aRisk), how to fill in a stub, and how to compile and run the test program sProgram ("" when
+    // iTop first of Analysis.aRisk), how to fill in a stub, and how to compile and run the test program sProgram ("" when
     // the workspace has none) with sDfCli ("" when this computer has no df-cli). sWritten is the date. The first
     // line marks the file as this program's (CS_BuilderAgentsMark): only such a file is replaced. Pure, but for
     // whether the test program's .cfg is there (--cfg).
-    Function AgentLines tBuilderResult R Integer iTop String sFolder String sProgram String sDfCli String sWritten Returns String[]
+    Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Returns String[]
         String[] asOut
-        String sHome sShown sClass sProgramFolder sExe sBase
+        String sHome sShown sClass sProgramFolder sExe sBase sWhere
         Handle hoCoverage
-        Integer i
+        Integer iItem iKnown iNumber
         Boolean bInProgramFolder
 
         Get phoCoverage to hoCoverage
-        Get TopCount R iTop to iTop
-        Move R.WS.sHome to sHome
+        Get TopCount Analysis iTop to iTop
+        Move Analysis.WS.sHome to sHome
         Move (vFolderFormat(sFolder)) to sFolder
         Move "" to sProgramFolder
         If (sProgram <> "") Begin
@@ -1499,7 +1778,7 @@ Class cTestBuilder is a cObject
         Move (sProgram <> "" and Lowercase(sProgramFolder) = Lowercase(sFolder)) to bInProgramFolder
 
         Move (CS_BuilderAgentsMark + " " + sWritten + ". It writes this file again at its next run: change the stubs, not this file. -->") to asOut[0]
-        Move ("# Filling in the DFUnit test stubs of " + R.WS.sName) to asOut[SizeOfArray(asOut)]
+        Move ("# Filling in the DFUnit test stubs of " + Analysis.WS.sName) to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "Instructions for an AI coding tool asked to fill in the test stubs in this folder. Claude Code reads them" to asOut[SizeOfArray(asOut)]
         Move "through `CLAUDE.md` beside this file; Codex, Copilot and Cursor read `AGENTS.md` itself." to asOut[SizeOfArray(asOut)]
@@ -1508,7 +1787,7 @@ Class cTestBuilder is a cObject
         Move "riskiest methods no test calls. A stub declares the method's parameters, calls the method, and fails with" to asOut[SizeOfArray(asOut)]
         Move '`Send Assert False "...: TODO ..."`. It proves nothing until it is filled in: real values, the expected result.' to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
-        Move ("- The workspace: `" + R.WS.sSwsFile + "`") to asOut[SizeOfArray(asOut)]
+        Move ("- The workspace: `" + Analysis.WS.sSwsFile + "`") to asOut[SizeOfArray(asOut)]
         Move ("- The stubs: `" + sFolder + "` - one `o<File>-Tests.pkg` per source file") to asOut[SizeOfArray(asOut)]
         If (sProgram <> "") Begin
             Move ("- The test program: `" + sProgram + "`") to asOut[SizeOfArray(asOut)]
@@ -1518,14 +1797,55 @@ Class cTestBuilder is a cObject
         End
         Move "" to asOut[SizeOfArray(asOut)]
 
+        // The last run's failed tests: those to check first, then the known bugs - left failing on purpose
+        Get KnownBugCount aFailures to iKnown
+        If ((SizeOfArray(aFailures) - iKnown - UnfilledStubCount(Self, aFailures)) > 0) Begin
+            Move "## Failing tests - check these first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "The last run of the test program had these failing tests. For each one, find out whether the test or the code" to asOut[SizeOfArray(asOut)]
+            Move "under test is wrong - read the method under test, its callers, its comments and its messages:" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "- **The test is wrong** (a wrong expected value, a missing setup): fix the test." to asOut[SizeOfArray(asOut)]
+            Move "- **The code is wrong, or disagrees with itself** (its message, its comments, its callers): do not change it. Keep" to asOut[SizeOfArray(asOut)]
+            Move "  the test failing, and put `// Shows a bug: <why, in one line>` on a line of its own right above the test's" to asOut[SizeOfArray(asOut)]
+            Move "  `{ Published = True }`. DFUnitTestBuilder then reports it as a known bug, not as a failure to check." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move 0 to iNumber
+            For iItem from 0 to (SizeOfArray(aFailures) - 1)
+                If (IsToCheck(Self, aFailures, iItem)) Begin
+                    Increment iNumber
+                    Move "" to sWhere
+                    If (aFailures[iItem].sFile <> "") Begin
+                        Get ShownPath of hoCoverage aFailures[iItem].sFile sHome to sShown
+                        Move (" - " + sShown + ", line " + String(aFailures[iItem].iLine)) to sWhere
+                    End
+                    Move (String(iNumber) + ". `" + If((aFailures[iItem].sProcedure <> ""), aFailures[iItem].sProcedure, aFailures[iItem].sTest) + "`" + sWhere + " - fails: " + aFailures[iItem].sMessage) to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+        If (iKnown > 0) Begin
+            Move "## Known bugs - leave these failing" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "Each of these tests shows a bug in the code under test, marked `// Shows a bug:`. It passes once the code is" to asOut[SizeOfArray(asOut)]
+            Move "fixed: do not change the test, nor the code, to make it pass." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (SizeOfArray(aFailures) - 1)
+                If (aFailures[iItem].sBug <> "") Begin
+                    Move ("- `" + If((aFailures[iItem].sProcedure <> ""), aFailures[iItem].sProcedure, aFailures[iItem].sTest) + "` - " + aFailures[iItem].sBug) to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
         Move "## The methods, riskiest first" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "Work from the top. Each method's stub is the procedure `Test_<method>` in the stub file of its source file." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
-        For i from 0 to (iTop - 1)
-            Get ShownPath of hoCoverage R.aRisk[i].sFile sHome to sShown
-            Move (If((R.aRisk[i].sClass = ""), "", (" (class " + R.aRisk[i].sClass + ")"))) to sClass
-            Move (String(i + 1) + ". `" + R.aRisk[i].sName + "`" + sClass + " - " + sShown + ", line " + String(R.aRisk[i].iLine) + " - " + Reason(hoCoverage, R.aRisk[i])) to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (iTop - 1)
+            Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile sHome to sShown
+            Move (If((Analysis.aRisk[iItem].sClass = ""), "", (" (class " + Analysis.aRisk[iItem].sClass + ")"))) to sClass
+            Move (String(iItem + 1) + ". `" + Analysis.aRisk[iItem].sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aRisk[iItem].iLine) + " - " + Reason(hoCoverage, Analysis.aRisk[iItem])) to asOut[SizeOfArray(asOut)]
         Loop
         Move "" to asOut[SizeOfArray(asOut)]
 
@@ -1544,7 +1864,8 @@ Class cTestBuilder is a cObject
         Move "   To change a record: `Reread <file>`, change it, `SaveRecord <file>`, `Unlock` - never `Lock` before `Reread`:" to asOut[SizeOfArray(asOut)]
         Move "   Reread locks too, so one Unlock leaves the transaction open, every save in it is undone when the program" to asOut[SizeOfArray(asOut)]
         Move "   ends, and closing it gives error 4236. A test leaves no lock and no transaction open." to asOut[SizeOfArray(asOut)]
-        Move "5. Never change the code under test to make a test pass. A test that shows a bug stays failing; report it." to asOut[SizeOfArray(asOut)]
+        Move "5. Never change the code under test to make a test pass. A test that shows a bug stays failing: put" to asOut[SizeOfArray(asOut)]
+        Move "   `// Shows a bug: <why, in one line>` right above its `{ Published = True }`, and report it." to asOut[SizeOfArray(asOut)]
         Move "6. Delete the stubs not worth a test (`Construct_Object`, `End_Construct_Object`, events the runtime sends)." to asOut[SizeOfArray(asOut)]
         Move "7. Keep the files' CRLF line ends and plain ASCII text. Never change a file under `DfPkg\`: it is a package." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
@@ -1560,7 +1881,7 @@ Class cTestBuilder is a cObject
             End
             Else Begin
                 Move "The workspace has no DFUnit test program yet, so the stubs cannot be compiled. Stop, and ask the user to set" to asOut[SizeOfArray(asOut)]
-                Move ("one up first: Set up test program in DFUnitTestBuilder, or `DFUnitTestBuilder64.exe /batch " + '"' + R.WS.sSwsFile + '"' + " /program`.") to asOut[SizeOfArray(asOut)]
+                Move ("one up first: Set up test program in DFUnitTestBuilder, or `DFUnitTestBuilder64.exe /batch " + '"' + Analysis.WS.sSwsFile + '"' + " /program`.") to asOut[SizeOfArray(asOut)]
             End
             Move "" to asOut[SizeOfArray(asOut)]
         End
@@ -1574,14 +1895,14 @@ Class cTestBuilder is a cObject
                 Move ("After each file you fill in: compile the test program, from the workspace folder `" + sHome + "`:") to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
                 Move "```" to asOut[SizeOfArray(asOut)]
-                Move ('"' + sDfCli + '" ' + BuildArguments(Self, R, sProgram)) to asOut[SizeOfArray(asOut)]
+                Move ('"' + sDfCli + '" ' + BuildArguments(Self, Analysis, sProgram)) to asOut[SizeOfArray(asOut)]
                 Move "```" to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
-                Move ("A compile error names the file and line: fix the test file, not the code under test. Then run it, from `" + R.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
+                Move ("A compile error names the file and line: fix the test file, not the code under test. Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
             End
             Else Begin
                 Move "After each file you fill in: ask the user to compile the test program in the DataFlex Studio (this computer has" to asOut[SizeOfArray(asOut)]
-                Move ("no df-cli). Then run it, from `" + R.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
+                Move ("no df-cli). Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
@@ -1600,7 +1921,8 @@ Class cTestBuilder is a cObject
 
         Move "## When you are done" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
-        Move "Tell the user which stubs you filled in, which tests fail and why, and which stubs you deleted. Analyze in" to asOut[SizeOfArray(asOut)]
+        Move "Tell the user which failing tests you fixed, which you marked as showing a bug and why, which stubs you filled" to asOut[SizeOfArray(asOut)]
+        Move "in, and which stubs you deleted. Analyze in" to asOut[SizeOfArray(asOut)]
         Move "DFUnitTestBuilder then shows the methods still without a test." to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
@@ -1634,8 +1956,10 @@ Class cTestBuilder is a cObject
     // AGENTS.md and CLAUDE.md into sFolder, beside the stubs (AgentLines, ClaudeLines), for the test program
     // sProgram ("" = none). A file of the same name that this program did not write is left as it is, and asLog says
     // so. False when neither could be written.
-    Function WriteAgentFiles tBuilderResult R Integer iTop String sFolder String sProgram String[] ByRef asLog Returns Boolean
+    Function WriteAgentFiles tBuilderResult Analysis Integer iTop String sFolder String sProgram String[] ByRef asLog Returns Boolean
+        tBuilderTestFailure[] aFailures
         String sWritten
+        Integer iTests
         Boolean bAgents bClaude
         DateTime dtNow
 
@@ -1645,7 +1969,8 @@ Class cTestBuilder is a cObject
         Move False to bAgents
         Move False to bClaude
         If (IsOwnAgentsFile(Self, (sFolder + CS_BuilderAgentsFile))) Begin
-            Get WriteLines (sFolder + CS_BuilderAgentsFile) (AgentLines(Self, R, iTop, sFolder, sProgram, DfCliFile(Self), sWritten)) to bAgents
+            Get LastRunFailures Analysis sProgram (&iTests) to aFailures
+            Get WriteLines (sFolder + CS_BuilderAgentsFile) (AgentLines(Self, Analysis, iTop, sFolder, sProgram, DfCliFile(Self), sWritten, aFailures)) to bAgents
         End
         Else Begin
             Move ("  " + CS_BuilderAgentsFile + " is there already, and not DFUnitTestBuilder's: it was left as it is.") to asLog[SizeOfArray(asLog)]
@@ -1665,13 +1990,13 @@ Class cTestBuilder is a cObject
     // The folder that has the stubs and AGENTS.md - the one an AI coding tool is pointed at - of those in
     // asFolders, the first with an AGENTS.md this program wrote; "" when none has one.
     Function AgentsFolder String[] asFolders Returns String
-        Integer i
+        Integer iItem
         String sFile
-        For i from 0 to (SizeOfArray(asFolders) - 1)
-            If (Trim(asFolders[i]) <> "") Begin
-                Move (vFolderFormat(Trim(asFolders[i])) + CS_BuilderAgentsFile) to sFile
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            If (Trim(asFolders[iItem]) <> "") Begin
+                Move (vFolderFormat(Trim(asFolders[iItem])) + CS_BuilderAgentsFile) to sFile
                 If (vFilePathExists(sFile) and IsOwnAgentsFile(Self, sFile)) Begin
-                    Function_Return (vFolderFormat(Trim(asFolders[i])))
+                    Function_Return (vFolderFormat(Trim(asFolders[iItem])))
                 End
             End
         Loop
@@ -1687,12 +2012,21 @@ Class cTestBuilder is a cObject
         Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fill in the DFUnit test stubs it lists, riskiest first: one stub file at a time, compiling and running the tests after each file as it says. Do not change the code under test.")
     End_Function
 
+    // The first prompt when the last run had failing tests: check those first, as AGENTS.md in sFolder says, then
+    // fill in any stubs it lists. No double quote in it. Pure.
+    Function CheckPrompt String sFolder String sHome Returns String
+        String sShown
+        Move (vFolderFormat(sFolder)) to sFolder
+        Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and check the failing tests it lists first, as it says: fix a test that is wrong, and mark one that shows a bug in the code under test. Then fill in any DFUnit test stubs it lists, riskiest first, compiling and running the tests as it says. Do not change the code under test.")
+    End_Function
+
     // Claude Code's program, claude.exe (or claude.cmd from npm), found on the PATH or where its installer puts it
     // (%USERPROFILE%\.local\bin); "" when this computer does not have it.
     Function ClaudeCodeFile Returns String
         String sPath sProfile sFolder
         String[] asFolders
-        Integer i
+        Integer iItem
 
         Get_Environment "PATH" to sPath
         Move (StrSplitToArray(sPath, ";")) to asFolders
@@ -1700,8 +2034,8 @@ Class cTestBuilder is a cObject
         If (Trim(sProfile) <> "") Begin
             Move (vFolderFormat(Trim(sProfile)) + ".local\bin") to asFolders[SizeOfArray(asFolders)]
         End
-        For i from 0 to (SizeOfArray(asFolders) - 1)
-            Move (Trim(Replaces('"', asFolders[i], ""))) to sFolder
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Trim(Replaces('"', asFolders[iItem], ""))) to sFolder
             If (sFolder <> "") Begin
                 Move (vFolderFormat(sFolder)) to sFolder
                 If (vFilePathExists(sFolder + "claude.exe")) Begin
@@ -1748,22 +2082,22 @@ Class cTestBuilder is a cObject
     // each indented.
     Function ToolOutputShown String sOutput Returns String[]
         String[] asOutput asAll asErrors asShown
-        Integer i
+        Integer iItem
 
         Move (rfReadToolOutputLines(sOutput)) to asOutput
-        For i from 0 to (SizeOfArray(asOutput) - 1)
-            If (Trim(asOutput[i]) <> "") Begin
-                Move ("    " + Trim(asOutput[i])) to asAll[SizeOfArray(asAll)]
-                If (Lowercase(asOutput[i]) contains "error") Begin
-                    Move ("    " + Trim(asOutput[i])) to asErrors[SizeOfArray(asErrors)]
+        For iItem from 0 to (SizeOfArray(asOutput) - 1)
+            If (Trim(asOutput[iItem]) <> "") Begin
+                Move ("    " + Trim(asOutput[iItem])) to asAll[SizeOfArray(asAll)]
+                If (Lowercase(asOutput[iItem]) contains "error") Begin
+                    Move ("    " + Trim(asOutput[iItem])) to asErrors[SizeOfArray(asErrors)]
                 End
             End
         Loop
         If (SizeOfArray(asErrors) > 0) Begin
             Move asErrors to asAll
         End
-        For i from (If((SizeOfArray(asAll) > 15), (SizeOfArray(asAll) - 15), 0)) to (SizeOfArray(asAll) - 1)
-            Move asAll[i] to asShown[SizeOfArray(asShown)]
+        For iItem from (If((SizeOfArray(asAll) > 15), (SizeOfArray(asAll) - 15), 0)) to (SizeOfArray(asAll) - 1)
+            Move asAll[iItem] to asShown[SizeOfArray(asShown)]
         Loop
         Function_Return asShown
     End_Function
@@ -1771,10 +2105,10 @@ Class cTestBuilder is a cObject
     // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
     // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
     // compiler's error lines.
-    Function BuildTestProgram tBuilderResult R String sProgram String[] ByRef asLog Returns Boolean
+    Function BuildTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns Boolean
         String[] asShown
         String sDfCli sTemp sComSpec sOutput sParams
-        Integer iToolExit i
+        Integer iToolExit iItem
         Boolean bVoid
 
         Get DfCliFile to sDfCli
@@ -1789,8 +2123,8 @@ Class cTestBuilder is a cObject
         End
         Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-build.txt") to sOutput
         Move (rfDeleteFile(sOutput)) to bVoid
-        Move ('/c ""' + sDfCli + '" ' + BuildArguments(Self, R, sProgram) + ' > "' + sOutput + '" 2>&1"') to sParams
-        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, R.WS.sHome, CI_BuilderBuildSeconds)) to iToolExit
+        Move ('/c ""' + sDfCli + '" ' + BuildArguments(Self, Analysis, sProgram) + ' > "' + sOutput + '" 2>&1"') to sParams
+        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, Analysis.WS.sHome, CI_BuilderBuildSeconds)) to iToolExit
         If (iToolExit = 0) Begin
             Function_Return True
         End
@@ -1801,8 +2135,8 @@ Class cTestBuilder is a cObject
         Else Begin
             Move "The test program did not compile. Fix the test file the error names - not the code under test:" to asLog[SizeOfArray(asLog)]
             Get ToolOutputShown sOutput to asShown
-            For i from 0 to (SizeOfArray(asShown) - 1)
-                Move asShown[i] to asLog[SizeOfArray(asLog)]
+            For iItem from 0 to (SizeOfArray(asShown) - 1)
+                Move asShown[iItem] to asLog[SizeOfArray(asLog)]
             Loop
         End
         Function_Return False
@@ -1813,19 +2147,19 @@ Class cTestBuilder is a cObject
     // "" when the tests did not run: asLog then says why. The old results file is deleted first, so a run that
     // writes none is not read as this one. (The exit code tells little: -1 is both "a test failed" and "did not
     // start".)
-    Function RunTestProgram tBuilderResult R String sProgram String[] ByRef asLog Returns String
+    Function RunTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns String
         String sExe sResults
         Integer iExitCode
         Boolean bVoid
 
-        Move (R.WS.sPrograms + TestProgramExe(Self, sProgram)) to sExe
+        Move (Analysis.WS.sPrograms + TestProgramExe(Self, sProgram)) to sExe
         If (vFilePathExists(sExe) = 0) Begin
             Move (sExe + " is not there: the test program has not been compiled.") to asLog[SizeOfArray(asLog)]
             Function_Return ""
         End
-        Move (R.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
+        Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
         Move (rfDeleteFile(sResults)) to bVoid
-        Move (RDCRunProgramBounded(sExe, RunArguments(Self, sProgram), R.WS.sPrograms, CI_BuilderTestSeconds)) to iExitCode
+        Move (RDCRunProgramBounded(sExe, RunArguments(Self, sProgram), Analysis.WS.sPrograms, CI_BuilderTestSeconds)) to iExitCode
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
             Move ("The tests were still running after " + String(CI_BuilderTestSeconds) + " seconds, and were ended. A test may be waiting for an answer in a message box: run the tests in the Studio (Open in Studio) to see it.") to asLog[SizeOfArray(asLog)]
             Function_Return ""
@@ -1835,92 +2169,6 @@ Class cTestBuilder is a cObject
             Function_Return ""
         End
         Function_Return sResults
-    End_Function
-
-    // sText with the XML escapes a DFUnit results file uses turned back into characters; a line break or tab
-    // becomes a space. Pure.
-    Function XmlUnescaped String sText Returns String
-        Move (Replaces("&#13;", sText, " ")) to sText
-        Move (Replaces("&#10;", sText, " ")) to sText
-        Move (Replaces("&#9;", sText, " ")) to sText
-        Move (Replaces("&quot;", sText, '"')) to sText
-        Move (Replaces("&apos;", sText, "'")) to sText
-        Move (Replaces("&lt;", sText, "<")) to sText
-        Move (Replaces("&gt;", sText, ">")) to sText
-        Move (Replaces("&amp;", sText, "&")) to sText
-        Function_Return sText
-    End_Function
-
-    // The value of the attribute sName in the XML tag sTag (from "<" to ">"), unescaped; "" when it has none. Pure.
-    Function XmlAttribute String sTag String sName Returns String
-        Integer iPos
-        Move (Pos((" " + sName + '="'), sTag)) to iPos
-        If (iPos = 0) Begin
-            Function_Return ""
-        End
-        Move (Right(sTag, (Length(sTag) - iPos - Length(sName) - 2))) to sTag
-        Move (Pos('"', sTag)) to iPos
-        If (iPos = 0) Begin
-            Function_Return ""
-        End
-        Function_Return (XmlUnescaped(Self, Left(sTag, (iPos - 1))))
-    End_Function
-
-    // The report of a DFUnit results file's text sXml (JUnit XML): how many tests ran, passed and failed, then one
-    // line per failed test - its fixture, name and message. Empty when sXml has no test in it. Pure.
-    Function TestResultLines String sXml Returns String[]
-        String[] asOut asFailed
-        String sTag sBody sFail sMessage sName
-        Integer iPos iEnd iTests iFailed
-
-        Move 0 to iTests
-        Move 0 to iFailed
-        Move (Pos("<testcase ", sXml)) to iPos
-        While (iPos > 0)
-            Move (Right(sXml, (Length(sXml) - iPos + 1))) to sXml
-            Move (Pos(">", sXml)) to iEnd
-            If (iEnd = 0) Begin
-                Move "" to sXml
-            End
-            Else Begin
-                Move (Left(sXml, iEnd)) to sTag
-                Move (Right(sXml, (Length(sXml) - iEnd))) to sXml
-                Move "" to sBody
-                If (Right(sTag, 2) <> "/>") Begin
-                    Move (Pos("</testcase>", sXml)) to iEnd
-                    If (iEnd > 0) Begin
-                        Move (Left(sXml, (iEnd - 1))) to sBody
-                        Move (Right(sXml, (Length(sXml) - iEnd - 10))) to sXml
-                    End
-                End
-                Increment iTests
-                Move "" to sFail
-                If (Pos("<failure ", sBody) > 0) Begin
-                    Move (Right(sBody, (Length(sBody) - Pos("<failure ", sBody) + 1))) to sFail
-                End
-                Else If (Pos("<error ", sBody) > 0) Begin
-                    Move (Right(sBody, (Length(sBody) - Pos("<error ", sBody) + 1))) to sFail
-                End
-                If (sFail <> "") Begin
-                    Increment iFailed
-                    Move (Left(sFail, Pos(">", sFail))) to sFail
-                    Move (XmlAttribute(Self, sFail, "message")) to sMessage
-                    Move (XmlAttribute(Self, sTag, "name")) to sName
-                    If (XmlAttribute(Self, sTag, "classname") <> "") Begin
-                        Move (XmlAttribute(Self, sTag, "classname") + " / " + sName) to sName
-                    End
-                    Move ("    FAILED  " + sName + If((sMessage <> ""), (": " + sMessage), "")) to asFailed[SizeOfArray(asFailed)]
-                End
-            End
-            Move (Pos("<testcase ", sXml)) to iPos
-        Loop
-
-        If (iTests = 0) Begin
-            Function_Return asOut
-        End
-        Move ("Tests run: " + String(iTests) + ", passed: " + String(iTests - iFailed) + ", failed: " + String(iFailed) + If((iFailed = 0), " - every test passed.", ".")) to asOut[0]
-        Move (AppendArray(asOut, asFailed)) to asOut
-        Function_Return asOut
     End_Function
 
     // ---- Setting up --------------------------------------------------------------------------------------------
@@ -1933,32 +2181,32 @@ Class cTestBuilder is a cObject
     // folder: else nothing is written, and the log says why - CI_BuilderSetUpHasProgram when it has a test program
     // (EnsureDFUnit can still install DFUnit for it). asLog gets a line per step, in plain words. Returns
     // CI_BuilderSetUpDone, -Refused, -HasProgram, -Failed or -NotInstalled.
-    Function SetUpTestProgram tBuilderResult R Integer iTop Boolean bAddDFUnit String[] ByRef asLog Returns Integer
+    Function SetUpTestProgram tBuilderResult Analysis Integer iTop Boolean bAddDFUnit String[] ByRef asLog Returns Integer
         tSwsFile Sws
         tRFSearchResult[] aFound
         String[] asFixtures asLines
         String sFolder sExisting sWritten sBackup
-        Integer i iStubs iState
+        Integer iItem iStubs iState
         Boolean bOk bInstall
         DateTime dtNow
 
-        If (R.WS.sError <> "") Begin
-            Move R.WS.sError to asLog[SizeOfArray(asLog)]
+        If (Analysis.WS.sError <> "") Begin
+            Move Analysis.WS.sError to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpRefused
         End
-        Move (rfReadSwsJsonFile(R.WS.sSwsFile)) to Sws
+        Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
         If (Sws.sDfVersion = "") Begin
-            Move ("A test program is set up in a DataFlex 26 workspace only (a .sws file in JSON), and " + R.WS.sSwsFile + " is of an earlier release.") to asLog[SizeOfArray(asLog)]
+            Move ("A test program is set up in a DataFlex 26 workspace only (a .sws file in JSON), and " + Analysis.WS.sSwsFile + " is of an earlier release.") to asLog[SizeOfArray(asLog)]
             Move "Write test stubs instead, and add DFUnit's test program to the workspace by hand (SetupUnitTests.bat in DFUnit)." to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpRefused
         End
-        Get ExistingTestProgram R to sExisting
+        Get ExistingTestProgram Analysis to sExisting
         If (sExisting <> "") Begin
-            Move ("The workspace has a test program already: " + ShownPath(phoCoverage(Self), sExisting, R.WS.sHome) + ".") to asLog[SizeOfArray(asLog)]
+            Move ("The workspace has a test program already: " + ShownPath(phoCoverage(Self), sExisting, Analysis.WS.sHome) + ".") to asLog[SizeOfArray(asLog)]
             Move "Write test stubs instead, and copy the ones you want to the folder of its test files." to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpHasProgram
         End
-        Get TestFolder R.WS.sHome to sFolder
+        Get TestFolder Analysis.WS.sHome to sFolder
         If (vFilePathExists(Left(sFolder, (Length(sFolder) - 1)))) Begin
             Move ("The folder " + sFolder + " is there already, and the test program would be written into it: nothing was set up.") to asLog[SizeOfArray(asLog)]
             Move "Rename or remove that folder first." to asLog[SizeOfArray(asLog)]
@@ -1974,21 +2222,21 @@ Class cTestBuilder is a cObject
         Move ("Written to " + sFolder + ":") to asLog[SizeOfArray(asLog)]
         Move (CurrentDateTime()) to dtNow
         Move (String(DateGetYear(dtNow)) + "-" + Right(("0" + String(DateGetMonth(dtNow))), 2) + "-" + Right(("0" + String(DateGetDay(dtNow))), 2)) to sWritten
-        Get WriteStubs R iTop sFolder (&asLog) to iStubs
+        Get WriteStubs Analysis iTop sFolder (&asLog) to iStubs
         Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
-        For i from 0 to (SizeOfArray(aFound) - 1)
-            Move aFound[i].sFilename to asFixtures[SizeOfArray(asFixtures)]
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[iItem].sFilename to asFixtures[SizeOfArray(asFixtures)]
         Loop
         Move (SortArray(asFixtures)) to asFixtures
 
-        Get TestRootLines R.WS.sName asFixtures sWritten to asLines
+        Get TestRootLines Analysis.WS.sName asFixtures sWritten to asLines
         Get WriteLines (sFolder + CS_BuilderTestRoot) asLines to bOk
         If (bOk = False) Begin
             Move ("  " + sFolder + CS_BuilderTestRoot + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpFailed
         End
         Move ("  " + Pad(CS_BuilderTestRoot, 40) + "the root fixture: a Use line for each test file") to asLog[SizeOfArray(asLog)]
-        Get TestProgramLines R.WS.sName (FilesUnderTest(Self, R, iTop)) sWritten to asLines
+        Get TestProgramLines Analysis.WS.sName (FilesUnderTest(Self, Analysis, iTop)) sWritten to asLines
         Get WriteLines (sFolder + CS_BuilderTestProgram) asLines to bOk
         If (bOk = False) Begin
             Move ("  " + sFolder + CS_BuilderTestProgram + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
@@ -2007,14 +2255,14 @@ Class cTestBuilder is a cObject
             Function_Return CI_BuilderSetUpFailed
         End
         Move ("  " + Pad(CS_BuilderTestManifest, 40) + "its manifest, built into it") to asLog[SizeOfArray(asLog)]
-        Get WriteAgentFiles R iTop sFolder (sFolder + CS_BuilderTestProgram) (&asLog) to bOk
+        Get WriteAgentFiles Analysis iTop sFolder (sFolder + CS_BuilderTestProgram) (&asLog) to bOk
         Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
 
         // The workspace file (the backup first), and DFUnit: added when it is not named, installed when it is not
         // installed - when asked
-        Get DFUnitState R to iState
+        Get DFUnitState Analysis to iState
         Move (bAddDFUnit and iState <> CI_DFUnitThere) to bInstall
-        Get ChangeSws R.WS True (bAddDFUnit and iState = CI_DFUnitNone) (&sBackup) (&asLog) to bOk
+        Get ChangeSws Analysis.WS True (bAddDFUnit and iState = CI_DFUnitNone) (&sBackup) (&asLog) to bOk
         If (bOk = False) Begin
             Function_Return CI_BuilderSetUpFailed
         End
@@ -2029,7 +2277,7 @@ Class cTestBuilder is a cObject
         End
         If (bInstall) Begin
             // At once: the Studio reloads a workspace whose .sws changed, and DFUnit has to be there by then
-            Get InstallPackages R.WS (&asLog) to bOk
+            Get InstallPackages Analysis.WS (&asLog) to bOk
         End
         Else If (iState = CI_DFUnitNone) Begin
             Move ("DFUnit was not installed: add it to the workspace - as a library or a package - before you compile " + CS_BuilderTestProgram + ".") to asLog[SizeOfArray(asLog)]

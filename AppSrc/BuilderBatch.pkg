@@ -70,21 +70,21 @@ End_Procedure
 Function BuilderArguments Global Returns String[]
     String[] asArgs
     Handle hoCmdLine
-    Integer i iCount
+    Integer iItem iCount
     Get phoCommandLine of ghoApplication to hoCmdLine
     Get CountOfArgs of hoCmdLine to iCount
-    For i from 1 to iCount
-        Move (Argument(hoCmdLine, i)) to asArgs[SizeOfArray(asArgs)]
+    For iItem from 1 to iCount
+        Move (Argument(hoCmdLine, iItem)) to asArgs[SizeOfArray(asArgs)]
     Loop
     Function_Return asArgs
 End_Function
 
 Function BuilderIsBatch Global Returns Boolean
     String[] asArgs
-    Integer i
+    Integer iItem
     Move (BuilderArguments()) to asArgs
-    For i from 0 to (SizeOfArray(asArgs) - 1)
-        If (Lowercase(asArgs[i]) = CS_BuilderBatchFlag) Begin
+    For iItem from 0 to (SizeOfArray(asArgs) - 1)
+        If (Lowercase(asArgs[iItem]) = CS_BuilderBatchFlag) Begin
             Function_Return True
         End
     Loop
@@ -120,10 +120,10 @@ Procedure BuilderRunBatch Global
     String[] asArgs asLog
     String sArg sSws sOut sStubs
     Handle hoBuilder
-    Integer i iTop iCode
+    Integer iItem iTop iCode
     Boolean bStubs bOk bOwnFolder bProgram bAgents
     tBuilderWorkspace WS
-    tBuilderResult R
+    tBuilderResult Analysis
 
     Send BuilderConsoleOpen
     Move (BuilderArguments()) to asArgs
@@ -133,30 +133,30 @@ Procedure BuilderRunBatch Global
     Move False to bStubs
     Move False to bProgram
     Move "" to sArg
-    For i from 0 to (SizeOfArray(asArgs) - 1)
-        If (Lowercase(asArgs[i]) = CS_BuilderBatchFlag) Begin
+    For iItem from 0 to (SizeOfArray(asArgs) - 1)
+        If (Lowercase(asArgs[iItem]) = CS_BuilderBatchFlag) Begin
             Move "" to sArg
         End
-        Else If (Lowercase(asArgs[i]) = "/program") Begin
+        Else If (Lowercase(asArgs[iItem]) = "/program") Begin
             Move True to bProgram
             Move "" to sArg
         End
-        Else If (Lowercase(asArgs[i]) = "/stubs" or Lowercase(asArgs[i]) = "/out") Begin
-            Move (Lowercase(asArgs[i])) to sArg
+        Else If (Lowercase(asArgs[iItem]) = "/stubs" or Lowercase(asArgs[iItem]) = "/out") Begin
+            Move (Lowercase(asArgs[iItem])) to sArg
             If (sArg = "/stubs") Begin
                 Move True to bStubs
             End
         End
         Else If (sArg = "/stubs") Begin
-            Move asArgs[i] to sStubs
+            Move asArgs[iItem] to sStubs
             Move "" to sArg
         End
         Else If (sArg = "/out") Begin
-            Move asArgs[i] to sOut
+            Move asArgs[iItem] to sOut
             Move "" to sArg
         End
         Else If (sSws = "") Begin
-            Move asArgs[i] to sSws
+            Move asArgs[iItem] to sSws
         End
     Loop
 
@@ -175,11 +175,11 @@ Procedure BuilderRunBatch Global
     End
 
     Send BuilderConsoleLine ("Analyzing " + WS.sSwsFile + " ...")
-    Get Analyze of hoBuilder WS to R
+    Get Analyze of hoBuilder WS to Analysis
     Move CI_BuilderDefaultTop to iTop
     If (bStubs) Begin
         If (Lowercase(sStubs) = "all") Begin
-            Move (SizeOfArray(R.aRisk)) to iTop
+            Move (SizeOfArray(Analysis.aRisk)) to iTop
         End
         Else Begin
             Move (Integer(sStubs)) to iTop
@@ -187,14 +187,14 @@ Procedure BuilderRunBatch Global
     End
     If (bProgram) Begin
         // No one to ask: a workspace without DFUnit gets it, installed
-        Get SetUpTestProgram of hoBuilder R iTop True (&asLog) to iCode
+        Get SetUpTestProgram of hoBuilder Analysis iTop True (&asLog) to iCode
         // A test program there already: nothing set up, but DFUnit installed when it is missing
         If (iCode = CI_BuilderSetUpHasProgram) Begin
-            Get EnsureDFUnit of hoBuilder R (&asLog) to bOk
+            Get EnsureDFUnit of hoBuilder Analysis (&asLog) to bOk
             Move (If(bOk, CI_BuilderSetUpRefused, CI_BuilderSetUpNotInstalled)) to iCode
         End
-        For i from 0 to (SizeOfArray(asLog) - 1)
-            Send BuilderConsoleLine asLog[i]
+        For iItem from 0 to (SizeOfArray(asLog) - 1)
+            Send BuilderConsoleLine asLog[iItem]
         Loop
         If (iCode = CI_BuilderSetUpDone or iCode = CI_BuilderSetUpNotInstalled) Begin
             Send BuilderPromptLines hoBuilder (TestFolder(hoBuilder, WS.sHome)) WS.sHome
@@ -208,13 +208,13 @@ Procedure BuilderRunBatch Global
     Else Begin
         Move (BuilderFullPath(sOut)) to sOut
     End
-    Get SaveRun of hoBuilder R iTop bStubs sOut bOwnFolder (&asLog) to bOk
+    Get SaveRun of hoBuilder Analysis iTop bStubs sOut bOwnFolder (&asLog) to bOk
     If (bOk and bStubs) Begin
-        Get WriteAgentFiles of hoBuilder R iTop sOut (ExistingTestProgram(hoBuilder, R)) (&asLog) to bAgents
+        Get WriteAgentFiles of hoBuilder Analysis iTop sOut (ExistingTestProgram(hoBuilder, Analysis)) (&asLog) to bAgents
     End
     Send BuilderConsoleLine ("Written to " + vFolderFormat(sOut) + ":")
-    For i from 0 to (SizeOfArray(asLog) - 1)
-        Send BuilderConsoleLine asLog[i]
+    For iItem from 0 to (SizeOfArray(asLog) - 1)
+        Send BuilderConsoleLine asLog[iItem]
     Loop
     If (bOk and bStubs) Begin
         Send BuilderPromptLines hoBuilder sOut WS.sHome

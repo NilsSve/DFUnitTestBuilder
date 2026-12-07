@@ -14,6 +14,7 @@ A free Windows program, with a `/batch` mode for build servers and scripts.
 - **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or with an AI coding tool.
 - **Instructions for an AI coding tool.** Beside the stubs go `AGENTS.md` - the riskiest methods, how to fill in a stub, and the exact commands that compile and run this workspace's test program - and a `CLAUDE.md` that brings it in for Claude Code. **Fill in with Claude Code...** starts Claude Code in a console window in the workspace folder, with the prompt to read `AGENTS.md` and fill in the stubs; it asks before each change, so you watch it work. Without Claude Code on the computer, the prompt goes on the clipboard, for any other AI coding tool. A workspace that is not in git gets a warning first: what the tool changes cannot easily be undone.
 - **Run tests, and open the workspace in the Studio.** **Run tests** compiles the test program with DataFlex's df-cli, runs its tests with no window, and shows how many passed - and each failure's message - above the report; then it analyzes again, so the methods the tests now call drop off the list. **Open in Studio** opens the workspace in the DataFlex 26 Studio, to run the tests in its debugger.
+- **When a test fails.** A failing test means either the test is wrong, or it found a bug in the code. Each failure in the report shows its test file and line. Step 3 becomes **Check failing tests...**: Claude Code fixes a test that is wrong, and marks one that shows a bug with a `// Shows a bug: <why>` comment above it. From then on the report lists it as a **KNOWN BUG**, with the reason, and it passes by itself once the code is fixed.
 
 ## Requirements
 
@@ -43,11 +44,12 @@ From the [Releases](https://github.com/NilsSve/DFUnitTestBuilder/releases) page:
 
 ## Using it
 
-1. Choose the workspace's `.sws` file, and click **Analyze**.
-2. Choose how many methods get a stub, and click **Write test stubs** - or, for a workspace without tests, **Set up test program...**.
-3. Copy the stubs you want into your test program's folder (Set up test program already did that), and add a `Use` line for each new file to its root fixture.
-4. Fill in each TODO - by hand, or click **Fill in with Claude Code...**.
-5. Click **Run tests**: it compiles the test program, runs it with `--coverage`, shows the results, and analyzes again - the methods your tests call drop off the list. To step through a failing test, click **Open in Studio**.
+The buttons are numbered in the order you use them, and the **Next:** line under them always says what to do now. Until the first analysis, the report area shows how it works.
+
+1. Choose the workspace's `.sws` file, and click **1. Analyze**.
+2. Choose how many methods get a stub, and click **2. Set up test program...** - for a workspace without unit tests. A workspace that has a test program gets **2. Write test stubs** there instead: stubs for its next riskiest methods, in the `DFUnitTestBuilder` folder. Copy the ones you want into the test program's folder, and add a `Use` line for each new file to its root fixture.
+3. Fill in each TODO - by hand, or click **3. Fill in with Claude Code...**.
+4. Click **4. Run tests**: it compiles the test program, runs it with `--coverage`, shows the results, and analyzes again - the methods your tests call drop off the list. To step through a failing test, click **Open in Studio**.
 
 After Set up test program, close the workspace in the Studio and open it again: the Studio reads the workspace file only when it opens it.
 

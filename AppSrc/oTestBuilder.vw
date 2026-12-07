@@ -1,6 +1,10 @@
 // oTestBuilder.vw - DFUnitTestBuilder's one page: pick a workspace, Analyze it, read the report, and write test stubs
 // for its riskiest methods.
 //
+// The four steps are numbered on the buttons, 1. Analyze to 4. Run tests, and the Next line under them says what to
+// do now; until the first analysis the report shows how it works. Step 2 is Set up test program for a workspace
+// without one, else Write test stubs.
+//
 // Analyze reads the workspace and shows the report below; nothing is written. Write test stubs writes the report
 // and the stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin
 // first - and changes no source file; the folder shows under the buttons, and Open shows it in Explorer. The combo says how many of the
@@ -36,6 +40,14 @@ Object oTestBuilder is a cRDCView
     Property String[] pasTestResults
     // True when the workspace has a test program to compile - Run tests is enabled only then
     Property Boolean pbHasTestProgram False
+    // For the Next line: the stubs still with a TODO (-1 = not known: set up since the last analysis), the last
+    // Run tests' failed tests (-1 = none run yet, -2 = the tests did not run), and the folder Write test stubs wrote
+    // into since the last analysis ("" = none)
+    Property Integer piPendingStubs 0
+    Property Integer piLastFailed -1
+    // The last Run tests' known bugs: failing tests marked // Shows a bug: - not counted in piLastFailed
+    Property Integer piKnownBugs 0
+    Property String psStubsWritten ""
 
     Object oBuilder is a cTestBuilder
     End_Object
@@ -44,21 +56,21 @@ Object oTestBuilder is a cRDCView
 
     // How many methods the combo asks for: a number, or all the methods worth a test.
     Function TopWanted Returns Integer
-        tBuilderResult R
+        tBuilderResult Analysis
         String sValue
         Get Value of oTop_cf to sValue
         If (Left(Trim(sValue), 3) = "All") Begin
-            Get pResult to R
-            Function_Return (SizeOfArray(R.aRisk))
+            Get pResult to Analysis
+            Function_Return (SizeOfArray(Analysis.aRisk))
         End
         Function_Return (Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1))))
     End_Function
 
     Procedure ShowReport
-        tBuilderResult R
+        tBuilderResult Analysis
         String[] asLines asTests
-        Get pResult to R
-        Get ReportLines of oBuilder R (TopWanted(Self)) to asLines
+        Get pResult to Analysis
+        Get ReportLines of oBuilder Analysis (TopWanted(Self)) to asLines
         Get pasTestResults to asTests
         If (SizeOfArray(asTests) > 0) Begin
             Move "" to asTests[SizeOfArray(asTests)]
@@ -70,7 +82,7 @@ Object oTestBuilder is a cRDCView
     // The workspace in the field, analyzed; False when there is none or it could not be read (the report says why).
     Function AnalyzeWorkspace Returns Boolean
         tBuilderWorkspace WS
-        tBuilderResult R
+        tBuilderResult Analysis
         String[] asNone
         String sSws
 
@@ -82,15 +94,20 @@ Object oTestBuilder is a cRDCView
         End
         Send Cursor_Wait of Cursor_Control
         Get ReadWorkspace of oBuilder sSws to WS
-        Get Analyze of oBuilder WS to R
+        Get Analyze of oBuilder WS to Analysis
         Send Cursor_Ready of Cursor_Control
         If (sSws <> psAnalyzed(Self)) Begin
             Set pasTestResults to asNone
+            Set piLastFailed to -1
+            Set piKnownBugs to 0
         End
-        Set pResult to R
+        Set pResult to Analysis
         Set psAnalyzed to sSws
         // Run tests needs a test program to compile: Set up test program writes one
-        Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, R) <> "")
+        Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
+        Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
+        Set psStubsWritten to ""
+        Send UpdateSteps
         Send ShowReport
         If (WS.sError <> "") Begin
             Function_Return False
@@ -100,7 +117,7 @@ Object oTestBuilder is a cRDCView
     End_Function
 
     Procedure WriteTestStubs
-        tBuilderResult R
+        tBuilderResult Analysis
         String[] asLog
         String sSws sFolder
         Boolean bOk
@@ -111,22 +128,25 @@ Object oTestBuilder is a cRDCView
                 Procedure_Return
             End
         End
-        Get pResult to R
-        If (R.WS.sError <> "") Begin
+        Get pResult to Analysis
+        If (Analysis.WS.sError <> "") Begin
             Procedure_Return
         End
-        If (SizeOfArray(R.aRisk) = 0) Begin
+        If (SizeOfArray(Analysis.aRisk) = 0) Begin
             Send FTInfoBox "Every method worth a test is called by a test already: there is nothing to write a stub for." "Write test stubs"
             Procedure_Return
         End
-        Get StubFolder of oBuilder R.WS.sHome to sFolder
+        Get StubFolder of oBuilder Analysis.WS.sHome to sFolder
         Send Cursor_Wait of Cursor_Control
-        Get SaveRun of oBuilder R (TopWanted(Self)) True sFolder True (&asLog) to bOk
+        Get SaveRun of oBuilder Analysis (TopWanted(Self)) True sFolder True (&asLog) to bOk
         If (bOk) Begin
-            Get WriteAgentFiles of oBuilder R (TopWanted(Self)) sFolder (ExistingTestProgram(oBuilder, R)) (&asLog) to bOk
+            Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sFolder (ExistingTestProgram(oBuilder, Analysis)) (&asLog) to bOk
         End
         Send Cursor_Ready of Cursor_Control
         Set Value of oOutput_fm to sFolder
+        If (bOk) Begin
+            Set psStubsWritten to sFolder
+        End
         Send FTInfoBox (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder) "Write test stubs"
     End_Procedure
 
@@ -171,7 +191,7 @@ Object oTestBuilder is a cRDCView
     // changes the workspace file. DFUnit is installed too, after a Yes, when it is missing - also for a workspace that
     // has a test program already (EnsureDFUnit): one set up before DFUnit was installed, say.
     Procedure SetUpTestProgram
-        tBuilderResult R
+        tBuilderResult Analysis
         String[] asLog
         String sSws sFolder sCRLF sExisting sNo
         Integer iResult iAnswer iState
@@ -184,43 +204,43 @@ Object oTestBuilder is a cRDCView
                 Procedure_Return
             End
         End
-        Get pResult to R
-        If (R.WS.sError <> "") Begin
+        Get pResult to Analysis
+        If (Analysis.WS.sError <> "") Begin
             Procedure_Return
         End
-        Get DFUnitState of oBuilder R to iState
+        Get DFUnitState of oBuilder Analysis to iState
 
         // A test program there already: nothing to set up - but DFUnit can still be missing
-        Get ExistingTestProgram of oBuilder R to sExisting
+        Get ExistingTestProgram of oBuilder Analysis to sExisting
         If (sExisting <> "") Begin
-            Move (ShownPath(phoCoverage(oBuilder), sExisting, R.WS.sHome)) to sExisting
+            Move (ShownPath(phoCoverage(oBuilder), sExisting, Analysis.WS.sHome)) to sExisting
             If (iState = CI_DFUnitThere) Begin
-                Send FTInfoBox (R.WS.sName + " has a test program already, " + sExisting + ", and DFUnit is installed: there is nothing to set up." + sCRLF + sCRLF + ;
+                Send FTInfoBox (Analysis.WS.sName + " has a test program already, " + sExisting + ", and DFUnit is installed: there is nothing to set up." + sCRLF + sCRLF + ;
                     "To compile the test program: open the workspace in the Studio and compile " + sExisting + ". If the workspace is open in the Studio already, close it and open it again first - the Studio reads the workspace file only when it opens it." + sCRLF + sCRLF + ;
                     "For more tests: Write test stubs, and copy the stubs you want into the test program's folder.") "Set up test program"
                 Procedure_Return
             End
             If (iState = CI_DFUnitNotInstalled and DfCliFile(oBuilder) = "") Begin
-                Send FTInfoBox (R.WS.sName + " has a test program already, " + sExisting + "." + sCRLF + sCRLF + ;
+                Send FTInfoBox (Analysis.WS.sName + " has a test program already, " + sExisting + "." + sCRLF + sCRLF + ;
                     "The workspace file names DFUnit, but DFUnit is not installed, and it cannot be installed from here: DataFlex's df-cli.exe is not on this computer." + sCRLF + sCRLF + ;
                     "Open the workspace in the Studio: it installs DFUnit by itself.") "Set up test program"
                 Procedure_Return
             End
-            Get AskInstallDFUnit iState (R.WS.sName + " has a test program already, " + sExisting + ". The test program cannot be compiled until DFUnit is installed." + sCRLF + sCRLF) ;
+            Get AskInstallDFUnit iState (Analysis.WS.sName + " has a test program already, " + sExisting + ". The test program cannot be compiled until DFUnit is installed." + sCRLF + sCRLF) ;
                 "Nothing is changed or installed." to bInstall
             If (bInstall = False) Begin
                 Procedure_Return
             End
             Send Cursor_Wait of Cursor_Control
-            Get EnsureDFUnit of oBuilder R (&asLog) to bOk
+            Get EnsureDFUnit of oBuilder Analysis (&asLog) to bOk
             Send Cursor_Ready of Cursor_Control
             Set psAnalyzed to ""
             Send FTInfoBox (StrJoinFromArray(asLog, sCRLF) + sCRLF + sCRLF + "Next: if the workspace is open in the Studio, close it and open it again.") "Install DFUnit"
             Procedure_Return
         End
 
-        Get TestFolder of oBuilder R.WS.sHome to sFolder
-        Get FTYesNoBox ("Set up a DFUnit test program for " + R.WS.sName + "?" + sCRLF + sCRLF + ;
+        Get TestFolder of oBuilder Analysis.WS.sHome to sFolder
+        Get FTYesNoBox ("Set up a DFUnit test program for " + Analysis.WS.sName + "?" + sCRLF + sCRLF + ;
             "The test program, its root fixture and the test stubs for the methods the combo names go into a new folder: " + sFolder + sCRLF + sCRLF + ;
             "The workspace file is changed to name that folder and the test program. The old one is kept beside it, as a .bak file." + sCRLF + sCRLF + ;
             "If the workspace is open in the Studio, close it first.") "Set up test program" MB_DEFBUTTON1 to iAnswer
@@ -241,7 +261,7 @@ Object oTestBuilder is a cRDCView
         End
 
         Send Cursor_Wait of Cursor_Control
-        Get SetUpTestProgram of oBuilder R (TopWanted(Self)) bInstall (&asLog) to iResult
+        Get SetUpTestProgram of oBuilder Analysis (TopWanted(Self)) bInstall (&asLog) to iResult
         Send Cursor_Ready of Cursor_Control
         If (iResult <> CI_BuilderSetUpRefused and iResult <> CI_BuilderSetUpHasProgram) Begin
             Set Value of oOutput_fm to sFolder
@@ -250,6 +270,7 @@ Object oTestBuilder is a cRDCView
         If (iResult = CI_BuilderSetUpDone or iResult = CI_BuilderSetUpNotInstalled) Begin
             Set psAnalyzed to ""
             Set pbHasTestProgram to True
+            Set piPendingStubs to -1
         End
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
     End_Procedure
@@ -261,7 +282,7 @@ Object oTestBuilder is a cRDCView
     // (the Written to folder), else the test program's - a test program set up before AGENTS.md was written gets one
     // now - else the builder's own folder. Its AGENTS.md is written again first, from this analysis.
     Procedure FillInWithAI
-        tBuilderResult R
+        tBuilderResult Analysis
         String[] asFolders asLog
         String sSws sFolder sPrompt sClaude sCRLF sComSpec sGit sProgram sTestFolder
         Integer iAnswer
@@ -274,8 +295,8 @@ Object oTestBuilder is a cRDCView
                 Procedure_Return
             End
         End
-        Get pResult to R
-        If (R.WS.sError <> "") Begin
+        Get pResult to Analysis
+        If (Analysis.WS.sError <> "") Begin
             Procedure_Return
         End
 
@@ -286,27 +307,27 @@ Object oTestBuilder is a cRDCView
         // Else the test program's: its stubs are the ones it compiles. One set up before this program wrote
         // AGENTS.md gets one now.
         If (sFolder = "") Begin
-            Get TestFolder of oBuilder R.WS.sHome to sTestFolder
-            Get ExistingTestProgram of oBuilder R to sProgram
+            Get TestFolder of oBuilder Analysis.WS.sHome to sTestFolder
+            Get ExistingTestProgram of oBuilder Analysis to sProgram
             If (sProgram <> "" and Lowercase(Left(sProgram, RightPos("\", sProgram))) = Lowercase(sTestFolder)) Begin
                 Move sTestFolder to asFolders[0]
                 Get AgentsFolder of oBuilder asFolders to sFolder
                 If (sFolder = "") Begin
-                    Get WriteAgentFiles of oBuilder R (TopWanted(Self)) sTestFolder sProgram (&asLog) to bOk
+                    Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sTestFolder sProgram (&asLog) to bOk
                     Get AgentsFolder of oBuilder asFolders to sFolder
                 End
             End
         End
         // Else the builder's own folder
         If (sFolder = "") Begin
-            Get StubFolder of oBuilder R.WS.sHome to sTestFolder
+            Get StubFolder of oBuilder Analysis.WS.sHome to sTestFolder
             Move sTestFolder to asFolders[0]
             Get AgentsFolder of oBuilder asFolders to sFolder
         End
         // Written again, from this analysis: the methods still without a test, and the commands of this release
         If (sFolder <> "") Begin
-            Get ExistingTestProgram of oBuilder R to sProgram
-            Get WriteAgentFiles of oBuilder R (TopWanted(Self)) sFolder sProgram (&asLog) to bOk
+            Get ExistingTestProgram of oBuilder Analysis to sProgram
+            Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sFolder sProgram (&asLog) to bOk
         End
         If (sFolder = "") Begin
             Send FTInfoBox ("There are no test stubs to fill in yet." + sCRLF + sCRLF + ;
@@ -314,25 +335,30 @@ Object oTestBuilder is a cRDCView
             Procedure_Return
         End
 
-        Get FillPrompt of oBuilder sFolder R.WS.sHome to sPrompt
+        If (piLastFailed(Self) > 0) Begin
+            Get CheckPrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
+        End
+        Else Begin
+            Get FillPrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
+        End
         Move (rfSetClipboardText(sPrompt)) to bOk
         Get ClaudeCodeFile of oBuilder to sClaude
         If (sClaude = "") Begin
             Send FTInfoBox ("Claude Code was not found on this computer, so it cannot be started from here." + sCRLF + sCRLF + ;
-                "Any AI coding tool can fill in the stubs: start it in the workspace folder, " + R.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
+                "Any AI coding tool can fill in the stubs: start it in the workspace folder, " + Analysis.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
                 sPrompt + sCRLF + sCRLF + ;
                 "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") "Fill in the stubs"
             Procedure_Return
         End
 
         Move "" to sGit
-        If (InGitRepository(oBuilder, R.WS.sHome) = False) Begin
+        If (InGitRepository(oBuilder, Analysis.WS.sHome) = False) Begin
             Move ("Careful: the workspace is not in a git repository, so what Claude changes cannot easily be seen or undone. Work on a copy of the workspace, or put it in git first." + sCRLF + sCRLF) to sGit
         End
-        Get FTYesNoBox ("Claude Code can fill in the test stubs for you." + sCRLF + sCRLF + ;
-            "It opens in a new window, in " + R.WS.sHome + ", and starts with this instruction:" + sCRLF + sCRLF + ;
+        Get FTYesNoBox (If((piLastFailed(Self) > 0), "Claude Code can check the failing tests for you: fix a test that is wrong, and mark one that shows a bug in the code under test.", "Claude Code can fill in the test stubs for you.") + sCRLF + sCRLF + ;
+            "It opens in a new window, in " + Analysis.WS.sHome + ", and starts with this instruction:" + sCRLF + sCRLF + ;
             sPrompt + sCRLF + sCRLF + ;
-            "It reads " + sFolder + CS_BuilderAgentsFile + " and fills in the stubs, riskiest first. Before each change and each command it asks you, in that window. It uses your Claude plan or account, and the model set in Claude Code - type /model in its window to change it." + sCRLF + sCRLF + ;
+            "It reads " + sFolder + CS_BuilderAgentsFile + If((piLastFailed(Self) > 0), " - the failing tests are listed there first - and does what it says.", " and fills in the stubs, riskiest first.") + " Before each change and each command it asks you, in that window. It uses your Claude plan or account, and the model set in Claude Code - type /model in its window to change it." + sCRLF + sCRLF + ;
             sGit + ;
             "The instruction is also copied, so you can paste it into another AI coding tool instead." + sCRLF + sCRLF + ;
             "Start Claude Code now?" + sCRLF + ;
@@ -345,16 +371,18 @@ Object oTestBuilder is a cRDCView
         If (Trim(sComSpec) = "") Begin
             Move "cmd.exe" to sComSpec
         End
-        Send vShellExecute "open" (Trim(sComSpec)) (ClaudeCodeParameters(oBuilder, sClaude, sPrompt)) R.WS.sHome
+        Send vShellExecute "open" (Trim(sComSpec)) (ClaudeCodeParameters(oBuilder, sClaude, sPrompt)) Analysis.WS.sHome
     End_Procedure
 
     // The test program compiled (df-cli) and its tests run; their results - how many passed, and each failure's
     // message - shown above the report. Then the workspace is analyzed again, so the methods the tests now call
     // leave the list.
     Procedure RunTests
-        tBuilderResult R
+        tBuilderResult Analysis
+        tBuilderTestFailure[] aFailures
         String[] asLog asResults
         String sSws sProgram sResults
+        Integer iTests iKnown
         Boolean bOk
 
         Get Value of oWorkspace_fm to sSws
@@ -363,22 +391,24 @@ Object oTestBuilder is a cRDCView
                 Procedure_Return
             End
         End
-        Get pResult to R
-        If (R.WS.sError <> "") Begin
+        Get pResult to Analysis
+        If (Analysis.WS.sError <> "") Begin
             Procedure_Return
         End
-        Get ExistingTestProgram of oBuilder R to sProgram
+        Get ExistingTestProgram of oBuilder Analysis to sProgram
         If (sProgram = "") Begin
             Send FTInfoBox "The workspace has no DFUnit test program yet, so there are no tests to run: Set up test program writes one." "Run tests"
             Procedure_Return
         End
 
         Send Cursor_Wait of Cursor_Control
-        Get BuildTestProgram of oBuilder R sProgram (&asLog) to bOk
+        Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
         If (bOk) Begin
-            Get RunTestProgram of oBuilder R sProgram (&asLog) to sResults
+            Get RunTestProgram of oBuilder Analysis sProgram (&asLog) to sResults
             If (sResults <> "") Begin
-                Get TestResultLines of oBuilder (rfReadEncodedFileAsString(sResults)) to asResults
+                // Each failure with its file and line, and marked when it is a known bug
+                Get LastRunFailures of oBuilder Analysis sProgram (&iTests) to aFailures
+                Get ResultLines of oBuilder iTests aFailures Analysis.WS.sHome to asResults
                 If (SizeOfArray(asResults) = 0) Begin
                     Move "The test program ran, but has no tests yet." to asLog[SizeOfArray(asLog)]
                 End
@@ -386,6 +416,19 @@ Object oTestBuilder is a cRDCView
         End
         Send Cursor_Ready of Cursor_Control
 
+        // For the Next line
+        If (sResults = "") Begin
+            Set piLastFailed to -2
+        End
+        Else If (SizeOfArray(asResults) = 0) Begin
+            Set piLastFailed to -1
+        End
+        Else Begin
+            // Only those to check: a known bug fails on purpose, and so does a stub not filled in yet
+            Get KnownBugCount of oBuilder aFailures to iKnown
+            Set piLastFailed to (SizeOfArray(aFailures) - iKnown - UnfilledStubCount(oBuilder, aFailures))
+            Set piKnownBugs to iKnown
+        End
         Move (AppendArray(asResults, asLog)) to asResults
         Move (InsertInArray(asResults, 0, ("---- Run tests, " + String(CurrentDateTime()) + " - " + sProgram))) to asResults
         Set pasTestResults to asResults
@@ -413,6 +456,103 @@ Object oTestBuilder is a cRDCView
         End
         Send vShellExecute "open" sStudio ('"-x' + sSws + '"') (Left(sSws, RightPos("\", sSws)))
     End_Procedure
+
+    // Step 2: a workspace without a test program gets one (Set up test program); one that has it gets stubs for its
+    // next riskiest methods (Write test stubs). Which one, the analysis tells - made first when there is none.
+    Procedure Step2
+        String sSws
+        Get Value of oWorkspace_fm to sSws
+        If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
+            If (AnalyzeWorkspace(Self) = False) Begin
+                Procedure_Return
+            End
+        End
+        If (pbHasTestProgram(Self)) Begin
+            Send WriteTestStubs
+        End
+        Else Begin
+            Send SetUpTestProgram
+        End
+        Send UpdateSteps
+    End_Procedure
+
+    // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
+    Function NextStep Returns String
+        tBuilderResult Analysis
+        String sDone
+        Integer iPending iFailed
+
+        Get pResult to Analysis
+        Get piPendingStubs to iPending
+        Get piLastFailed to iFailed
+        If (psAnalyzed(Self) = "" and pbHasTestProgram(Self) = False) Begin
+            Function_Return "choose the workspace's .sws file, and click 1. Analyze."
+        End
+        If (psAnalyzed(Self) <> "" and Analysis.WS.sError <> "") Begin
+            Function_Return "choose a workspace that can be read - the report says what went wrong."
+        End
+        If (pbHasTestProgram(Self) = False) Begin
+            Function_Return "click 2. Set up test program - the workspace has no unit tests yet. It writes a test program, with a stub for each of the riskiest methods."
+        End
+        If (psStubsWritten(Self) <> "") Begin
+            Function_Return "copy the stubs you want from the Written to folder into the test program's folder, and Use each file in its root fixture. Then 3. Fill in."
+        End
+        If (iFailed > 0) Begin
+            Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: Claude Code fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
+        End
+        If (iPending = -1) Begin
+            Function_Return "click 3. Fill in with Claude Code - or fill in the stubs by hand. Then 4. Run tests."
+        End
+        If (iPending > 0) Begin
+            Function_Return ("click 3. Fill in with Claude Code - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO. Or fill them in by hand. Then 4. Run tests.")
+        End
+        If (iFailed = -1) Begin
+            Function_Return "click 4. Run tests."
+        End
+        If (iFailed = -2) Begin
+            Function_Return "the tests did not run - the report says why. Fix it, and click 4. Run tests again."
+        End
+        If (piKnownBugs(Self) > 0) Begin
+            Move (String(piKnownBugs(Self)) + If((piKnownBugs(Self) = 1), " known bug fails", " known bugs fail") + " - the tests marked // Shows a bug: - until the code is fixed; every other test passes.") to sDone
+        End
+        Else Begin
+            Move "every test passes." to sDone
+        End
+        If (SizeOfArray(Analysis.aRisk) > 0) Begin
+            Function_Return (sDone + " To test more methods, click 2. Write test stubs - for the next riskiest ones.")
+        End
+        Function_Return (sDone + " Every method worth a test has one.")
+    End_Function
+
+    // Step 2's label, and the Next line, from what is known now.
+    Procedure UpdateSteps
+        Set Label of oStep2_btn to (If(pbHasTestProgram(Self), "2. Write test stubs", "2. Set up test program..."))
+        Set Label of oFillIn_btn to (If((piLastFailed(Self) > 0), "3. Check failing tests...", "3. Fill in with Claude Code..."))
+        Set Label of oNext_tb to ("Next: " + NextStep(Self))
+    End_Procedure
+
+    // Shown in the report until the first analysis: the four steps.
+    Function HowItWorksText Returns String
+        String[] asLines
+        Move "How it works - four steps, left to right:" to asLines[0]
+        Move "" to asLines[1]
+        Move "1. Analyze reads the workspace and lists its riskiest methods that no unit test calls yet. Nothing is written." to asLines[2]
+        Move "" to asLines[3]
+        Move "2. Set up test program gives a workspace without unit tests a DFUnit test program, with a test stub for each" to asLines[4]
+        Move "   of the riskiest methods. A workspace that has a test program gets Write test stubs here instead: stubs for" to asLines[5]
+        Move "   its next riskiest methods." to asLines[6]
+        Move "" to asLines[7]
+        Move "3. Fill in with Claude Code fills in the stubs: real values, and the result each method should give. Or fill" to asLines[8]
+        Move "   them in by hand. A stub fails with a TODO until it is filled in." to asLines[9]
+        Move "" to asLines[10]
+        Move "4. Run tests compiles the test program, runs the tests, shows which pass, and analyzes again: the methods the" to asLines[11]
+        Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: Claude Code fixes a test" to asLines[12]
+        Move "   that is wrong, and marks one that shows a bug in the code - reported as KNOWN BUG from then on. Open in" to asLines[13]
+        Move "   Studio opens the workspace, to step through a failing test." to asLines[14]
+        Move "" to asLines[15]
+        Move "The Next line above says what to do now." to asLines[16]
+        Function_Return (StrJoinFromArray(asLines, (Character(13) + Character(10))))
+    End_Function
 
     // ---- The controls ---------------------------------------------------------------------------------------------
 
@@ -451,13 +591,65 @@ Object oTestBuilder is a cRDCView
     Object oAnalyze_btn is a cRDCButton
         Set Size to 13 70
         Set Location to 28 70
-        Set Label to "Analyze"
+        Set Label to "1. Analyze"
         Set psToolTip to "Read the workspace and show which methods to unit test first - nothing is written"
         Set Default_State to True
 
         Procedure OnClick
             Boolean bOk
             Get AnalyzeWorkspace to bOk
+        End_Procedure
+    End_Object
+
+    // Step 2: Set up test program, or - once the workspace has one - Write test stubs (Step2, UpdateSteps)
+    Object oStep2_btn is a cRDCButton
+        Set Size to 13 100
+        Set Location to 28 144
+        Set Label to "2. Set up test program..."
+        Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into the DFUnitTestBuilder folder"
+
+        Procedure OnClick
+            Send Step2
+        End_Procedure
+    End_Object
+
+    Object oFillIn_btn is a cRDCButton
+        Set Size to 13 112
+        Set Location to 28 248
+        Set Label to "3. Fill in with Claude Code..."
+        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool"
+
+        Procedure OnClick
+            Send FillInWithAI
+        End_Procedure
+    End_Object
+
+    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
+    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
+    Object oRunTests_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 28 364
+        Set Label to "4. Run tests"
+        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - Set up test program writes one"
+
+        Function IsEnabled Returns Boolean
+            Function_Return (pbHasTestProgram(oTestBuilder))
+        End_Function
+
+        Procedure OnClick
+            Send RunTests
+        End_Procedure
+    End_Object
+
+    Object oStudio_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 28 514
+        Set Label to "Open in Studio"
+        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
+        Set peAnchors to anTopRight
+
+        Procedure OnClick
+            Send OpenInStudio
         End_Procedure
     End_Object
 
@@ -491,28 +683,6 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
-    Object oWrite_btn is a cRDCButton
-        Set Size to 13 82
-        Set Location to 46 214
-        Set Label to "Write test stubs"
-        Set psToolTip to "Write the report and the test stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin"
-
-        Procedure OnClick
-            Send WriteTestStubs
-        End_Procedure
-    End_Object
-
-    Object oSetUp_btn is a cRDCButton
-        Set Size to 13 82
-        Set Location to 46 299
-        Set Label to "Setup test program..."
-        Set psToolTip to "A DFUnit test program for a workspace that has none, ready to build: written into the workspace's UnitTests folder, and named in the workspace file"
-
-        Procedure OnClick
-            Send SetUpTestProgram
-        End_Procedure
-    End_Object
-
     Object oOutput_fm is a cRDCForm
         Set Size to 13 440
         Set Location to 64 70
@@ -542,51 +712,19 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
-    Object oFillIn_btn is a cRDCButton
-        Set Size to 13 91
-        Set Location to 80 345
-        Set Label to "Fill in with Claude Code..."
-        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool"
-
-        Procedure OnClick
-            Send FillInWithAI
-        End_Procedure
+    // What to do now (NextStep), kept current by UpdateSteps
+    Object oNext_tb is a TextBox
+        Set Auto_Size_State to False
+        Set Size to 18 574
+        Set Location to 82 10
+        Set Label to "Next: choose the workspace's .sws file, and click 1. Analyze."
+        Set FontWeight to fw_Bold
+        Set peAnchors to anTopLeftRight
     End_Object
-
-    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
-    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
-    Object oRunTests_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 80 440
-        Set Label to "Run tests"
-        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - Set up test program writes one"
-        Set peAnchors to anTopRight
-
-        Function IsEnabled Returns Boolean
-            Function_Return (pbHasTestProgram(oTestBuilder))
-        End_Function
-
-        Procedure OnClick
-            Send RunTests
-        End_Procedure
-    End_Object
-
-    Object oStudio_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 80 514
-        Set Label to "Open in Studio"
-        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
-        Set peAnchors to anTopRight
-
-        Procedure OnClick
-            Send OpenInStudio
-        End_Procedure
-    End_Object
-
 
     Object oReport_edt is a cTextEdit
-        Set Size to 224 574
-        Set Location to 101 10
+        Set Size to 223 574
+        Set Location to 102 10
         Set Read_Only_State to True
         Set Typeface to "Consolas"
         Set FontPointHeight to 9
@@ -598,6 +736,7 @@ Object oTestBuilder is a cRDCView
         Forward Send End_Construct_Object
         Get ReadString of ghoApplication CS_BuilderSettings CS_BuilderWorkspace "" to sSws
         Set Value of oWorkspace_fm to sSws
+        Set Value of oReport_edt to (HowItWorksText(Self))
         Send BuilderDarkView Self
     End_Procedure
 

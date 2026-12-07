@@ -133,15 +133,15 @@
         // Size counts only for a method that decides something: straight-line code is low risk however long.
         {Published = True}
         Procedure TestCoverage_SizeNeedsDecisions
-            tCoverageMethod M
+            tCoverageMethod MethodInfo
             Integer iLong iShort
 
-            Move 1000 to M.iLines
-            Move 0 to M.iDecisions
-            Get Score of oCoverage M to iLong
-            Move 10 to M.iLines
-            Move 2 to M.iDecisions
-            Get Score of oCoverage M to iShort
+            Move 1000 to MethodInfo.iLines
+            Move 0 to MethodInfo.iDecisions
+            Get Score of oCoverage MethodInfo to iLong
+            Move 10 to MethodInfo.iLines
+            Move 2 to MethodInfo.iDecisions
+            Get Score of oCoverage MethodInfo to iShort
             Send Assert (iShort > iLong) "two decisions outrank 1000 straight lines"
         End_Procedure
 
@@ -150,13 +150,13 @@
         Procedure TestCoverage_ViewMethodsAreUI
             String[] asCode asCalled asRefLines
             tCoverageMethod[] aMethods
-            Integer iN i
+            Integer iN iItem
 
             Get SampleCode to asCode
             Get ScanFile of oCoverage (&asCode) "C:\Sample\Sample.vw" (&asCalled) (&aMethods) (&asRefLines) to iN
             Send AssertIAreEqual 5 iN "five methods"
-            For i from 0 to (SizeOfArray(aMethods) - 1)
-                Send AssertIAreEqual CG_UI aMethods[i].eGroup ("a view's method: " + aMethods[i].sName)
+            For iItem from 0 to (SizeOfArray(aMethods) - 1)
+                Send AssertIAreEqual CG_UI aMethods[iItem].eGroup ("a view's method: " + aMethods[iItem].sName)
             Loop
         End_Procedure
 
@@ -245,21 +245,21 @@
         // The reason in plain words, the fixture file's name and the path shown.
         {Published = True}
         Procedure TestCoverage_Words
-            tCoverageMethod M
+            tCoverageMethod MethodInfo
             String sText
 
-            Move 85 to M.iLines
-            Move 14 to M.iDecisions
-            Move 9 to M.iCallers
-            Get Reason of oCoverage M to sText
+            Move 85 to MethodInfo.iLines
+            Move 14 to MethodInfo.iDecisions
+            Move 9 to MethodInfo.iCallers
+            Get Reason of oCoverage MethodInfo to sText
             Send AssertSAreEqual "85 lines, 14 decisions, called from 9 places" sText "plural"
-            Move 1 to M.iLines
-            Move 1 to M.iDecisions
-            Move 1 to M.iCallers
-            Get Reason of oCoverage M to sText
+            Move 1 to MethodInfo.iLines
+            Move 1 to MethodInfo.iDecisions
+            Move 1 to MethodInfo.iCallers
+            Get Reason of oCoverage MethodInfo to sText
             Send AssertSAreEqual "1 line, 1 decision, called from 1 place" sText "singular"
-            Move 0 to M.iCallers
-            Get Reason of oCoverage M to sText
+            Move 0 to MethodInfo.iCallers
+            Get Reason of oCoverage MethodInfo to sText
             Send Assert (sText contains "no call found") "no caller"
             Get FixtureName of oCoverage "C:\Sample\AppSrc\cOrderEngine.pkg" to sText
             Send AssertSAreEqual "oOrderEngine-Tests.pkg" sText "a class file"
@@ -276,14 +276,14 @@
         // The test stub: the call, by kind of method, and an Assert to fill in.
         {Published = True}
         Procedure TestCoverage_TestStub
-            tCoverageMethod M
+            tCoverageMethod MethodInfo
             String[] asStub
             String sAll
 
-            Move "Function Add Integer iA Integer iB Returns Integer" to M.sDecl
-            Move "Add" to M.sName
-            Move "cSample" to M.sClass
-            Get TestStub of oCoverage M to asStub
+            Move "Function Add Integer iA Integer iB Returns Integer" to MethodInfo.sDecl
+            Move "Add" to MethodInfo.sName
+            Move "cSample" to MethodInfo.sClass
+            Get TestStub of oCoverage MethodInfo to asStub
             Move (StrJoinFromArray(asStub, Character(10))) to sAll
             Send Assert (sAll contains "Procedure Test_Add") "the test procedure"
             Send Assert (sAll contains "{ Published = True }") "published"
@@ -293,18 +293,18 @@
             Send Assert (sAll contains "Send AssertIAreEqual 0 iResult") "an Integer assert"
             Send Assert (sAll contains "Send Destroy of hoSubject") "the object destroyed"
 
-            Move "Function Unused Global Returns String" to M.sDecl
-            Move "Unused" to M.sName
-            Move "" to M.sClass
-            Get TestStub of oCoverage M to asStub
+            Move "Function Unused Global Returns String" to MethodInfo.sDecl
+            Move "Unused" to MethodInfo.sName
+            Move "" to MethodInfo.sClass
+            Get TestStub of oCoverage MethodInfo to asStub
             Move (StrJoinFromArray(asStub, Character(10))) to sAll
             Send Assert (sAll contains "Get Unused to sResult") "a global function"
             Send Assert (not(sAll contains "hoSubject")) "no object for a global"
             Send Assert (sAll contains "Send AssertSAreEqual") "a String assert"
 
-            Move "Procedure Fill String[] ByRef asRows Integer iMax" to M.sDecl
-            Move "Fill" to M.sName
-            Get TestStub of oCoverage M to asStub
+            Move "Procedure Fill String[] ByRef asRows Integer iMax" to MethodInfo.sDecl
+            Move "Fill" to MethodInfo.sName
+            Get TestStub of oCoverage MethodInfo to asStub
             Move (StrJoinFromArray(asStub, Character(10))) to sAll
             Send Assert (sAll contains "String[] asRows") "an array parameter, without ByRef"
             Send Assert (sAll contains "Send Fill of hoSubject (&asRows) iMax") "ByRef passed with &"
@@ -313,9 +313,9 @@
             Send Assert (Pos("Procedure_Return", sAll) < Pos("Send Fill of hoSubject", sAll)) "the TODO returns before the call"
             Send Assert (sAll contains "Send Assert False") "a procedure: check what it changed"
 
-            Move "Procedure Set Label String sLabel" to M.sDecl
-            Move "Label" to M.sName
-            Get TestStub of oCoverage M to asStub
+            Move "Procedure Set Label String sLabel" to MethodInfo.sDecl
+            Move "Label" to MethodInfo.sName
+            Get TestStub of oCoverage MethodInfo to asStub
             Move (StrJoinFromArray(asStub, Character(10))) to sAll
             Send Assert (sAll contains "Set Label of hoSubject to sLabel") "a Procedure Set"
         End_Procedure
