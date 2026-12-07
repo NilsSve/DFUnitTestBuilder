@@ -8,11 +8,10 @@ A free Windows program, with a `/batch` mode for build servers and scripts.
 
 - **Analyze** reads every source file of a DataFlex workspace (`.sws`, JSON or INI format), and the coverage file its DFUnit test program wrote when it ran with `--coverage`. With no tests yet, every method counts as untested.
 - It ranks the methods no test calls by risk - how much they decide (`If`, `Case`, loops), how long they are, and how many places call them - and says why, in plain words. Methods in views, dialogs and programs are only counted per file, not ranked: they are hard to test with DFUnit.
-- **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
 - **Set up test program** writes a test program for a workspace that has none: `UnitTests.src`, its project file, its root fixture and the test stubs, in the workspace's `UnitTests` folder. The workspace file is changed to name that folder and the test program - the old one is kept beside it, as a `.bak` file.
 - **DFUnit, installed for you.** When the workspace does not have DFUnit - neither as a library nor as a package - Set up test program asks whether to install it. Yes adds the DFUnit package to the workspace file, and DataFlex's `df-cli` installs it into the workspace at once: from GitHub, when this computer does not have that version yet (that can take a minute). The same question comes when the workspace has a test program already, but DFUnit is not installed. `/batch /program` installs it without asking. A workspace that has DFUnit as a library keeps it as it is.
-
-A test stub calls its method and fails with a TODO until you fill in what the method should do. Filling them in is the real work: the stubs only save the typing, and point at where to start.
+- **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
+- **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or point an AI coding tool at [Filling in the stubs](https://github.com/NilsSve/DFUnitTestBuilder/blob/main/AGENTS.md#filling-in-the-stubs) in this repository's `AGENTS.md` and ask it to fill them in from the code under test.
 
 ## Requirements
 

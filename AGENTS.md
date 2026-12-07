@@ -1,6 +1,7 @@
 # AGENTS.md
 
-Guidance for AI coding tools (and people) working in this repository. `CLAUDE.md` imports this file; put shared
+Guidance for AI coding tools (and people) working in this repository - and, in "Filling in the stubs", for one
+filling in the test stubs it wrote for another workspace. `CLAUDE.md` imports this file; put shared
 guidance here, not there.
 
 ## What this is
@@ -9,6 +10,38 @@ DFUnitTestBuilder is a DataFlex 26 Windows program (x64) by Nils Svedmyr, RDC To
 workspace, ranks the methods no unit test calls by risk, writes [DFUnit](https://github.com/NilsSve/Library-DFUnit)
 test stubs for them, and can set up a DFUnit test program for a workspace that has none. It has a window and a
 `/batch` mode. What it does for a user is in `README.md`; this file is about working on it.
+
+## Filling in the stubs
+
+This section is for an AI coding tool asked to fill in the test stubs DFUnitTestBuilder wrote for **another**
+workspace - the one the user works on, not this repository.
+
+Where they are: after Set up test program, in `<workspace>\UnitTests\` (`o<File>-Tests.pkg`, already `Use`d by
+`oUnit_Tests.pkg`); after Write test stubs, in `<workspace>\DFUnitTestBuilder\`, with `TestCoverageReport.txt`. The
+report names each method's file and line, and why it is risky - read it first.
+
+What a stub is: a `{ Published = True }` procedure that declares the method's parameters as locals, calls the method,
+and fails with `Send Assert False "...: TODO ..."`. A class's method is called on an object the stub creates
+(`Get Create (RefClass(...))`) and destroys; any other on `hoSubject`, which is 0 - and the stub returns early -
+until it is pointed at the object that declares the method.
+
+How to fill one in:
+
+1. Read the method under test, and its callers, until you know what it is for. The stub cannot know that.
+2. Replace the TODOs: real parameter values, the object to call, and an assertion of the **expected** result -
+   `AssertIAreEqual`, `AssertSAreEqual`, `AssertNAreEqual`... (expected first), or the changed state for a procedure.
+   Copy the procedure for each branch worth a test (`If`, `Case`, the edge values), each with its own name.
+3. Set up what the method needs in the fixture's `Setup` and undo it in `TearDown`. Tests that change records run on
+   a copy of the data, never the live database.
+4. Never change the code under test to make a test pass. A test that shows a bug stays failing; report it.
+5. Delete stubs not worth a test (`Construct_Object`, `End_Construct_Object`, event handlers the runtime sends).
+6. Stubs from `<workspace>\DFUnitTestBuilder\`: copy the file into the test program's folder and add a `Use` line for
+   it to `oUnit_Tests.pkg`.
+7. Compile the test program and run it from `Programs\`: `UnitTests64.exe -c`. Every test either passes or fails for
+   a reason you can name.
+
+The test program's own rules (the order in `UnitTests.src`, its `.cfg` and manifest) are under "Things that bite"
+below.
 
 ## Layout
 
