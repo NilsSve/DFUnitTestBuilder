@@ -103,6 +103,7 @@ Object oTestBuilder is a cRDCView
         End
         Set pResult to Analysis
         Set psAnalyzed to sSws
+        Send RefreshTopChoices
         // Run tests needs a test program to compile: Set up test program writes one
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
@@ -437,7 +438,9 @@ Object oTestBuilder is a cRDCView
 
     // The workspace opened in the DataFlex Studio this program runs on - to run the tests in its debugger.
     Procedure OpenInStudio
-        String sSws sStudio
+        String[] asMissing
+        String sSws sStudio sCRLF
+        Integer iAnswer
 
         Get Value of oWorkspace_fm to sSws
         Move (Trim(sSws)) to sSws
@@ -449,10 +452,24 @@ Object oTestBuilder is a cRDCView
             Send FTInfoBox (sSws + " is not there.") "Open in Studio"
             Procedure_Return
         End
+        Move (Character(13) + Character(10)) to sCRLF
         Get StudioFile of oBuilder to sStudio
         If (sStudio = "") Begin
             Send FTInfoBox "The DataFlex Studio was not found on this computer." "Open in Studio"
             Procedure_Return
+        End
+        // A library the workspace names is not there: the Studio would only say it failed to load the workspace
+        Get MissingLibraries of oBuilder sSws to asMissing
+        If (SizeOfArray(asMissing) > 0) Begin
+            Get FTYesNoBox ("The Studio cannot load this workspace: it names " + If((SizeOfArray(asMissing) = 1), "a library that is not there:", "libraries that are not there:") + sCRLF + sCRLF + ;
+                StrJoinFromArray(asMissing, sCRLF) + sCRLF + sCRLF + ;
+                "The path is from the workspace file, from its own folder. A copy of a workspace needs its libraries beside it, as the original has them - copy them there first." + sCRLF + sCRLF + ;
+                "Open it in the Studio anyway?" + sCRLF + ;
+                "Yes - open it; the Studio offers to repair it." + sCRLF + ;
+                "No - do not open it.") "Open in Studio" MB_DEFBUTTON2 to iAnswer
+            If (iAnswer <> MBR_Yes) Begin
+                Procedure_Return
+            End
         End
         Send vShellExecute "open" sStudio ('"-x' + sSws + '"') (Left(sSws, RightPos("\", sSws)))
     End_Procedure
@@ -553,6 +570,26 @@ Object oTestBuilder is a cRDCView
         Move "The Next line above says what to do now." to asLines[16]
         Function_Return (StrJoinFromArray(asLines, (Character(13) + Character(10))))
     End_Function
+
+    // The Stubs for: choices made again from the last analysis: only the numbers below the methods worth a test it
+    // found, then "All N methods worth a test" - a workspace with 17 gets that one choice, as 20 or 100 would give
+    // the same 17. The choice made stays when it is still there, else it is All.
+    Procedure RefreshTopChoices
+        String sOld sChoice
+        Integer iItem iCount
+
+        Get Value of oTop_cf to sOld
+        Send Combo_Delete_Data of oTop_cf
+        Send Combo_Fill_List of oTop_cf
+        Get Combo_Item_Count of oTop_cf to iCount
+        Move (Combo_Value(oTop_cf, (iCount - 1))) to sChoice
+        For iItem from 0 to (iCount - 2)
+            If (Combo_Value(oTop_cf, iItem) = sOld) Begin
+                Move sOld to sChoice
+            End
+        Loop
+        Set Value of oTop_cf to sChoice
+    End_Procedure
 
     // ---- The controls ---------------------------------------------------------------------------------------------
 
@@ -660,13 +697,32 @@ Object oTestBuilder is a cRDCView
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
         Set Entry_State to False
-        Set psToolTip to "How many of the riskiest methods are named first in the report, and get a test stub"
+        Set psToolTip to "How many of the riskiest methods are named first in the report, and get a test stub. After Analyze it offers only what the workspace has: views, dialogs and programs get no stubs - DFUnit cannot test them well"
 
+        // Before an analysis: the usual choices. After one (RefreshTopChoices): only the numbers below the methods
+        // worth a test it found, and All with their number.
         Procedure Combo_Fill_List
-            Send Combo_Add_Item "20 riskiest methods"
-            Send Combo_Add_Item "50 riskiest methods"
-            Send Combo_Add_Item "100 riskiest methods"
-            Send Combo_Add_Item "All methods worth a test"
+            tBuilderResult Analysis
+            Integer iCount
+            If (psAnalyzed(oTestBuilder) = "") Begin
+                Send Combo_Add_Item "20 riskiest methods"
+                Send Combo_Add_Item "50 riskiest methods"
+                Send Combo_Add_Item "100 riskiest methods"
+                Send Combo_Add_Item "All methods worth a test"
+                Procedure_Return
+            End
+            Get pResult of oTestBuilder to Analysis
+            Move (SizeOfArray(Analysis.aRisk)) to iCount
+            If (iCount > 20) Begin
+                Send Combo_Add_Item "20 riskiest methods"
+            End
+            If (iCount > 50) Begin
+                Send Combo_Add_Item "50 riskiest methods"
+            End
+            If (iCount > 100) Begin
+                Send Combo_Add_Item "100 riskiest methods"
+            End
+            Send Combo_Add_Item ("All " + String(iCount) + If((iCount = 1), " method worth a test", " methods worth a test"))
         End_Procedure
 
         Procedure End_Construct_Object

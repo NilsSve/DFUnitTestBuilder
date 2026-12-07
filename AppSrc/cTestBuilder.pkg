@@ -23,6 +23,7 @@ Use vWin32fh.pkg             // vFolderFormat, vFilePathExists
 Use RefactorFileIO.pkg       // rfFileSearch, rfDirectoryCreateEx - DFSourceReader
 Use cEncodingHelpers.pkg     // rfReadEncodedFileAsStringArray, rfWriteEncodedFileFromStringArray - DFSourceReader
 Use SwsFileReader.pkg        // rfReadSwsJsonFile, rfCanonicalPath - DFSourceReader
+Use DFSourceReader.pkg       // srIsCOMProxyFile - DFSourceReader
 Use cTestCoverage.pkg
 Use cJsonObject.pkg
 Use cRegistry.pkg
@@ -87,6 +88,7 @@ Struct tBuilderResult
     tCoverageMethod[] aMethods         // every method of every file read (cTestCoverage.ScanFile)
     tCoverageMethod[] aRisk            // the methods worth a test that no test calls, riskiest first
     Integer           iTestFiles       // test files skipped
+    Integer           iGenerated       // generated files skipped: the Studio's COM proxy classes (IsGeneratedFile)
     Integer           iLogic           // methods worth a test
     Integer           iLogicCalled     // ...that a test calls
     Integer           iUI              // methods in views, dialogs and programs
@@ -213,8 +215,8 @@ Class cTestBuilder is a cObject
         tBuilderWorkspace WS
         tSwsFile Sws
         String[] asSws asWs
-        String sSwsFolder sWsFile sFirst
-        Integer iItem
+        String sSwsFolder sWsFile sFirst sAppSrc sProject
+        Integer iItem iProject
 
         Move (Trim(sSwsFile)) to sSwsFile
         Move sSwsFile to WS.sSwsFile
@@ -248,6 +250,19 @@ Class cTestBuilder is a cObject
             Loop
             For iItem from 0 to (SizeOfArray(Sws.Paths.asDdSrc) - 1)
                 Send AddFolders Sws.Paths.asDdSrc[iItem] WS.sHome (&WS.asSourceFolders)
+            Loop
+            // A program in a folder of its own under AppSrc ("Grids/Grids.src"): its folder is source too - the
+            // compiler finds a program's own files there
+            For iItem from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
+                Get FullFolder Sws.Paths.asAppSrc[iItem] WS.sHome to sAppSrc
+                For iProject from 0 to (SizeOfArray(Sws.aProjects) - 1)
+                    Move (Replaces("/", Trim(Sws.aProjects[iProject].sName), "\")) to sProject
+                    If (RightPos("\", sProject) > 0 and sAppSrc <> "") Begin
+                        If (vFilePathExists(sAppSrc + sProject)) Begin
+                            Send AddFolders (Left(sProject, (RightPos("\", sProject) - 1))) sAppSrc (&WS.asSourceFolders)
+                        End
+                    End
+                Loop
             Loop
             If (SizeOfArray(Sws.Paths.asPrograms) > 0) Begin
                 Get FullFolder Sws.Paths.asPrograms[0] WS.sHome to WS.sPrograms
@@ -313,6 +328,14 @@ Class cTestBuilder is a cObject
     End_Function
 
     // ---- The analysis ------------------------------------------------------------------------------------------
+
+    // True when the file's lines asCode were generated, not written: the COM proxy classes the Studio writes when it
+    // imports a type library. Each method only passes a call on to the COM object - nothing to unit test - and one
+    // file can hold thousands. DFSourceReader's srIsCOMProxyFile tells it: the first line is the Studio's comment
+    // "// DataFlex COM proxy classes generated from ..." - DFRefactor's rule. Pure.
+    Function IsGeneratedFile String[] ByRef asCode Returns Boolean
+        Function_Return (srIsCOMProxyFile(&asCode))
+    End_Function
 
     // The methods whose stub is not filled in yet, lowercase, sorted: X when the procedure Test_X of a stub file
     // (<name>-Tests.pkg, as Write test stubs names them) still has a TODO in it. A stub calls its method before it
@@ -386,12 +409,17 @@ Class cTestBuilder is a cObject
         // A stub still to fill in calls its method too: that is no test of it
         Get WithoutPending asCalled (PendingStubNames(Self, Analysis.asFiles)) to asCalled
 
-        // Pass 1: every file's methods, measured, and its code lines for the caller count
+        // Pass 1: every file's methods, measured, and its code lines for the caller count - but for a generated file
         For iFile from 0 to (SizeOfArray(Analysis.asFiles) - 1)
             Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iFile])) to asCode
-            Get ScanFile of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) to iN
-            If (iN < 0) Begin
-                Increment Analysis.iTestFiles
+            If (IsGeneratedFile(Self, &asCode)) Begin
+                Increment Analysis.iGenerated
+            End
+            Else Begin
+                Get ScanFile of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) to iN
+                If (iN < 0) Begin
+                    Increment Analysis.iTestFiles
+                End
             End
         Loop
         // Pass 2: how many places call each method; then the untested logic methods, riskiest first
@@ -557,6 +585,9 @@ Class cTestBuilder is a cObject
         Move ("  Hard to test with DFUnit (views, dialogs, programs): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
         Move ("  Not worth a test on their own (no decision, at most two lines): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
         Move ("  Source files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files among them skipped: " + String(Analysis.iTestFiles)) to asOut[SizeOfArray(asOut)]
+        If (Analysis.iGenerated > 0) Begin
+            Move ("  Generated files skipped (the Studio's COM proxy classes - nothing to unit test): " + String(Analysis.iGenerated)) to asOut[SizeOfArray(asOut)]
+        End
         Function_Return asOut
     End_Function
 
@@ -1321,6 +1352,34 @@ Class cTestBuilder is a cObject
             Function_Return (sRoot + "Bin\df-cli.exe")
         End
         Function_Return ""
+    End_Function
+
+    // The libraries a DataFlex 26 workspace file (JSON) names by path that are not there: each path as written in
+    // it. The Studio cannot load a workspace without them ("Failed to load workspace") - a copy of a workspace
+    // made without the libraries beside it, say. A library from git (an object) is the Studio's to fetch.
+    Function MissingLibraries String sSwsFile Returns String[]
+        tSwsFile Sws
+        String[] asMissing
+        String sPath sFull
+        Integer iItem
+
+        If (vFilePathExists(sSwsFile) = 0) Begin
+            Function_Return asMissing
+        End
+        Move (rfReadSwsJsonFile(sSwsFile)) to Sws
+        For iItem from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            Move (Trim(Sws.aDependencies[iItem].sPath)) to sPath
+            If (Sws.aDependencies[iItem].bIsObject = False and Pos("#", sPath) = 0 and Lowercase(Right(sPath, 4)) = ".sws") Begin
+                Move (Replaces("/", sPath, "\")) to sFull
+                If (Mid(sFull, 1, 2) <> ":" and Left(sFull, 2) <> "\\") Begin
+                    Move (rfCanonicalPath(Left(sSwsFile, RightPos("\", sSwsFile)) + sFull)) to sFull
+                End
+                If (vFilePathExists(sFull) = 0) Begin
+                    Move sPath to asMissing[SizeOfArray(asMissing)]
+                End
+            End
+        Loop
+        Function_Return asMissing
     End_Function
 
     // The DataFlex Studio of the DataFlex this program runs on (DataFlexRoot); "" when it is not there. Started

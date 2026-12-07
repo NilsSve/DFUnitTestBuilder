@@ -197,6 +197,74 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // A program in a folder of its own under AppSrc, as the .sws names it ("Grids/Grids.src"): that folder is
+        // read too. A program at the top of AppSrc adds no folder, nor one whose file is not there.
+        {Published = True}
+        Procedure TestBuilder_ProjectFolders
+            String sRoot
+            String[] asLines asFolders
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            Boolean bOk bGenerated
+
+            Move (_Root(Self) + "Projects\") to sRoot
+            Move '{ "df": 26.0, "projects": [ "Grids/Grids.src", "Top.src", "Gone/Gone.src", { "name": "Xml\\Reader.src" } ], "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop26.sws") asLines
+            Move "Use DFAllEnt.pkg" to asLines[0]
+            Send _WriteFile (sRoot + "AppSrc\Grids\Grids.src") asLines
+            Send _WriteFile (sRoot + "AppSrc\Top.src") asLines
+            Send _WriteFile (sRoot + "AppSrc\Xml\Reader.src") asLines
+            Send _WriteFile (sRoot + "AppSrc\Grids\cOrder.pkg") (_SamplePackage(Self))
+
+            Get ReadWorkspace of oBuilder (sRoot + "Shop26.sws") to WS
+            Send AssertSAreEqual "" WS.sError
+            Get LowercaseFolders of oBuilder WS.asSourceFolders to asFolders
+            Send Assert (SearchArray(Lowercase(sRoot + "AppSrc\Grids\"), asFolders) >= 0) "the program's own folder"
+            Send Assert (SearchArray(Lowercase(sRoot + "AppSrc\Xml\"), asFolders) >= 0) "...also with a backslash, in the object form"
+            Send AssertFalse (SearchArray(Lowercase(sRoot + "AppSrc\Gone\"), asFolders) >= 0) "not one whose program is not there"
+            Send AssertIAreEqual 4 (SizeOfArray(WS.asSourceFolders)) "AppSrc, DDSrc, Grids and Xml"
+
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "the methods in the program's folder are found"
+
+            // The libraries it names by path, and which are not there
+            Move '{ "df": 26.0, "dependencies": [ "../Libs/Here/Here.sws", "../Libs/Gone/Gone.sws", { "source": "https://github.com/x/y.git", "sws": "y.sws" } ], "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Ws\Libs26.sws") asLines
+            Move "{}" to asLines[0]
+            Send _WriteFile (sRoot + "Libs\Here\Here.sws") asLines
+            Get MissingLibraries of oBuilder (sRoot + "Ws\Libs26.sws") to asFolders
+            Send AssertIAreEqual 1 (SizeOfArray(asFolders)) "one missing; a library from git is not checked"
+            Send AssertSAreEqual "../Libs/Gone/Gone.sws" asFolders[0] "as the workspace file writes it"
+
+            // A COM proxy file the Studio generated: skipped, and counted
+            Move "// DataFlex COM proxy classes generated from C:\Windows\system32\wmp.dll" to asLines[0]
+            Move "Use FlexCom20.pkg" to asLines[1]
+            Move "Class cComPlayer is a Mixin" to asLines[2]
+            Move "    Procedure ComPlay Integer iTimes" to asLines[3]
+            Move "        If (iTimes > 0) Begin" to asLines[4]
+            Move "            Send InvokeComMethod to (phDispatchDriver(Self)) 10025 OLE_VT_VOID" to asLines[5]
+            Move "        End" to asLines[6]
+            Move "        Send InvokeComMethod to (phDispatchDriver(Self)) 10026 OLE_VT_VOID" to asLines[7]
+            Move "    End_Procedure" to asLines[8]
+            Move "End_Class" to asLines[9]
+            Send _WriteFile (sRoot + "AppSrc\Grids\cComPlayer.pkg") asLines
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "none of the generated file's methods"
+            Send AssertIAreEqual 1 Analysis.iGenerated "counted"
+
+            // DFRefactor's rule: the marker counts only as the first line's comment
+            Get IsGeneratedFile of oBuilder (&asLines) to bGenerated
+            Send Assert bGenerated "the marker as the first line"
+            Move "Use FlexCom20.pkg" to asLines[0]
+            Move "// DataFlex COM proxy classes generated from C:\Windows\system32\wmp.dll" to asLines[1]
+            Get IsGeneratedFile of oBuilder (&asLines) to bGenerated
+            Send AssertFalse bGenerated "not on a later line"
+            Move "Move '// DataFlex COM proxy classes generated from' to sMarker" to asLines[0]
+            Get IsGeneratedFile of oBuilder (&asLines) to bGenerated
+            Send AssertFalse bGenerated "not in code"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // A DataFlex 26 JSON workspace: paths in the .sws; the Programs folder is the default one, and there is no
         // coverage file, so every method counts as untested.
         {Published = True}
