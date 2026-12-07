@@ -9,7 +9,8 @@ A free Windows program, with a `/batch` mode for build servers and scripts.
 - **Analyze** reads every source file of a DataFlex workspace (`.sws`, JSON or INI format), and the coverage file its DFUnit test program wrote when it ran with `--coverage`. With no tests yet, every method counts as untested.
 - It ranks the methods no test calls by risk - how much they decide (`If`, `Case`, loops), how long they are, and how many places call them - and says why, in plain words. Methods in views, dialogs and programs are only counted per file, not ranked: they are hard to test with DFUnit.
 - **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
-- **Set up test program** writes a test program for a workspace that has none: `UnitTests.src`, its project file, its root fixture and the test stubs, in the workspace's `UnitTests` folder. The workspace file is changed to name that folder and the test program - the old one is kept beside it, as a `.bak` file. When the workspace does not have DFUnit, the program offers to add it and install it (with DataFlex's `df-cli`).
+- **Set up test program** writes a test program for a workspace that has none: `UnitTests.src`, its project file, its root fixture and the test stubs, in the workspace's `UnitTests` folder. The workspace file is changed to name that folder and the test program - the old one is kept beside it, as a `.bak` file.
+- **DFUnit, installed for you.** When the workspace does not have DFUnit - neither as a library nor as a package - Set up test program asks whether to install it. Yes adds the DFUnit package to the workspace file, and DataFlex's `df-cli` installs it into the workspace at once: from GitHub, when this computer does not have that version yet (that can take a minute). The same question comes when the workspace has a test program already, but DFUnit is not installed. `/batch /program` installs it without asking. A workspace that has DFUnit as a library keeps it as it is.
 
 A test stub calls its method and fails with a TODO until you fill in what the method should do. Filling them in is the real work: the stubs only save the typing, and point at where to start.
 
@@ -17,7 +18,21 @@ A test stub calls its method and fails with a TODO until you fill in what the me
 
 - Windows, 64-bit, with DataFlex 26 installed.
 - **Set up test program** needs a DataFlex 26 workspace (a `.sws` file in JSON). Analyze and Write test stubs work on older workspaces too.
-- To compile the tests: [DFUnit](https://github.com/NilsSve/Library-DFUnit) 0.1.3 or later in the workspace - Set up test program can install it.
+- To compile the tests: [DFUnit](https://github.com/NilsSve/Library-DFUnit) 0.1.3 or later in the workspace - Set up test program can install it. Installing it needs DataFlex's `df-cli.exe` (in DataFlex 26's `Bin64` folder) and, the first time, internet access to GitHub; without `df-cli`, DFUnit is named in the workspace file and the Studio installs it when it opens the workspace.
+
+## Where the files go
+
+In the workspace you choose - `<workspace>` is the folder of its `.sws` file:
+
+| What | Where |
+| --- | --- |
+| The report and the test stubs (Write test stubs) | `<workspace>\DFUnitTestBuilder\` - `TestCoverageReport.txt` and `o<File>-Tests.pkg` (`o<File>-MoreTests.pkg` when the workspace has a file of that name already) |
+| The test program (Set up test program) | `<workspace>\UnitTests\` - `UnitTests.src`, `UnitTests.cfg`, `UnitTests64.exe.manifest`, the root fixture `oUnit_Tests.pkg` and the stubs |
+| The old workspace file | `<workspace>\<name>.sws.bak` (`.bak2`, `.bak3`... when there is one already) |
+| DFUnit, installed | `<workspace>\DfPkg\NilsSve_RDC_DFUnit_Library-<version>\` - the package's source. The `DfPkg` folder belongs to DataFlex's package manager: don't change files in it. DFUnit's package also puts `SetupUnitTests.bat` and `SetupUnitTests.ps1` into `<workspace>` |
+| The compiled test program and its coverage file | `<workspace>\Programs\` - `UnitTests64.exe`, and `UnitTests.coverage.txt` when run with `--coverage` |
+
+Installing DFUnit also updates the package manager's own files, `<name>.sws.lock` and `Programs\Config.ws`. No other file of the workspace is changed, and no source file at all.
 
 ## Download
 

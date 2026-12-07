@@ -35,6 +35,7 @@ Define CS_BuilderFolder      for "DFUnitTestBuilder"
 Define CS_BuilderTestFolder    for "UnitTests"
 Define CS_BuilderTestProgram   for "UnitTests.src"
 Define CS_BuilderTestConfig    for "UnitTests.cfg"
+Define CS_BuilderTestManifest  for "UnitTests64.exe.manifest"
 Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
@@ -732,17 +733,51 @@ Class cTestBuilder is a cObject
 
     // The test program's project file, UnitTests.cfg, beside it: x64, and the "64" suffix its comments name
     // (UnitTests64.exe). Without one the Studio wrote its own at the first compile, but looked for UnitTests.exe -
-    // "The program file cannot be found" - when the program was up to date. Pure.
+    // "The program file cannot be found" - when the program was up to date. The manifest is embedded but never
+    // written (TestManifestLines): df-cli writes none, so a written one failed a df-cli build - "manifest file
+    // cannot be found" - as on a build server. As DFUnit's own template. Pure.
     Function TestConfigLines Returns String[]
         String[] asOut
         Move "[Application]" to asOut[0]
-        Move "BuildManifestFile=1" to asOut[SizeOfArray(asOut)]
+        Move "BuildManifestFile=0" to asOut[SizeOfArray(asOut)]
         Move "EmbedManifestFile=1" to asOut[SizeOfArray(asOut)]
         Move "DPIAware=1" to asOut[SizeOfArray(asOut)]
         Move "CompilerWarnings=1" to asOut[SizeOfArray(asOut)]
         Move "[Compiler]" to asOut[SizeOfArray(asOut)]
         Move "Platform=x64" to asOut[SizeOfArray(asOut)]
         Move "64BitSuffix=64" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The test program's manifest, UnitTests64.exe.manifest, a fixed file beside it (TestConfigLines embeds it):
+    // the new common controls and DPI awareness - DFUnit's own template, word for word but its comment. Pure.
+    Function TestManifestLines Returns String[]
+        String[] asOut
+        Move '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' to asOut[0]
+        Move "<!-- UnitTests64.exe.manifest - the manifest of the test program, embedded by UnitTests.cfg (EmbedManifestFile=1)" to asOut[SizeOfArray(asOut)]
+        Move "     and never written (BuildManifestFile=0): df-cli writes none, so this fixed file is there for the Studio and" to asOut[SizeOfArray(asOut)]
+        Move "     a build server alike. Written by DFUnitTestBuilder, as DFUnit's template. -->" to asOut[SizeOfArray(asOut)]
+        Move '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">' to asOut[SizeOfArray(asOut)]
+        Move '    <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="DAW.DataFlex.UnitTests.src" type="win32" />' to asOut[SizeOfArray(asOut)]
+        Move '    <description>UnitTests.src</description>' to asOut[SizeOfArray(asOut)]
+        Move '    <dependency>' to asOut[SizeOfArray(asOut)]
+        Move '        <dependentAssembly>' to asOut[SizeOfArray(asOut)]
+        Move '            <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />' to asOut[SizeOfArray(asOut)]
+        Move '        </dependentAssembly>' to asOut[SizeOfArray(asOut)]
+        Move '    </dependency>' to asOut[SizeOfArray(asOut)]
+        Move '    <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">' to asOut[SizeOfArray(asOut)]
+        Move '        <security>' to asOut[SizeOfArray(asOut)]
+        Move '            <requestedPrivileges>' to asOut[SizeOfArray(asOut)]
+        Move '                <requestedExecutionLevel level="asInvoker" uiAccess="false" />' to asOut[SizeOfArray(asOut)]
+        Move '            </requestedPrivileges>' to asOut[SizeOfArray(asOut)]
+        Move '        </security>' to asOut[SizeOfArray(asOut)]
+        Move '    </trustInfo>' to asOut[SizeOfArray(asOut)]
+        Move '    <application xmlns="urn:schemas-microsoft-com:asm.v3">' to asOut[SizeOfArray(asOut)]
+        Move '        <windowsSettings xmlns:ws="http://schemas.microsoft.com/SMI/2005/WindowsSettings">' to asOut[SizeOfArray(asOut)]
+        Move '            <ws:dpiAware>true</ws:dpiAware>' to asOut[SizeOfArray(asOut)]
+        Move '        </windowsSettings>' to asOut[SizeOfArray(asOut)]
+        Move '    </application>' to asOut[SizeOfArray(asOut)]
+        Move '</assembly>' to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -1384,6 +1419,12 @@ Class cTestBuilder is a cObject
             Function_Return CI_BuilderSetUpFailed
         End
         Move ("  " + Pad(CS_BuilderTestConfig, 40) + "its project settings: x64, built as UnitTests64.exe") to asLog[SizeOfArray(asLog)]
+        Get WriteLines (sFolder + CS_BuilderTestManifest) (TestManifestLines(Self)) to bOk
+        If (bOk = False) Begin
+            Move ("  " + sFolder + CS_BuilderTestManifest + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return CI_BuilderSetUpFailed
+        End
+        Move ("  " + Pad(CS_BuilderTestManifest, 40) + "its manifest, built into it") to asLog[SizeOfArray(asLog)]
         Move (String(iStubs) + " test stub(s) written.") to asLog[SizeOfArray(asLog)]
 
         // The workspace file (the backup first), and DFUnit: added when it is not named, installed when it is not

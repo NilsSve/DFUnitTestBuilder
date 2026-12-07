@@ -432,6 +432,8 @@
             Send Assert (vFilePathExists(sRoot + "UnitTests\oOrder-Tests.pkg")) "the stubs"
             Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.cfg"), Character(10))) to sAll
             Send Assert (sAll contains "64BitSuffix=64") "the project file: built as UnitTests64.exe"
+            Send Assert (sAll contains "BuildManifestFile=0") "the manifest never written: df-cli writes none"
+            Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests64.exe.manifest")) "the fixed manifest, for df-cli and the Studio alike"
             Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\oUnit_Tests.pkg"), Character(10))) to sAll
             Send Assert (sAll contains "    Use oOrder-Tests.pkg") "the stubs' Use line"
             Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.src"), Character(10))) to sAll
