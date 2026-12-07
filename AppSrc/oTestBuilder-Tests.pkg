@@ -320,7 +320,8 @@
             Send Assert (sAll contains ('"C:\DF\Bin64\df-cli.exe" build-file "' + sRoot + 'UnitTests\UnitTests.src" --workspace "' + sRoot + 'Shop26.sws"')) "the compile command"
             Send AssertFalse (sAll contains "--cfg") "no .cfg there, so none named"
             Send Assert (sAll contains ('--output-dir "' + sRoot + 'Programs"')) "into the Programs folder - no \ before the closing quote"
-            Send Assert (sAll contains ".\UnitTests64.exe -c --coverage UnitTests.coverage.txt") "the run command, from the current folder"
+            Send Assert (sAll contains ".\UnitTests64.exe -c -o UnitTests.results.xml --coverage UnitTests.coverage.txt") "the run command, from the current folder"
+            Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
 
             // the builder's own folder, no test program, no df-cli
@@ -336,7 +337,7 @@
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains ("Copy each file you fill in into the test program's folder, `" + sRoot + "Tests\`")) "where to copy them"
             Send Assert (sAll contains "compile the test program in the DataFlex Studio") "no df-cli: the Studio"
-            Send Assert (sAll contains "MyTests64.exe -c --coverage MyTests.coverage.txt") "the program's own name"
+            Send Assert (sAll contains "MyTests64.exe -c -o MyTests.results.xml --coverage MyTests.coverage.txt") "the program's own name"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 

@@ -1475,12 +1475,16 @@ Class cTestBuilder is a cObject
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
-            Move (".\" + sExe + " -c --coverage " + sBase + ".coverage.txt") to asOut[SizeOfArray(asOut)]
+            Move (".\" + sExe + " -c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt") to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move "With `.\` - from PowerShell, or any shell that does not look in the current folder (`./` in bash). `-c` runs" to asOut[SizeOfArray(asOut)]
-            Move "the tests on the console, with no window. Exit code 0: every test passed; -1: one failed. Each test" to asOut[SizeOfArray(asOut)]
-            Move "must pass, or fail for a reason you can name. The coverage file tells DFUnitTestBuilder which methods have a test." to asOut[SizeOfArray(asOut)]
+            Move "the tests with no window. Exit code 0: every test passed; -1: one failed." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("**Read the results in `" + sBase + ".results.xml`** (JUnit XML: every test, and each failure with its message). The") to asOut[SizeOfArray(asOut)]
+            Move "test program writes its console report straight to the console window, so redirecting its output to a file, or" to asOut[SizeOfArray(asOut)]
+            Move "piping it, gives an empty file: do not wait for it. Each test must pass, or fail for a reason you can name. The" to asOut[SizeOfArray(asOut)]
+            Move "coverage file tells DFUnitTestBuilder which methods have a test." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
         End
 

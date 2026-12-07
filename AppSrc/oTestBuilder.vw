@@ -243,7 +243,7 @@ Object oTestBuilder is a cRDCView
     // each command it runs, so the user watches it work and answers there. Without Claude Code on this computer the
     // prompt goes on the clipboard, for whichever AI coding tool the user has. The stubs are the ones written last
     // (the Written to folder), else the test program's - a test program set up before AGENTS.md was written gets one
-    // now - else the builder's own folder.
+    // now - else the builder's own folder. Its AGENTS.md is written again first, from this analysis.
     Procedure FillInWithAI
         tBuilderResult R
         String[] asFolders asLog
@@ -286,6 +286,11 @@ Object oTestBuilder is a cRDCView
             Get StubFolder of oBuilder R.WS.sHome to sTestFolder
             Move sTestFolder to asFolders[0]
             Get AgentsFolder of oBuilder asFolders to sFolder
+        End
+        // Written again, from this analysis: the methods still without a test, and the commands of this release
+        If (sFolder <> "") Begin
+            Get ExistingTestProgram of oBuilder R to sProgram
+            Get WriteAgentFiles of oBuilder R (TopWanted(Self)) sFolder sProgram (&asLog) to bOk
         End
         If (sFolder = "") Begin
             Send FTInfoBox ("There are no test stubs to fill in yet." + sCRLF + sCRLF + ;
