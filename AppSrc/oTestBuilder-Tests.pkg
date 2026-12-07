@@ -322,6 +322,7 @@
             Send Assert (sAll contains ('--output-dir "' + sRoot + 'Programs"')) "into the Programs folder - no \ before the closing quote"
             Send Assert (sAll contains ".\UnitTests64.exe -c -o UnitTests.results.xml --coverage UnitTests.coverage.txt") "the run command, from the current folder"
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
+            Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
 
             // the builder's own folder, no test program, no df-cli
@@ -387,6 +388,78 @@
             Send Assert (sPrompt contains "Read D:\Elsewhere\AGENTS.md") "in full, outside the workspace"
             Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (ClaudeCodeParameters(oBuilder, "C:\Bin\claude.exe", 'Fill "in"')) "one argument; a double quote becomes a single one"
             Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_PendingStubNames
+            String[] asLines asFiles asPending asCalled
+            String sRoot
+            Boolean bOk
+            Move (_Root(Self) + "Pending\") to sRoot
+            Move "Object oShop_Tests is a cTestFixture" to asLines[0]
+            Move "    Procedure Test_Total" to asLines[1]
+            Move "        Get Total of hoSubject to nResult" to asLines[2]
+            Move '        Send AssertNAreEqual 0 nResult "Total"   // TODO: the expected value' to asLines[3]
+            Move "    End_Procedure" to asLines[4]
+            Move "    Procedure Test_Tax" to asLines[5]
+            Move "        Get Tax of hoSubject 100 to nResult" to asLines[6]
+            Move '        Send AssertNAreEqual 25 nResult "Tax"' to asLines[7]
+            Move "    End_Procedure" to asLines[8]
+            Move "    Procedure Test_Save" to asLines[9]
+            Move '        Send Assert False "Save: TODO - check what it changed"' to asLines[10]
+            Move "    End_Procedure" to asLines[11]
+            Move "End_Object" to asLines[12]
+            Send _WriteFile (sRoot + "oShop-Tests.pkg") asLines
+            Send _WriteFile (sRoot + "cShop.pkg") asLines
+            Move (sRoot + "oShop-Tests.pkg") to asFiles[0]
+            Move (sRoot + "cShop.pkg") to asFiles[1]
+            Get PendingStubNames of oBuilder asFiles to asPending
+            Send AssertIAreEqual 2 (SizeOfArray(asPending)) "Total and Save still have a TODO; Tax is filled in"
+            Send AssertSAreEqual "save" asPending[0]
+            Send AssertSAreEqual "total" asPending[1]
+            Move "get_tax" to asCalled[0]
+            Move "get_total" to asCalled[1]
+            Move "msg_save" to asCalled[2]
+            Move "msg_saved" to asCalled[3]
+            Get WithoutPending of oBuilder asCalled asPending to asCalled
+            Send AssertIAreEqual 2 (SizeOfArray(asCalled)) "a stub still to fill in is no test"
+            Send AssertSAreEqual "get_tax" asCalled[0]
+            Send AssertSAreEqual "msg_saved" asCalled[1] "another method, not the same name"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_RunArguments
+            tBuilderResult R
+            Move "C:\WS\Programs\" to R.WS.sPrograms
+            Move "C:\WS\Shop.sws" to R.WS.sSwsFile
+            Send AssertSAreEqual "-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt" (RunArguments(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
+            Send AssertSAreEqual "MyTests.results.xml" (TestResultsName(oBuilder, "C:\WS\T\MyTests.src"))
+            Send AssertSAreEqual ('build-file "C:\WS\NoCfg\UnitTests.src" --workspace "C:\WS\Shop.sws" --toolchain 26.0.0+windows-64 --output-dir "C:\WS\Programs"') ;
+                (BuildArguments(oBuilder, R, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_TestResultLines
+            String[] asLines
+            String sXml
+            Move ('<?xml version="1.0" encoding="UTF-8"?><testsuites name="UnitTests" tests="4" failures="1" errors="1" time="0.1">' + ;
+                '<testsuite name="oOrder_Tests" tests="4" failures="1" errors="1" skipped="0" time="0.1">' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Total" assertions="2" time="0.0"></testcase>' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Tax" assertions="1" time="0.0"><failure message="Expected &quot;5&quot; &amp; got &lt;4&gt;&#10;line 2" type="AssertionFailure">x</failure></testcase>' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Open" assertions="0" time="0.0"><error message="Can&apos;t open" type="DataFlex error 4415">y</error></testcase>' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Empty" assertions="0" time="0.0"/>' + ;
+                '</testsuite></testsuites>') to sXml
+            Get TestResultLines of oBuilder sXml to asLines
+            Send AssertIAreEqual 3 (SizeOfArray(asLines)) "the count, then one line per failed test"
+            Send AssertSAreEqual "Tests run: 4, passed: 2, failed: 2." asLines[0]
+            Send AssertSAreEqual '    FAILED  oOrder_Tests / Test_Tax: Expected "5" & got <4> line 2' asLines[1] "the message unescaped, on one line"
+            Send AssertSAreEqual "    FAILED  oOrder_Tests / Test_Open: Can't open" asLines[2] "an error counts as a failure"
+            Get TestResultLines of oBuilder '<testsuites><testcase classname="A" name="T1" assertions="1" time="0"></testcase></testsuites>' to asLines
+            Send AssertSAreEqual "Tests run: 1, passed: 1, failed: 0 - every test passed." asLines[0]
+            Get TestResultLines of oBuilder '<testsuites name="UnitTests" tests="0"></testsuites>' to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no test: nothing"
+            Send AssertSAreEqual "B" (XmlAttribute(oBuilder, '<testcase classname="A" name="B">', "name")) "name, not classname"
         End_Procedure
 
         {Published = True}

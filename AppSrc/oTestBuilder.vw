@@ -32,6 +32,10 @@ Object oTestBuilder is a cRDCView
     // The last analysis, and the .sws it was made of ("" = none yet)
     Property tBuilderResult pResult
     Property String psAnalyzed ""
+    // The last Run tests' results, shown above the report until another workspace is analyzed
+    Property String[] pasTestResults
+    // True when the workspace has a test program to compile - Run tests is enabled only then
+    Property Boolean pbHasTestProgram False
 
     Object oBuilder is a cTestBuilder
     End_Object
@@ -52,9 +56,14 @@ Object oTestBuilder is a cRDCView
 
     Procedure ShowReport
         tBuilderResult R
-        String[] asLines
+        String[] asLines asTests
         Get pResult to R
         Get ReportLines of oBuilder R (TopWanted(Self)) to asLines
+        Get pasTestResults to asTests
+        If (SizeOfArray(asTests) > 0) Begin
+            Move "" to asTests[SizeOfArray(asTests)]
+            Move (AppendArray(asTests, asLines)) to asLines
+        End
         Set Value of oReport_edt to (StrJoinFromArray(asLines, (Character(13) + Character(10))))
     End_Procedure
 
@@ -62,6 +71,7 @@ Object oTestBuilder is a cRDCView
     Function AnalyzeWorkspace Returns Boolean
         tBuilderWorkspace WS
         tBuilderResult R
+        String[] asNone
         String sSws
 
         Get Value of oWorkspace_fm to sSws
@@ -74,8 +84,13 @@ Object oTestBuilder is a cRDCView
         Get ReadWorkspace of oBuilder sSws to WS
         Get Analyze of oBuilder WS to R
         Send Cursor_Ready of Cursor_Control
+        If (sSws <> psAnalyzed(Self)) Begin
+            Set pasTestResults to asNone
+        End
         Set pResult to R
         Set psAnalyzed to sSws
+        // Run tests needs a test program to compile: Set up test program writes one
+        Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, R) <> "")
         Send ShowReport
         If (WS.sError <> "") Begin
             Function_Return False
@@ -234,6 +249,7 @@ Object oTestBuilder is a cRDCView
         // The workspace file has changed: the next step analyzes it again
         If (iResult = CI_BuilderSetUpDone or iResult = CI_BuilderSetUpNotInstalled) Begin
             Set psAnalyzed to ""
+            Set pbHasTestProgram to True
         End
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
     End_Procedure
@@ -332,6 +348,72 @@ Object oTestBuilder is a cRDCView
         Send vShellExecute "open" (Trim(sComSpec)) (ClaudeCodeParameters(oBuilder, sClaude, sPrompt)) R.WS.sHome
     End_Procedure
 
+    // The test program compiled (df-cli) and its tests run; their results - how many passed, and each failure's
+    // message - shown above the report. Then the workspace is analyzed again, so the methods the tests now call
+    // leave the list.
+    Procedure RunTests
+        tBuilderResult R
+        String[] asLog asResults
+        String sSws sProgram sResults
+        Boolean bOk
+
+        Get Value of oWorkspace_fm to sSws
+        If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
+            If (AnalyzeWorkspace(Self) = False) Begin
+                Procedure_Return
+            End
+        End
+        Get pResult to R
+        If (R.WS.sError <> "") Begin
+            Procedure_Return
+        End
+        Get ExistingTestProgram of oBuilder R to sProgram
+        If (sProgram = "") Begin
+            Send FTInfoBox "The workspace has no DFUnit test program yet, so there are no tests to run: Set up test program writes one." "Run tests"
+            Procedure_Return
+        End
+
+        Send Cursor_Wait of Cursor_Control
+        Get BuildTestProgram of oBuilder R sProgram (&asLog) to bOk
+        If (bOk) Begin
+            Get RunTestProgram of oBuilder R sProgram (&asLog) to sResults
+            If (sResults <> "") Begin
+                Get TestResultLines of oBuilder (rfReadEncodedFileAsString(sResults)) to asResults
+                If (SizeOfArray(asResults) = 0) Begin
+                    Move "The test program ran, but has no tests yet." to asLog[SizeOfArray(asLog)]
+                End
+            End
+        End
+        Send Cursor_Ready of Cursor_Control
+
+        Move (AppendArray(asResults, asLog)) to asResults
+        Move (InsertInArray(asResults, 0, ("---- Run tests, " + String(CurrentDateTime()) + " - " + sProgram))) to asResults
+        Set pasTestResults to asResults
+        Get AnalyzeWorkspace to bOk
+    End_Procedure
+
+    // The workspace opened in the DataFlex Studio this program runs on - to run the tests in its debugger.
+    Procedure OpenInStudio
+        String sSws sStudio
+
+        Get Value of oWorkspace_fm to sSws
+        Move (Trim(sSws)) to sSws
+        If (sSws = "") Begin
+            Send FTInfoBox "Choose a workspace first: the .sws file of the workspace to open." "Open in Studio"
+            Procedure_Return
+        End
+        If (vFilePathExists(sSws) = 0) Begin
+            Send FTInfoBox (sSws + " is not there.") "Open in Studio"
+            Procedure_Return
+        End
+        Get StudioFile of oBuilder to sStudio
+        If (sStudio = "") Begin
+            Send FTInfoBox "The DataFlex Studio was not found on this computer." "Open in Studio"
+            Procedure_Return
+        End
+        Send vShellExecute "open" sStudio ('"-x' + sSws + '"') (Left(sSws, RightPos("\", sSws)))
+    End_Procedure
+
     // ---- The controls ---------------------------------------------------------------------------------------------
 
     Object oWorkspace_fm is a cRDCForm
@@ -410,7 +492,7 @@ Object oTestBuilder is a cRDCView
     End_Object
 
     Object oWrite_btn is a cRDCButton
-        Set Size to 13 90
+        Set Size to 13 82
         Set Location to 46 214
         Set Label to "Write test stubs"
         Set psToolTip to "Write the report and the test stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin"
@@ -421,24 +503,13 @@ Object oTestBuilder is a cRDCView
     End_Object
 
     Object oSetUp_btn is a cRDCButton
-        Set Size to 13 100
-        Set Location to 46 308
-        Set Label to "Set up test program..."
+        Set Size to 13 82
+        Set Location to 46 299
+        Set Label to "Setup test program..."
         Set psToolTip to "A DFUnit test program for a workspace that has none, ready to build: written into the workspace's UnitTests folder, and named in the workspace file"
 
         Procedure OnClick
             Send SetUpTestProgram
-        End_Procedure
-    End_Object
-
-    Object oFillIn_btn is a cRDCButton
-        Set Size to 13 110
-        Set Location to 46 412
-        Set Label to "Fill in with Claude Code..."
-        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool"
-
-        Procedure OnClick
-            Send FillInWithAI
         End_Procedure
     End_Object
 
@@ -471,9 +542,51 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
+    Object oFillIn_btn is a cRDCButton
+        Set Size to 13 91
+        Set Location to 80 345
+        Set Label to "Fill in with Claude Code..."
+        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool"
+
+        Procedure OnClick
+            Send FillInWithAI
+        End_Procedure
+    End_Object
+
+    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
+    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
+    Object oRunTests_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 80 440
+        Set Label to "Run tests"
+        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - Set up test program writes one"
+        Set peAnchors to anTopRight
+
+        Function IsEnabled Returns Boolean
+            Function_Return (pbHasTestProgram(oTestBuilder))
+        End_Function
+
+        Procedure OnClick
+            Send RunTests
+        End_Procedure
+    End_Object
+
+    Object oStudio_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 80 514
+        Set Label to "Open in Studio"
+        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
+        Set peAnchors to anTopRight
+
+        Procedure OnClick
+            Send OpenInStudio
+        End_Procedure
+    End_Object
+
+
     Object oReport_edt is a cTextEdit
-        Set Size to 238 574
-        Set Location to 84 10
+        Set Size to 224 574
+        Set Location to 101 10
         Set Read_Only_State to True
         Set Typeface to "Consolas"
         Set FontPointHeight to 9

@@ -58,6 +58,8 @@ Define CI_BuilderSetUpFailed  for 2     // a file could not be written
 Define CI_BuilderSetUpNotInstalled for 3    // set up, but DFUnit could not be installed: the log says why
 Define CI_BuilderSetUpHasProgram for 4      // nothing set up: the workspace has a test program already
 Define CI_BuilderInstallSeconds for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
+Define CI_BuilderBuildSeconds   for 300     // df-cli build-file, compiling the test program, is ended after this
+Define CI_BuilderTestSeconds    for 600     // the test program, running the tests, is ended after this
 
 // Where DFUnit is in a workspace (DFUnitState)
 Define CI_DFUnitNone         for 0
@@ -300,8 +302,61 @@ Class cTestBuilder is a cObject
 
     // ---- The analysis ------------------------------------------------------------------------------------------
 
-    // Every method of the workspace's source files, which a test calls (the coverage files in the Programs folder),
-    // and the ones worth a test that none calls, riskiest first. With no coverage file, no method is called.
+    // The methods whose stub is not filled in yet, lowercase, sorted: X when the procedure Test_X of a stub file
+    // (<name>-Tests.pkg, as Write test stubs names them) still has a TODO in it. A stub calls its method before it
+    // is filled in, so the coverage file names the method after the first run: it is not tested until the TODOs
+    // are gone. Pure, but for reading the files.
+    Function PendingStubNames String[] asFiles Returns String[]
+        String[] asCode asPending
+        String sLow sName
+        Integer iFile i
+
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (Lowercase(Right(asFiles[iFile], 10)) = "-tests.pkg") Begin
+                Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
+                Move "" to sName
+                For i from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Lowercase(Trim(asCode[i]))) to sLow
+                    If (Left(sLow, 15) = "procedure test_") Begin
+                        Move (Trim(Mid(sLow, (Length(sLow) - 15), 16))) to sName
+                        If (Pos(" ", sName) > 0) Begin
+                            Move (Left(sName, (Pos(" ", sName) - 1))) to sName
+                        End
+                    End
+                    Else If (Left(sLow, 13) = "end_procedure") Begin
+                        Move "" to sName
+                    End
+                    Else If (sName <> "" and (asCode[i] contains "TODO")) Begin
+                        If (SearchArray(sName, asPending) = -1) Begin
+                            Move sName to asPending[SizeOfArray(asPending)]
+                        End
+                        Move "" to sName
+                    End
+                Loop
+            End
+        Loop
+        Function_Return (SortArray(asPending))
+    End_Function
+
+    // asCalled (the coverage files' message names, msg_x / get_x / set_x, sorted) without the methods in asPending
+    // (PendingStubNames). Pure.
+    Function WithoutPending String[] asCalled String[] asPending Returns String[]
+        String[] asKept
+        Integer i
+        If (SizeOfArray(asPending) = 0) Begin
+            Function_Return asCalled
+        End
+        For i from 0 to (SizeOfArray(asCalled) - 1)
+            If (BinarySearchArray(Mid(asCalled[i], (Length(asCalled[i]) - 4), 5), asPending) < 0) Begin
+                Move asCalled[i] to asKept[SizeOfArray(asKept)]
+            End
+        Loop
+        Function_Return asKept
+    End_Function
+
+    // Every method of the workspace's source files, which a test calls (the coverage files in the Programs folder,
+    // but for a stub not filled in yet), and the ones worth a test that none calls, riskiest first. With no coverage
+    // file, no method is called.
     Function Analyze tBuilderWorkspace WS Returns tBuilderResult
         tBuilderResult R
         tCoverageMethod[] aNone
@@ -316,6 +371,8 @@ Class cTestBuilder is a cObject
         Get phoCoverage to hoCoverage
         Get CalledNames of hoCoverage WS.sPrograms (&R.aCoverageFiles) to asCalled
         Get SourceFiles WS to R.asFiles
+        // A stub still to fill in calls its method too: that is no test of it
+        Get WithoutPending asCalled (PendingStubNames(Self, R.asFiles)) to asCalled
 
         // Pass 1: every file's methods, measured, and its code lines for the caller count
         For iFile from 0 to (SizeOfArray(R.asFiles) - 1)
@@ -1213,9 +1270,9 @@ Class cTestBuilder is a cObject
         Function_Return CI_DFUnitNotInstalled
     End_Function
 
-    // df-cli.exe of the DataFlex this program runs on, found by its install folder in the registry; "" when it is
-    // not there - a computer without DataFlex 26.
-    Function DfCliFile Returns String
+    // The install folder of the DataFlex this program runs on, from the registry, ending in "\"; "" when it is not
+    // there - a computer without DataFlex 26.
+    Function DataFlexRoot Returns String
         Handle hoRegistry
         String sRoot
         Boolean bOpen
@@ -1235,12 +1292,39 @@ Class cTestBuilder is a cObject
         If (Trim(sRoot) = "") Begin
             Function_Return ""
         End
-        Move (vFolderFormat(Trim(sRoot))) to sRoot
+        Function_Return (vFolderFormat(Trim(sRoot)))
+    End_Function
+
+    // df-cli.exe of the DataFlex this program runs on (DataFlexRoot); "" when it is not there.
+    Function DfCliFile Returns String
+        String sRoot
+        Get DataFlexRoot to sRoot
+        If (sRoot = "") Begin
+            Function_Return ""
+        End
         If (vFilePathExists(sRoot + "Bin64\df-cli.exe")) Begin
             Function_Return (sRoot + "Bin64\df-cli.exe")
         End
         If (vFilePathExists(sRoot + "Bin\df-cli.exe")) Begin
             Function_Return (sRoot + "Bin\df-cli.exe")
+        End
+        Function_Return ""
+    End_Function
+
+    // The DataFlex Studio of the DataFlex this program runs on (DataFlexRoot); "" when it is not there. Started
+    // by its own file, not by opening the .sws: that opens whichever Studio the .sws file type is set to, which
+    // can be an older DataFlex's.
+    Function StudioFile Returns String
+        String sRoot
+        Get DataFlexRoot to sRoot
+        If (sRoot = "") Begin
+            Function_Return ""
+        End
+        If (vFilePathExists(sRoot + "Bin64\Studio.exe")) Begin
+            Function_Return (sRoot + "Bin64\Studio.exe")
+        End
+        If (vFilePathExists(sRoot + "Bin\Studio.exe")) Begin
+            Function_Return (sRoot + "Bin\Studio.exe")
         End
         Function_Return ""
     End_Function
@@ -1363,6 +1447,35 @@ Class cTestBuilder is a cObject
         Function_Return (sBase + "64.exe")
     End_Function
 
+    // The arguments for df-cli that compile the test program sProgram into the Programs folder, 64-bit: build-file,
+    // the workspace, and the program's .cfg when it has one. Pure, but for whether the .cfg is there.
+    Function BuildArguments tBuilderResult R String sProgram Returns String
+        String sCfg sOutDir
+        Move (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") to sCfg
+        // No "\" before a closing quote: on a command line \" is a quote character, not the end of the argument
+        Move R.WS.sPrograms to sOutDir
+        If (Right(sOutDir, 1) = "\") Begin
+            Move (Left(sOutDir, (Length(sOutDir) - 1))) to sOutDir
+        End
+        Function_Return ('build-file "' + sProgram + '" --workspace "' + R.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-64 --output-dir "' + sOutDir + '"')
+    End_Function
+
+    // The test program's results file, <name>.results.xml, beside it in the Programs folder (a file name). Pure.
+    Function TestResultsName String sProgram Returns String
+        String sExe
+        Get TestProgramExe sProgram to sExe
+        Function_Return (Left(sExe, (Length(sExe) - 6)) + ".results.xml")
+    End_Function
+
+    // The arguments that run the tests of the test program sProgram: on the console with no window (-c), the
+    // results written as JUnit XML (TestResultsName), and the methods called written for the coverage. Pure.
+    Function RunArguments String sProgram Returns String
+        String sExe sBase
+        Get TestProgramExe sProgram to sExe
+        Move (Left(sExe, (Length(sExe) - 6))) to sBase
+        Function_Return ("-c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt")
+    End_Function
+
     // AGENTS.md for the stubs in sFolder: what an AI coding tool needs to fill them in - the riskiest methods (the
     // iTop first of R.aRisk), how to fill in a stub, and how to compile and run the test program sProgram ("" when
     // the workspace has none) with sDfCli ("" when this computer has no df-cli). sWritten is the date. The first
@@ -1370,7 +1483,7 @@ Class cTestBuilder is a cObject
     // whether the test program's .cfg is there (--cfg).
     Function AgentLines tBuilderResult R Integer iTop String sFolder String sProgram String sDfCli String sWritten Returns String[]
         String[] asOut
-        String sHome sShown sClass sProgramFolder sCfg sExe sBase sOutDir
+        String sHome sShown sClass sProgramFolder sExe sBase
         Handle hoCoverage
         Integer i
         Boolean bInProgramFolder
@@ -1428,6 +1541,9 @@ Class cTestBuilder is a cObject
         Move "   send a message to a handle that may be 0: that is error 98 in the middle of the run." to asOut[SizeOfArray(asOut)]
         Move "4. Set up what the method needs in the fixture's `Setup`, and undo it in `TearDown`. A test that changes records" to asOut[SizeOfArray(asOut)]
         Move "   runs on a copy of the data, never the live database: if you cannot tell which this workspace has, ask." to asOut[SizeOfArray(asOut)]
+        Move "   To change a record: `Reread <file>`, change it, `SaveRecord <file>`, `Unlock` - never `Lock` before `Reread`:" to asOut[SizeOfArray(asOut)]
+        Move "   Reread locks too, so one Unlock leaves the transaction open, every save in it is undone when the program" to asOut[SizeOfArray(asOut)]
+        Move "   ends, and closing it gives error 4236. A test leaves no lock and no transaction open." to asOut[SizeOfArray(asOut)]
         Move "5. Never change the code under test to make a test pass. A test that shows a bug stays failing; report it." to asOut[SizeOfArray(asOut)]
         Move "6. Delete the stubs not worth a test (`Construct_Object`, `End_Construct_Object`, events the runtime sends)." to asOut[SizeOfArray(asOut)]
         Move "7. Keep the files' CRLF line ends and plain ASCII text. Never change a file under `DfPkg\`: it is a package." to asOut[SizeOfArray(asOut)]
@@ -1450,21 +1566,15 @@ Class cTestBuilder is a cObject
         End
 
         If (sProgram <> "") Begin
-            Move (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") to sCfg
             Get TestProgramExe sProgram to sExe
             Move (Left(sExe, (Length(sExe) - 6))) to sBase
-            // No "\" before a closing quote: on a command line \" is a quote character, not the end of the argument
-            Move R.WS.sPrograms to sOutDir
-            If (Right(sOutDir, 1) = "\") Begin
-                Move (Left(sOutDir, (Length(sOutDir) - 1))) to sOutDir
-            End
             Move "## Compile and run" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             If (sDfCli <> "") Begin
                 Move ("After each file you fill in: compile the test program, from the workspace folder `" + sHome + "`:") to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
                 Move "```" to asOut[SizeOfArray(asOut)]
-                Move ('"' + sDfCli + '" build-file "' + sProgram + '" --workspace "' + R.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-64 --output-dir "' + sOutDir + '"') to asOut[SizeOfArray(asOut)]
+                Move ('"' + sDfCli + '" ' + BuildArguments(Self, R, sProgram)) to asOut[SizeOfArray(asOut)]
                 Move "```" to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
                 Move ("A compile error names the file and line: fix the test file, not the code under test. Then run it, from `" + R.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
@@ -1475,7 +1585,7 @@ Class cTestBuilder is a cObject
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
-            Move (".\" + sExe + " -c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt") to asOut[SizeOfArray(asOut)]
+            Move (".\" + sExe + " " + RunArguments(Self, sProgram)) to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move "With `.\` - from PowerShell, or any shell that does not look in the current folder (`./` in bash). `-c` runs" to asOut[SizeOfArray(asOut)]
@@ -1630,6 +1740,187 @@ Class cTestBuilder is a cObject
             End
         Loop
         Function_Return False
+    End_Function
+
+    // ---- Running the tests -------------------------------------------------------------------------------------
+
+    // The lines of a tool's output file worth showing: those that name an error, else its last ones; at most 15,
+    // each indented.
+    Function ToolOutputShown String sOutput Returns String[]
+        String[] asOutput asAll asErrors asShown
+        Integer i
+
+        Move (rfReadToolOutputLines(sOutput)) to asOutput
+        For i from 0 to (SizeOfArray(asOutput) - 1)
+            If (Trim(asOutput[i]) <> "") Begin
+                Move ("    " + Trim(asOutput[i])) to asAll[SizeOfArray(asAll)]
+                If (Lowercase(asOutput[i]) contains "error") Begin
+                    Move ("    " + Trim(asOutput[i])) to asErrors[SizeOfArray(asErrors)]
+                End
+            End
+        Loop
+        If (SizeOfArray(asErrors) > 0) Begin
+            Move asErrors to asAll
+        End
+        For i from (If((SizeOfArray(asAll) > 15), (SizeOfArray(asAll) - 15), 0)) to (SizeOfArray(asAll) - 1)
+            Move asAll[i] to asShown[SizeOfArray(asShown)]
+        Loop
+        Function_Return asShown
+    End_Function
+
+    // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
+    // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
+    // compiler's error lines.
+    Function BuildTestProgram tBuilderResult R String sProgram String[] ByRef asLog Returns Boolean
+        String[] asShown
+        String sDfCli sTemp sComSpec sOutput sParams
+        Integer iToolExit i
+        Boolean bVoid
+
+        Get DfCliFile to sDfCli
+        If (sDfCli = "") Begin
+            Move "DataFlex's df-cli.exe was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex Studio (Open in Studio)." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-build.txt") to sOutput
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c ""' + sDfCli + '" ' + BuildArguments(Self, R, sProgram) + ' > "' + sOutput + '" 2>&1"') to sParams
+        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, R.WS.sHome, CI_BuilderBuildSeconds)) to iToolExit
+        If (iToolExit = 0) Begin
+            Function_Return True
+        End
+
+        If (iToolExit = CI_RDCRunToolTimedOut) Begin
+            Move ("The test program was not compiled: df-cli was still running after " + String(CI_BuilderBuildSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+        End
+        Else Begin
+            Move "The test program did not compile. Fix the test file the error names - not the code under test:" to asLog[SizeOfArray(asLog)]
+            Get ToolOutputShown sOutput to asShown
+            For i from 0 to (SizeOfArray(asShown) - 1)
+                Move asShown[i] to asLog[SizeOfArray(asLog)]
+            Loop
+        End
+        Function_Return False
+    End_Function
+
+    // The tests of the compiled test program sProgram run, in the Programs folder (RunArguments), a run that hangs
+    // ended after CI_BuilderTestSeconds. Returns the results file's full path - read it with TestResultLines - or
+    // "" when the tests did not run: asLog then says why. The old results file is deleted first, so a run that
+    // writes none is not read as this one. (The exit code tells little: -1 is both "a test failed" and "did not
+    // start".)
+    Function RunTestProgram tBuilderResult R String sProgram String[] ByRef asLog Returns String
+        String sExe sResults
+        Integer iExitCode
+        Boolean bVoid
+
+        Move (R.WS.sPrograms + TestProgramExe(Self, sProgram)) to sExe
+        If (vFilePathExists(sExe) = 0) Begin
+            Move (sExe + " is not there: the test program has not been compiled.") to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        Move (R.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
+        Move (rfDeleteFile(sResults)) to bVoid
+        Move (RDCRunProgramBounded(sExe, RunArguments(Self, sProgram), R.WS.sPrograms, CI_BuilderTestSeconds)) to iExitCode
+        If (iExitCode = CI_RDCRunToolTimedOut) Begin
+            Move ("The tests were still running after " + String(CI_BuilderTestSeconds) + " seconds, and were ended. A test may be waiting for an answer in a message box: run the tests in the Studio (Open in Studio) to see it.") to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        If (vFilePathExists(sResults) = 0) Begin
+            Move (sExe + " wrote no results (exit code " + String(iExitCode) + "): run it in the Studio (Open in Studio) to see what happens.") to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        Function_Return sResults
+    End_Function
+
+    // sText with the XML escapes a DFUnit results file uses turned back into characters; a line break or tab
+    // becomes a space. Pure.
+    Function XmlUnescaped String sText Returns String
+        Move (Replaces("&#13;", sText, " ")) to sText
+        Move (Replaces("&#10;", sText, " ")) to sText
+        Move (Replaces("&#9;", sText, " ")) to sText
+        Move (Replaces("&quot;", sText, '"')) to sText
+        Move (Replaces("&apos;", sText, "'")) to sText
+        Move (Replaces("&lt;", sText, "<")) to sText
+        Move (Replaces("&gt;", sText, ">")) to sText
+        Move (Replaces("&amp;", sText, "&")) to sText
+        Function_Return sText
+    End_Function
+
+    // The value of the attribute sName in the XML tag sTag (from "<" to ">"), unescaped; "" when it has none. Pure.
+    Function XmlAttribute String sTag String sName Returns String
+        Integer iPos
+        Move (Pos((" " + sName + '="'), sTag)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Move (Right(sTag, (Length(sTag) - iPos - Length(sName) - 2))) to sTag
+        Move (Pos('"', sTag)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (XmlUnescaped(Self, Left(sTag, (iPos - 1))))
+    End_Function
+
+    // The report of a DFUnit results file's text sXml (JUnit XML): how many tests ran, passed and failed, then one
+    // line per failed test - its fixture, name and message. Empty when sXml has no test in it. Pure.
+    Function TestResultLines String sXml Returns String[]
+        String[] asOut asFailed
+        String sTag sBody sFail sMessage sName
+        Integer iPos iEnd iTests iFailed
+
+        Move 0 to iTests
+        Move 0 to iFailed
+        Move (Pos("<testcase ", sXml)) to iPos
+        While (iPos > 0)
+            Move (Right(sXml, (Length(sXml) - iPos + 1))) to sXml
+            Move (Pos(">", sXml)) to iEnd
+            If (iEnd = 0) Begin
+                Move "" to sXml
+            End
+            Else Begin
+                Move (Left(sXml, iEnd)) to sTag
+                Move (Right(sXml, (Length(sXml) - iEnd))) to sXml
+                Move "" to sBody
+                If (Right(sTag, 2) <> "/>") Begin
+                    Move (Pos("</testcase>", sXml)) to iEnd
+                    If (iEnd > 0) Begin
+                        Move (Left(sXml, (iEnd - 1))) to sBody
+                        Move (Right(sXml, (Length(sXml) - iEnd - 10))) to sXml
+                    End
+                End
+                Increment iTests
+                Move "" to sFail
+                If (Pos("<failure ", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<failure ", sBody) + 1))) to sFail
+                End
+                Else If (Pos("<error ", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<error ", sBody) + 1))) to sFail
+                End
+                If (sFail <> "") Begin
+                    Increment iFailed
+                    Move (Left(sFail, Pos(">", sFail))) to sFail
+                    Move (XmlAttribute(Self, sFail, "message")) to sMessage
+                    Move (XmlAttribute(Self, sTag, "name")) to sName
+                    If (XmlAttribute(Self, sTag, "classname") <> "") Begin
+                        Move (XmlAttribute(Self, sTag, "classname") + " / " + sName) to sName
+                    End
+                    Move ("    FAILED  " + sName + If((sMessage <> ""), (": " + sMessage), "")) to asFailed[SizeOfArray(asFailed)]
+                End
+            End
+            Move (Pos("<testcase ", sXml)) to iPos
+        Loop
+
+        If (iTests = 0) Begin
+            Function_Return asOut
+        End
+        Move ("Tests run: " + String(iTests) + ", passed: " + String(iTests - iFailed) + ", failed: " + String(iFailed) + If((iFailed = 0), " - every test passed.", ".")) to asOut[0]
+        Move (AppendArray(asOut, asFailed)) to asOut
+        Function_Return asOut
     End_Function
 
     // ---- Setting up --------------------------------------------------------------------------------------------

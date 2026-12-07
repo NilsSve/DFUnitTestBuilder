@@ -13,6 +13,7 @@ A free Windows program, with a `/batch` mode for build servers and scripts.
 - **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
 - **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or with an AI coding tool.
 - **Instructions for an AI coding tool.** Beside the stubs go `AGENTS.md` - the riskiest methods, how to fill in a stub, and the exact commands that compile and run this workspace's test program - and a `CLAUDE.md` that brings it in for Claude Code. **Fill in with Claude Code...** starts Claude Code in a console window in the workspace folder, with the prompt to read `AGENTS.md` and fill in the stubs; it asks before each change, so you watch it work. Without Claude Code on the computer, the prompt goes on the clipboard, for any other AI coding tool. A workspace that is not in git gets a warning first: what the tool changes cannot easily be undone.
+- **Run tests, and open the workspace in the Studio.** **Run tests** compiles the test program with DataFlex's df-cli, runs its tests with no window, and shows how many passed - and each failure's message - above the report; then it analyzes again, so the methods the tests now call drop off the list. **Open in Studio** opens the workspace in the DataFlex 26 Studio, to run the tests in its debugger.
 
 ## Requirements
 
@@ -45,8 +46,8 @@ From the [Releases](https://github.com/NilsSve/DFUnitTestBuilder/releases) page:
 1. Choose the workspace's `.sws` file, and click **Analyze**.
 2. Choose how many methods get a stub, and click **Write test stubs** - or, for a workspace without tests, **Set up test program...**.
 3. Copy the stubs you want into your test program's folder (Set up test program already did that), and add a `Use` line for each new file to its root fixture.
-4. Fill in each TODO - by hand, or click **Fill in with Claude Code...** - and compile the test program.
-5. Run the test program with `--coverage`, and Analyze again: the methods your tests call drop off the list.
+4. Fill in each TODO - by hand, or click **Fill in with Claude Code...**.
+5. Click **Run tests**: it compiles the test program, runs it with `--coverage`, shows the results, and analyzes again - the methods your tests call drop off the list. To step through a failing test, click **Open in Studio**.
 
 After Set up test program, close the workspace in the Studio and open it again: the Studio reads the workspace file only when it opens it.
 

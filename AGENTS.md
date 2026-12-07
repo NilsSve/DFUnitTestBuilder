@@ -53,7 +53,7 @@ below.
 | `cTestCoverage.pkg` | The pure core: finds the methods in source lines, measures them (lines, decisions, callers), ranks the untested ones, writes a test stub. No file I/O - the caller hands it the lines. |
 | `cTestBuilder.pkg` | The engine: reads a workspace (`ReadWorkspace`, JSON or INI `.sws`), `Analyze`, the report, `WriteStubs`, and `SetUpTestProgram` - the test program's files, the `.sws` change (`SwsChanged`, with a `.bak`), DFUnit's state (`DFUnitState`) and its install by df-cli (`InstallPackages`, `EnsureDFUnit`). |
 | `BuilderBatch.pkg` | `/batch` and `/batch /program`: the command line, the console, the exit codes. |
-| `oTestBuilder.vw` | The window's one view: Analyze, Write test stubs, Set up test program, Fill in with Claude Code, and their questions. |
+| `oTestBuilder.vw` | The window's one view: Analyze, Write test stubs, Set up test program, Fill in with Claude Code, Run tests, Open in Studio, and their questions. |
 | `BuilderTheme.pkg` | Light / Dark / Follow Windows (RDCFlexTron). |
 | `DFUnitTestBuilder.src` | The program: the menu, toolbar and theme, then the view. `/batch` runs before any window is built. |
 | `UnitTests.src`, `oUnit_Tests.pkg`, `o*-Tests.pkg` | This program's own DFUnit tests. A new test file gets a `Use` line in `oUnit_Tests.pkg`. |
@@ -99,6 +99,11 @@ and run it with `-c`. Never on someone's own workspace without asking.
 
 ## Things that bite
 
+- **Run tests reads `<name>.results.xml`, not the exit code or the console.** DFUnit's `-c` report goes straight
+  to the console (it cannot be redirected), and its exit code -1 ("a test failed") is the same number as
+  `CI_RDCRunToolFailedToStart`. `RunTestProgram` deletes the old results file first, so a run that writes none is
+  not read as this one. The Studio is started by `Studio.exe "-x<sws>"`, never by opening the `.sws`: that file type
+  can be set to an older DataFlex's Studio.
 - **The test program it writes**: `oApplication` must come before the `Use` lines of the code under test (a data
   dictionary opens its table as it is used - error 74 otherwise). `UnitTests.cfg` sets `Platform=x64`,
   `64BitSuffix=64` and `BuildManifestFile=0` with a fixed `UnitTests64.exe.manifest` beside it: df-cli writes no
