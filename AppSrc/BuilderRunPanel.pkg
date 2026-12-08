@@ -1,0 +1,83 @@
+// BuilderRunPanel.pkg - the small window that shows while Run tests compiles the test program and runs its tests,
+// and while a workspace is analyzed.
+//
+// They take a while - a minute or more for a large workspace - and the test program shows no window of its own
+// when it runs with -c. So this panel says which step runs, how long it has run, and how long it took the last
+// time, with a bar that fills against that time (or keeps moving when there is no last time). cTestBuilder's
+// RunShown sends it ShowRunProgress while it waits (phoRunPanel). No Cancel: a test run ended half-way can leave
+// the data the tests change as they left it.
+Use cProcessStatusPanel.pkg
+Use cProgressBar.pkg
+Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
+
+Object oBuilderRunPanel is a cProcessStatusPanel
+    Set Label to "Run tests"
+    Set Size to 74 240
+    Set Border_Style to Border_Dialog
+    Set Allow_Cancel_State to False
+
+    Object oStepTxt is a TextBox
+        Set Location to 8 10
+        Set Size to 10 220
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    Object oNoteTxt is a TextBox
+        Set Location to 20 10
+        Set Size to 10 220
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    Object oRunBar is a cProgressBar
+        Set Location to 34 10
+        Set Size to 10 220
+    End_Object
+
+    Object oTimeTxt is a TextBox
+        Set Location to 50 10
+        Set Size to 10 220
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    // In the dark theme the title bar is dark too - once the window exists.
+    Procedure Page Integer iPageObject
+        Forward Send Page iPageObject
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+    End_Procedure
+
+    // A step begins: sCaption is the window's title, sStep says what runs, sNote what is known about it (may be "").
+    // The bar starts empty.
+    Procedure ShowRunStep String sCaption String sStep String sNote
+        Set Label to sCaption
+        Set Label of oStepTxt to sStep
+        Set Label of oNoteTxt to sNote
+        Set Label of oTimeTxt to ""
+        Set piMaximum of oRunBar to 1000
+        Set piPosition of oRunBar to 0
+        Send Start_StatusPanel
+        Send ProcessEvents
+    End_Procedure
+
+    // How the step goes: iPerMille of the bar (RunProgressPerMille; below 0 when there is no last time to go by,
+    // and then the bar keeps moving, from empty to full and again, by iWaitedMs), and sTime, how long it has run.
+    Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sTime
+        If (iPerMille < 0) Begin
+            Move (Mod((iWaitedMs / 20), 1000)) to iPerMille
+        End
+        Set piPosition of oRunBar to iPerMille
+        Set Label of oTimeTxt to sTime
+        Send ProcessEvents
+    End_Procedure
+
+End_Object

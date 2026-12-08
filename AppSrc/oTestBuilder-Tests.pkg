@@ -370,7 +370,7 @@
         Procedure TestBuilder_AgentLines
             tBuilderResult Analysis
             tBuilderTestFailure[] aNone aFailures
-            String[] asLines
+            String[] asLines asProgram
             String sRoot sAll
             Boolean bOk
 
@@ -392,6 +392,7 @@
             Send Assert (sAll contains ".\UnitTests64.exe -c -o UnitTests.results.xml --coverage UnitTests.coverage.txt") "the run command, from the current folder"
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
             Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
+            Send Assert (sAll contains "must send `UnExpectError` itself") "DFUnit keeps an expected error until the test ends it"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
             Send AssertFalse (sAll contains "## Failing tests") "no run yet: nothing to check"
 
@@ -430,7 +431,42 @@
             Send Assert (sAll contains ("Copy each file you fill in into the test program's folder, `" + sRoot + "Tests\`")) "where to copy them"
             Send Assert (sAll contains "compile the test program in the DataFlex Studio") "no df-cli: the Studio"
             Send Assert (sAll contains "MyTests64.exe -c -o MyTests.results.xml --coverage MyTests.coverage.txt") "the program's own name"
+            Send AssertFalse (sAll contains "records no coverage") "a program not there is one this program writes, with coverage"
+
+            // a test program that records no coverage: no --coverage, and a word why
+            Move "Use DFUnit.pkg" to asProgram[0]
+            Send _WriteFile (sRoot + "Tests\MyTests.src") asProgram
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains ("MyTests64.exe -c -o MyTests.results.xml" + Character(10))) "the run command without --coverage"
+            Send AssertFalse (sAll contains "--coverage MyTests.coverage.txt") "...nowhere"
+            Send Assert (sAll contains "The test program records no coverage") "and why"
             Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_RunProgress
+            Send AssertSAreEqual "35 s" (RunProgressText(oBuilder, 35, 0)) "no last time"
+            Send AssertSAreEqual "35 s - the last time it took 75 s" (RunProgressText(oBuilder, 35, 75))
+            Send AssertIAreEqual -1 (RunProgressPerMille(oBuilder, 5000, 0)) "no last time: the bar just moves"
+            Send AssertIAreEqual 0 (RunProgressPerMille(oBuilder, 0, 75))
+            Send AssertIAreEqual 500 (RunProgressPerMille(oBuilder, 37500, 75)) "half the last time: half the bar"
+            Send AssertIAreEqual 990 (RunProgressPerMille(oBuilder, 90000, 75)) "longer than last time: not full"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_HasCoverageDefine
+            String[] asCode
+            Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "no lines"
+            Move "Use DFAllEnt.pkg" to asCode[0]
+            Move "Use DFUnit.pkg" to asCode[1]
+            Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "no Define"
+            Move "// Define DFUNIT_ENABLE_COVERAGE for 1" to asCode[2]
+            Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "commented out"
+            Move "Define DFUNIT_ENABLE_COVERAGE for 0" to asCode[3]
+            Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "turned off"
+            Move (Character(9) + "define   dfunit_enable_coverage  FOR 1   // on") to asCode[4]
+            Send Assert (HasCoverageDefine(oBuilder, asCode)) "case, tabs and spacing do not matter"
         End_Procedure
 
         // Written beside the stubs, replaced by the next run - but a file of someone else's is never replaced.
@@ -519,12 +555,189 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // One entry per published test, its words each once; a stub with a TODO, or a helper procedure, is no test,
+        // and a comment line names nothing.
+        {Published = True}
+        Procedure TestBuilder_TestWords
+            String[] asCode asTests
+
+            Move "Object oShop_Tests is a cTestFixture" to asCode[0]
+            Move "    {Published = True}" to asCode[1]
+            Move "    Procedure Test_Tax_Zero" to asCode[2]
+            Move "        Get Tax of hoSubject 0 to nResult" to asCode[3]
+            Move '        Send AssertNAreEqual 0 (Tax(hoSubject, 0)) "Tax"' to asCode[4]
+            Move "    End_Procedure" to asCode[5]
+            Move "    {Published = True}" to asCode[6]
+            Move "    Procedure Test_Tax_Stub" to asCode[7]
+            Move "        Get Tax of hoSubject 1 to nResult" to asCode[8]
+            Move '        Send Assert False "Tax: TODO - the expected value"' to asCode[9]
+            Move "    End_Procedure" to asCode[10]
+            Move "    Procedure _Helper" to asCode[11]
+            Move "        Get Tax of hoSubject 2 to nResult" to asCode[12]
+            Move "        Send Recalc of hoSubject" to asCode[13]
+            Move "    End_Procedure" to asCode[14]
+            Move "    { Published = True }" to asCode[15]
+            Move "    Procedure Test_Totals" to asCode[16]
+            Move "        // Tax is not called here: a comment" to asCode[17]
+            Move "        Get Total of hoSubject to nResult" to asCode[18]
+            Move "    End_Procedure" to asCode[19]
+            Move "End_Object" to asCode[20]
+            Get TestWords of oBuilder (&asCode) to asTests
+            Send AssertIAreEqual 2 (SizeOfArray(asTests)) "Test_Tax_Zero and Test_Totals; not the stub, not the helper"
+            Send Assert ((" " + asTests[0] + " ") contains " tax ") "Tax, in the first"
+            Send Assert ((" " + asTests[1] + " ") contains " total ") "Total, in the second"
+            Send AssertFalse ((" " + asTests[1] + " ") contains " tax ") "a comment naming Tax is no call"
+            Send AssertFalse ((" " + asTests[0] + " ") contains " recalc ") "only the helper calls Recalc"
+        End_Procedure
+
+        // The tested methods that decide more than their tests try: at least two decisions, and at least two ways
+        // through them (decisions + 1) more than the tests that name them. Most untried first.
+        {Published = True}
+        Procedure TestBuilder_MoreTests
+            tCoverageMethod[] aMethods
+            tBuilderMoreTests[] aMore
+            tBuilderResult Analysis
+            tBuilderTestFailure[] aNoFailures
+            String[] asLines asTestWords asTestFileOf
+            Integer iItem
+            String sRoot sAll sPrompt
+            Boolean bOk
+
+            Move (_Root(Self) + "More\") to sRoot
+            Move "Object oShop_Tests is a cTestFixture" to asLines[0]
+            Move "    {Published = True}" to asLines[1]
+            Move "    Procedure Test_Tax" to asLines[2]
+            Move "        Get Tax of hoSubject 100 to nResult" to asLines[3]
+            Move "    End_Procedure" to asLines[4]
+            Move "    {Published = True}" to asLines[5]
+            Move "    Procedure Test_Total" to asLines[6]
+            Move "        Get Total of hoSubject to nResult" to asLines[7]
+            Move "    End_Procedure" to asLines[8]
+            Move "    {Published = True}" to asLines[9]
+            Move "    Procedure Test_Total_Empty" to asLines[10]
+            Move "        Get Total of hoSubject to nResult" to asLines[11]
+            Move "    End_Procedure" to asLines[12]
+            Move "End_Object" to asLines[13]
+            Get TestWords of oBuilder (&asLines) to asTestWords
+            For iItem from 0 to (SizeOfArray(asTestWords) - 1)
+                Move (sRoot + "UnitTests\oShop-Tests.pkg") to asTestFileOf[iItem]
+            Loop
+
+            // Tax: 4 decisions, 1 test - 4 ways untried
+            Move (sRoot + "AppSrc\cShop.pkg") to aMethods[0].sFile
+            Move 10 to aMethods[0].iLine
+            Move "Tax" to aMethods[0].sName
+            Move "cShop" to aMethods[0].sClass
+            Move 4 to aMethods[0].iDecisions
+            Move CG_Logic to aMethods[0].eGroup
+            Move True to aMethods[0].bCalled
+            // Total: 2 decisions, 2 tests - 1 untried: not listed
+            Move aMethods[0] to aMethods[1]
+            Move "Total" to aMethods[1].sName
+            Move 2 to aMethods[1].iDecisions
+            // Deep: 6 decisions, reached only through other methods - 7 untried, first
+            Move aMethods[0] to aMethods[2]
+            Move "Deep" to aMethods[2].sName
+            Move 6 to aMethods[2].iDecisions
+            Move 40 to aMethods[2].iLine
+            // Save: one decision - not listed; Recalc: no test calls it - the stubs' business
+            Move aMethods[0] to aMethods[3]
+            Move "Save" to aMethods[3].sName
+            Move 1 to aMethods[3].iDecisions
+            Move aMethods[0] to aMethods[4]
+            Move "Recalc" to aMethods[4].sName
+            Move 9 to aMethods[4].iDecisions
+            Move False to aMethods[4].bCalled
+
+            Get MoreTests of oBuilder (&aMethods) (&asTestWords) (&asTestFileOf) to aMore
+            Send AssertIAreEqual 2 (SizeOfArray(aMore)) "Deep and Tax"
+            Send AssertSAreEqual "Deep" aMore[0].Tested.sName "most untried first"
+            Send AssertIAreEqual 0 aMore[0].iTests
+            Send AssertSAreEqual "" aMore[0].sTestFile "no test names it"
+            Send AssertSAreEqual "Tax" aMore[1].Tested.sName
+            Send AssertIAreEqual 1 aMore[1].iTests
+            Send AssertSAreEqual (sRoot + "UnitTests\oShop-Tests.pkg") aMore[1].sTestFile "where its tests are"
+            Send AssertSAreEqual "4 decisions, 1 test calls it" (MoreReason(oBuilder, aMore[1]))
+            Send Assert (MoreReason(oBuilder, aMore[0]) contains "only through other methods") "reached through others"
+
+            // In AGENTS.md: the section, each method with where its tests are; and the prompt that asks for them
+            Get _AnalyzedShop sRoot to Analysis
+            Send AssertIAreEqual 0 (SizeOfArray(Analysis.aMore)) "no test in the sample workspace"
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send AssertFalse (sAll contains "## Methods that need more tests") "none to list"
+            Move aMore to Analysis.aMore
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains "## Methods that need more tests") "the section"
+            Send Assert (sAll contains "1. `Deep` (class cShop) - AppSrc\cShop.pkg, line 40 - 6 decisions, no test calls it by name") "the most untried first"
+            Send Assert (sAll contains "2. `Tax` (class cShop) - AppSrc\cShop.pkg, line 10 - 4 decisions, 1 test calls it - its tests: `UnitTests\oShop-Tests.pkg`") "with where its tests are"
+            Get MorePrompt of oBuilder (sRoot + "UnitTests") sRoot to sPrompt
+            Send Assert (sPrompt contains "Read UnitTests\AGENTS.md and add tests for the methods it lists under Methods that need more tests") "the prompt"
+            Send AssertFalse (sPrompt contains '"') "one argument on a command line"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // The window's overview is short - how much is tested, and how many methods each list holds - and its lists
+        // are rows: the riskiest first, those that get a stub noted; the tested methods that need more tests; the
+        // methods in views, dialogs and programs.
+        {Published = True}
+        Procedure TestBuilder_OverviewAndLists
+            tBuilderResult Analysis
+            tBuilderListRow[] aRows
+            tBuilderMoreTests More
+            String[] asLines
+            String sRoot sAll
+            Boolean bOk
+
+            Move (_Root(Self) + "Lists\") to sRoot
+            Get _AnalyzedShop sRoot to Analysis
+            Get OverviewLines of oBuilder Analysis 1 to asLines
+            Move (StrJoinFromArray(asLines, Character(10))) to sAll
+            Send Assert (sAll contains "Test coverage of Shop") "the title"
+            Send Assert (sAll contains "No coverage file yet") "no coverage file in the sample"
+            Send Assert (sAll contains "Test first:       2 worth a test") "how many the first list holds"
+            Send Assert (sAll contains "the 1 riskiest get a stub") "as many as Stubs for says"
+            Send Assert (SizeOfArray(asLines) < 15) "short: the lists are in the grid"
+
+            Get ListRows of oBuilder Analysis CB_ListTestFirst 1 to aRows
+            Send AssertIAreEqual 2 (SizeOfArray(aRows)) "Total and Recalc"
+            If (SizeOfArray(aRows) = 2) Begin
+                Send AssertIAreEqual 1 aRows[0].iRank
+                Send AssertSAreEqual "AppSrc\cOrder.pkg" aRows[0].sShown "from the home folder"
+                Send AssertIAreEqual 2 aRows[0].iLine
+                Send AssertSAreEqual "cOrder" aRows[0].sClass
+                Send AssertIAreEqual 2 aRows[0].iDecisions "If and Else If"
+                Send AssertSAreEqual "gets a stub" aRows[0].sNote
+                Send AssertSAreEqual "" aRows[1].sNote "only the first, as Stubs for says"
+            End
+
+            Move Analysis.aRisk[0] to More.Tested
+            Move 0 to More.iTests
+            Move More to Analysis.aMore[0]
+            Get ListRows of oBuilder Analysis CB_ListMoreTests 1 to aRows
+            Send AssertIAreEqual 1 (SizeOfArray(aRows))
+            If (SizeOfArray(aRows) = 1) Begin
+                Send Assert (aRows[0].sNote contains "through other methods") "why it needs more tests"
+            End
+
+            Move CG_UI to Analysis.aMethods[0].eGroup
+            Move True to Analysis.aMethods[0].bCalled
+            Get ListRows of oBuilder Analysis CB_ListHardToTest 1 to aRows
+            Send AssertIAreEqual 1 (SizeOfArray(aRows)) "the one method in a view"
+            If (SizeOfArray(aRows) = 1) Begin
+                Send AssertSAreEqual "called by a test" aRows[0].sNote
+            End
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_RunArguments
             tBuilderResult Analysis
             Move "C:\WS\Programs\" to Analysis.WS.sPrograms
             Move "C:\WS\Shop.sws" to Analysis.WS.sSwsFile
-            Send AssertSAreEqual "-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt" (RunArguments(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
+            Send AssertSAreEqual "-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt" (RunArguments(oBuilder, "C:\WS\UnitTests\UnitTests.src", True))
+            Send AssertSAreEqual "-c -o UnitTests.results.xml" (RunArguments(oBuilder, "C:\WS\UnitTests\UnitTests.src", False)) "no --coverage: the program would end at once"
             Send AssertSAreEqual "MyTests.results.xml" (TestResultsName(oBuilder, "C:\WS\T\MyTests.src"))
             Send AssertSAreEqual ('build-file "C:\WS\NoCfg\UnitTests.src" --workspace "C:\WS\Shop.sws" --toolchain 26.0.0+windows-64 --output-dir "C:\WS\Programs"') ;
                 (BuildArguments(oBuilder, Analysis, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"

@@ -27,7 +27,10 @@ Use DFSourceReader.pkg       // srIsCOMProxyFile - DFSourceReader
 Use cTestCoverage.pkg
 Use cJsonObject.pkg
 Use cRegistry.pkg
-Use cRDCAsyncProcess.pkg     // RDCRunProgramBounded - RDCToolsLib
+Use cRDCAsyncProcess.pkg     // cRDCAsyncProcess, RDCRunProgramBounded - RDCToolsLib
+
+// What RunShown tells the run panel (BuilderRunPanel.pkg) while a compile or a test run goes
+Register_Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sTime
 
 // The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
 // business processes, include files, web objects and report views.
@@ -61,6 +64,8 @@ Define CI_BuilderSetUpHasProgram for 4      // nothing set up: the workspace has
 Define CI_BuilderInstallSeconds for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
 Define CI_BuilderBuildSeconds   for 300     // df-cli build-file, compiling the test program, is ended after this
 Define CI_BuilderTestSeconds    for 600     // the test program, running the tests, is ended after this
+// Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
+Define CI_BuilderMoreTop for 10
 
 // Where DFUnit is in a workspace (DFUnitState)
 Define CI_DFUnitNone         for 0
@@ -80,6 +85,14 @@ Struct tBuilderWorkspace
     String   sError           // "" when the workspace was read; else why not, in plain words
 End_Struct
 
+// A method a test calls that decides more than its tests try (MoreTests): its iDecisions + 1 ways through it,
+// against iTests published tests that name it.
+Struct tBuilderMoreTests
+    tCoverageMethod Tested
+    Integer iTests       // published tests (not stubs with a TODO) that name it; 0 = reached only through other methods
+    String  sTestFile    // the first test file that names it, full path; "" when none does
+End_Struct
+
 // One analysis of a workspace.
 Struct tBuilderResult
     tBuilderWorkspace WS
@@ -87,6 +100,7 @@ Struct tBuilderResult
     tRFSearchResult[] aCoverageFiles   // the *.coverage.txt files read in the Programs folder
     tCoverageMethod[] aMethods         // every method of every file read (cTestCoverage.ScanFile)
     tCoverageMethod[] aRisk            // the methods worth a test that no test calls, riskiest first
+    tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first
     Integer           iTestFiles       // test files skipped
     Integer           iGenerated       // generated files skipped: the Studio's COM proxy classes (IsGeneratedFile)
     Integer           iLogic           // methods worth a test
@@ -94,6 +108,25 @@ Struct tBuilderResult
     Integer           iUI              // methods in views, dialogs and programs
     Integer           iUICalled        // ...that a test calls
     Integer           iTrivial         // methods not worth a test on their own
+End_Struct
+
+// The window's lists of methods (ListRows), one at a time
+Define CB_ListTestFirst  for 0     // worth a test, and no test calls them: riskiest first
+Define CB_ListMoreTests  for 1     // a test calls them, but they decide more than their tests try
+Define CB_ListHardToTest for 2     // in views, dialogs and programs
+
+// One row of a list in the window (ListRows)
+Struct tBuilderListRow
+    Integer iRank        // its place in the list, from 1
+    String  sFile        // full path
+    String  sShown       // the path as the report shows it: from the workspace's home folder
+    Integer iLine        // 1-based, the declaration
+    String  sDecl        // the declaration's code, trimmed
+    String  sClass       // "" outside a class
+    Integer iDecisions
+    Integer iLines
+    Integer iCallers
+    String  sNote        // a word on it: "gets a stub", "2 tests call it", "called by a test"
 End_Struct
 
 // One failed test of a run (TestFailures), and where its procedure is (LocateFailures).
@@ -115,6 +148,16 @@ Class cTestBuilder is a cObject
         Property Handle phoCoverage 0
         // False: the last run's files are deleted outright, not moved to the Recycle Bin (the tests)
         Property Boolean pbRecycle True
+        // The window that shows how a compile or a test run goes (BuilderRunPanel.pkg), sent ShowRunProgress while
+        // RunShown waits; 0: none (the batch run, the tests)
+        Property Handle phoRunPanel 0
+        // How long the compile and the test run took the last time, in seconds (0: not known) - what RunShown
+        // measures against - and how long they took this time
+        Property Integer piExpectedBuildSeconds 0
+        Property Integer piExpectedTestSeconds 0
+        Property Integer piBuildSeconds 0
+        Property Integer piTestSeconds 0
+        Property Integer piRunSeconds 0
     End_Procedure
 
     Procedure End_Construct_Object
@@ -389,15 +432,184 @@ Class cTestBuilder is a cObject
         Function_Return asKept
     End_Function
 
+    // The published tests in a test file's lines asCode: one entry per test procedure - under a { Published = True }
+    // meta-tag, and without a TODO (a stub not filled in yet is no test) - with the lowercase words of its code, each
+    // once, joined by spaces. Read fast, line by line, as a large workspace has thousands of tests: a "//" comment is
+    // cut, but a string's words count - a test's messages name what it calls anyway. Pure.
+    Function TestWords String[] ByRef asCode Returns String[]
+        String[] asTests asWords asLineWords
+        String sLow sPrev sJoined
+        Handle hoCoverage
+        Integer iItem iWord iPos
+        Boolean bPublished bInTest bTodo
+
+        Get phoCoverage to hoCoverage
+        Move False to bPublished
+        Move False to bInTest
+        Move False to bTodo
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            If (bInTest and (asCode[iItem] contains "TODO")) Begin
+                Move True to bTodo
+            End
+            Move (Lowercase(Trim(Replaces((Character(9)), asCode[iItem], " ")))) to sLow
+            If (Left(sLow, 1) = "{") Begin
+                If ((sLow contains "published") and (sLow contains "true")) Begin
+                    Move True to bPublished
+                End
+            End
+            Else If (Left(sLow, 10) = "procedure ") Begin
+                Move bPublished to bInTest
+                Move False to bPublished
+                Move False to bTodo
+                Move (ResizeArray(asWords, 0)) to asWords
+            End
+            Else If (Left(sLow, 13) = "end_procedure") Begin
+                If (bInTest and bTodo = False) Begin
+                    Move (SortArray(asWords)) to asWords
+                    Move "" to sPrev
+                    Move "" to sJoined
+                    For iWord from 0 to (SizeOfArray(asWords) - 1)
+                        If (asWords[iWord] <> sPrev) Begin
+                            Move (sJoined + " " + asWords[iWord]) to sJoined
+                        End
+                        Move asWords[iWord] to sPrev
+                    Loop
+                    Move (Trim(sJoined)) to asTests[SizeOfArray(asTests)]
+                End
+                Move False to bInTest
+            End
+            Else If (bInTest and sLow <> "" and Left(sLow, 2) <> "//") Begin
+                Move (Pos("//", sLow)) to iPos
+                If (iPos > 0) Begin
+                    Move (Left(sLow, (iPos - 1))) to sLow
+                End
+                Move (StrSplitToArray(RefWords(hoCoverage, sLow), " ")) to asLineWords
+                For iWord from 0 to (SizeOfArray(asLineWords) - 1)
+                    If (asLineWords[iWord] <> "") Begin
+                        Move asLineWords[iWord] to asWords[SizeOfArray(asWords)]
+                    End
+                Loop
+            End
+        Loop
+        Function_Return asTests
+    End_Function
+
+    // SortArray's order for MoreTests: the most ways through a method that its tests may not take first (its
+    // decisions + 1, less its tests), then the riskiest (iScore), then by file and line.
+    Function CompareMore tBuilderMoreTests More1 tBuilderMoreTests More2 Returns Integer
+        Integer iUntried1 iUntried2
+        Move (More1.Tested.iDecisions + 1 - More1.iTests) to iUntried1
+        Move (More2.Tested.iDecisions + 1 - More2.iTests) to iUntried2
+        If (iUntried1 > iUntried2) Begin
+            Function_Return (LT)
+        End
+        If (iUntried1 < iUntried2) Begin
+            Function_Return (GT)
+        End
+        If (More1.Tested.iScore > More2.Tested.iScore) Begin
+            Function_Return (LT)
+        End
+        If (More1.Tested.iScore < More2.Tested.iScore) Begin
+            Function_Return (GT)
+        End
+        If (More1.Tested.sFile < More2.Tested.sFile) Begin
+            Function_Return (LT)
+        End
+        If (More1.Tested.sFile > More2.Tested.sFile) Begin
+            Function_Return (GT)
+        End
+        If (More1.Tested.iLine < More2.Tested.iLine) Begin
+            Function_Return (LT)
+        End
+        If (More1.Tested.iLine > More2.Tested.iLine) Begin
+            Function_Return (GT)
+        End
+        Function_Return (EQ)
+    End_Function
+
+    // The methods worth a test that a test calls (aMethods, measured) and that decide more than their tests try:
+    // two decisions or more, and at least two of the ways through them (decisions + 1) more than the published
+    // tests that name them - asTestWords (TestWords: one entry per test), each test's file in asTestFileOf. A method
+    // a test reaches only through other methods has no test that names it. Most untried first (CompareMore). A name
+    // is matched as a word, so methods of the same name in two classes share one count. Pure.
+    Function MoreTests tCoverageMethod[] ByRef aMethods String[] ByRef asTestWords String[] ByRef asTestFileOf Returns tBuilderMoreTests[]
+        tBuilderMoreTests[] aMore
+        tBuilderMoreTests More
+        String[] asAll asNames asWords asFirstFile
+        Integer[] aiTests
+        Integer iItem iTest iWord iIdx
+
+        For iItem from 0 to (SizeOfArray(aMethods) - 1)
+            If (aMethods[iItem].eGroup = CG_Logic and aMethods[iItem].bCalled and aMethods[iItem].iDecisions >= 2) Begin
+                Move (Lowercase(aMethods[iItem].sName)) to asAll[SizeOfArray(asAll)]
+            End
+        Loop
+        If (SizeOfArray(asAll) = 0) Begin
+            Function_Return aMore
+        End
+        Move (SortArray(asAll)) to asAll
+        For iItem from 0 to (SizeOfArray(asAll) - 1)
+            If (SizeOfArray(asNames) = 0) Begin
+                Move asAll[iItem] to asNames[0]
+            End
+            Else If (asNames[SizeOfArray(asNames) - 1] <> asAll[iItem]) Begin
+                Move asAll[iItem] to asNames[SizeOfArray(asNames)]
+            End
+        Loop
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            Move 0 to aiTests[iItem]
+            Move "" to asFirstFile[iItem]
+        Loop
+
+        For iTest from 0 to (SizeOfArray(asTestWords) - 1)
+            Move (StrSplitToArray(asTestWords[iTest], " ")) to asWords
+            For iWord from 0 to (SizeOfArray(asWords) - 1)
+                Move (BinarySearchArray(asWords[iWord], asNames)) to iIdx
+                If (iIdx >= 0) Begin
+                    Move (aiTests[iIdx] + 1) to aiTests[iIdx]
+                    If (asFirstFile[iIdx] = "") Begin
+                        Move asTestFileOf[iTest] to asFirstFile[iIdx]
+                    End
+                End
+            Loop
+        Loop
+
+        For iItem from 0 to (SizeOfArray(aMethods) - 1)
+            If (aMethods[iItem].eGroup = CG_Logic and aMethods[iItem].bCalled and aMethods[iItem].iDecisions >= 2) Begin
+                Move (BinarySearchArray(Lowercase(aMethods[iItem].sName), asNames)) to iIdx
+                If (iIdx >= 0) Begin
+                    If ((aMethods[iItem].iDecisions + 1 - aiTests[iIdx]) >= 2) Begin
+                        Move aMethods[iItem] to More.Tested
+                        Move aiTests[iIdx] to More.iTests
+                        Move asFirstFile[iIdx] to More.sTestFile
+                        Move More to aMore[SizeOfArray(aMore)]
+                    End
+                End
+            End
+        Loop
+        Move (SortArray(aMore, Self, (RefFunc(CompareMore)))) to aMore
+        Function_Return aMore
+    End_Function
+
+    // Why a tested method needs more tests, in plain words: "12 decisions, 2 tests call it". Pure.
+    Function MoreReason tBuilderMoreTests More Returns String
+        String sReason
+        Move (String(More.Tested.iDecisions) + " decisions, ") to sReason
+        If (More.iTests = 0) Begin
+            Function_Return (sReason + "no test calls it by name - the tests reach it only through other methods")
+        End
+        Function_Return (sReason + String(More.iTests) + If((More.iTests = 1), " test calls it", " tests call it"))
+    End_Function
+
     // Every method of the workspace's source files, which a test calls (the coverage files in the Programs folder,
     // but for a stub not filled in yet), and the ones worth a test that none calls, riskiest first. With no coverage
     // file, no method is called.
     Function Analyze tBuilderWorkspace WS Returns tBuilderResult
         tBuilderResult Analysis
         tCoverageMethod[] aNone
-        String[] asCode asCalled asRefLines
-        Handle hoCoverage
-        Integer iFile iN iItem
+        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf
+        Handle hoCoverage hoPanel
+        Integer iFile iFiles iN iItem
 
         Move WS to Analysis.WS
         If (WS.sError <> "") Begin
@@ -408,9 +620,15 @@ Class cTestBuilder is a cObject
         Get SourceFiles WS to Analysis.asFiles
         // A stub still to fill in calls its method too: that is no test of it
         Get WithoutPending asCalled (PendingStubNames(Self, Analysis.asFiles)) to asCalled
+        Get phoRunPanel to hoPanel
+        Move (SizeOfArray(Analysis.asFiles)) to iFiles
 
         // Pass 1: every file's methods, measured, and its code lines for the caller count - but for a generated file
-        For iFile from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+        For iFile from 0 to (iFiles - 1)
+            // the run panel, when there is one: the files read are most of the bar
+            If (hoPanel <> 0 and Mod(iFile, 10) = 0) Begin
+                Send ShowRunProgress of hoPanel 0 ((iFile * 800) / iFiles) ("Reading file " + String(iFile + 1) + " of " + String(iFiles))
+            End
             Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iFile])) to asCode
             If (IsGeneratedFile(Self, &asCode)) Begin
                 Increment Analysis.iGenerated
@@ -419,10 +637,19 @@ Class cTestBuilder is a cObject
                 Get ScanFile of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) to iN
                 If (iN < 0) Begin
                     Increment Analysis.iTestFiles
+                    // its tests' words, for MoreTests - read now, while the file is
+                    Move (TestWords(Self, &asCode)) to asFileTests
+                    For iItem from 0 to (SizeOfArray(asFileTests) - 1)
+                        Move asFileTests[iItem] to asTestWords[SizeOfArray(asTestWords)]
+                        Move Analysis.asFiles[iFile] to asTestFileOf[SizeOfArray(asTestFileOf)]
+                    Loop
                 End
             End
         Loop
         // Pass 2: how many places call each method; then the untested logic methods, riskiest first
+        If (hoPanel <> 0) Begin
+            Send ShowRunProgress of hoPanel 0 800 ("Counting where each of the " + String(SizeOfArray(Analysis.aMethods)) + " methods is called")
+        End
         Send CountCallers of hoCoverage (&Analysis.aMethods) (&asRefLines)
         Move aNone to Analysis.aRisk
         For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
@@ -446,6 +673,11 @@ Class cTestBuilder is a cObject
             End
         Loop
         Move (SortArray(Analysis.aRisk, hoCoverage, (RefFunc(CompareRisk)))) to Analysis.aRisk
+        // Pass 3: the tested methods that decide more than their tests try
+        If (hoPanel <> 0) Begin
+            Send ShowRunProgress of hoPanel 0 950 "Comparing the tests with the methods' branches"
+        End
+        Get MoreTests (&Analysis.aMethods) (&asTestWords) (&asTestFileOf) to Analysis.aMore
         Function_Return Analysis
     End_Function
 
@@ -469,6 +701,20 @@ Class cTestBuilder is a cObject
         Function_Return (Right((Repeat(" ", iWidth) + String(iItem + 1)), iWidth) + ". " + sShown + "  Ln " + String(Analysis.aRisk[iItem].iLine) + "  " + Analysis.aRisk[iItem].sDecl + If((Analysis.aRisk[iItem].sClass = ""), "", ("   [class " + Analysis.aRisk[iItem].sClass + "]")))
     End_Function
 
+    // How much of the logic code is tested, in one sentence: "63% tested: tests call 1794 of the 2837 methods worth
+    // a test (coverage file written 2026-12-06)." - or that there is no coverage file yet. "" with no logic code. Pure.
+    Function TestedLine tBuilderResult Analysis Returns String
+        DateTime dtWritten
+        If (Analysis.iLogic = 0) Begin
+            Function_Return ""
+        End
+        If (SizeOfArray(Analysis.aCoverageFiles) = 0) Begin
+            Function_Return ("No coverage file yet, so no method counts as tested: " + String(Analysis.iLogic) + " methods worth a test.")
+        End
+        Move Analysis.aCoverageFiles[0].dtLastWriteDateTime to dtWritten
+        Function_Return (String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "% tested: tests call " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test (coverage file written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ").")
+    End_Function
+
     // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
     // iTop riskiest, the views' counts per file, then the iTop riskiest with their reasons, and the SUMMARY last.
     // Pure.
@@ -486,6 +732,11 @@ Class cTestBuilder is a cObject
         If (Analysis.WS.sError <> "") Begin
             Move Analysis.WS.sError to asOut[3]
             Function_Return asOut
+        End
+        // In short, first - the long lists below begin with the methods no test calls
+        If (Analysis.iLogic > 0) Begin
+            Move (TestedLine(Self, Analysis) + " The SUMMARY is at the end.") to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
         End
 
         If (SizeOfArray(Analysis.aCoverageFiles) > 0) Begin
@@ -556,6 +807,24 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
+        // The tested methods that decide more than their tests try - step 3, Add more tests
+        If (SizeOfArray(Analysis.aMore) > 0) Begin
+            Move (SizeOfArray(Analysis.aMore)) to iLast
+            If (iLast > CI_BuilderMoreTop) Begin
+                Move CI_BuilderMoreTop to iLast
+            End
+            Move ("NEED MORE TESTS - many branches, few tests: the " + String(iLast) + " with the most branches per test") to asOut[SizeOfArray(asOut)]
+            Move "  A test calls each of them, but it has more If, Case and loop branches than tests that call it by name. Counted," to asOut[SizeOfArray(asOut)]
+            Move "  not measured: which branches a test takes is not known. 3. Add more tests asks Claude Code for them." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (iLast - 1)
+                Get ShownPath of hoCoverage Analysis.aMore[iItem].Tested.sFile Analysis.WS.sHome to sShown
+                Move (Right(("   " + String(iItem + 1)), 3) + ". " + sShown + "  Ln " + String(Analysis.aMore[iItem].Tested.iLine) + "  " + Analysis.aMore[iItem].Tested.sDecl + If((Analysis.aMore[iItem].Tested.sClass = ""), "", ("   [class " + Analysis.aMore[iItem].Tested.sClass + "]"))) to asOut[SizeOfArray(asOut)]
+                Move ("       " + MoreReason(Self, Analysis.aMore[iItem]) + ".") to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
         // The methods to test first, then the SUMMARY - last and short
         If (iTop > 0) Begin
             Move ("THE " + String(iTop) + " METHODS TO TEST FIRST - the most risk without a test") to asOut[SizeOfArray(asOut)]
@@ -582,6 +851,9 @@ Class cTestBuilder is a cObject
             End
         End
         Move ("  Worth a test, not called by a test: " + String(Analysis.iLogic - Analysis.iLogicCalled) + If(((Analysis.iLogic - Analysis.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
+        If (SizeOfArray(Analysis.aMore) > 0) Begin
+            Move ("  Need more tests - many branches, few tests: " + String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) > CI_BuilderMoreTop), (" - the " + String(CI_BuilderMoreTop) + " with the most branches per test listed above"), "")) to asOut[SizeOfArray(asOut)]
+        End
         Move ("  Hard to test with DFUnit (views, dialogs, programs): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
         Move ("  Not worth a test on their own (no decision, at most two lines): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
         Move ("  Source files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files among them skipped: " + String(Analysis.iTestFiles)) to asOut[SizeOfArray(asOut)]
@@ -589,6 +861,92 @@ Class cTestBuilder is a cObject
             Move ("  Generated files skipped (the Studio's COM proxy classes - nothing to unit test): " + String(Analysis.iGenerated)) to asOut[SizeOfArray(asOut)]
         End
         Function_Return asOut
+    End_Function
+
+    // What the window shows above its lists, in a few lines: the workspace, how much is tested, and how many methods
+    // each list holds - the lists are rows in the grid below it (ListRows), and every line of them is in the report
+    // file. iTop methods get a stub. Pure.
+    Function OverviewLines tBuilderResult Analysis Integer iTop Returns String[]
+        String[] asOut
+        Integer iUntested
+
+        Get TopCount Analysis iTop to iTop
+        Move ("Test coverage of " + Analysis.WS.sName + "   (" + Analysis.WS.sSwsFile + ")") to asOut[0]
+        If (Analysis.WS.sError <> "") Begin
+            Move Analysis.WS.sError to asOut[1]
+            Function_Return asOut
+        End
+        If (Analysis.iLogic = 0) Begin
+            Move "The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[1]
+        End
+        Else Begin
+            Move (TestedLine(Self, Analysis)) to asOut[1]
+        End
+        If (SizeOfArray(Analysis.aCoverageFiles) = 0) Begin
+            Move ("4. Run tests writes a coverage file into " + Analysis.WS.sPrograms + " when the test program records one - the report says how.") to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move (Analysis.iLogic - Analysis.iLogicCalled) to iUntested
+        Move ("  Test first:       " + String(iUntested) + " worth a test, and no test calls them" + If((iTop > 0), (" - the " + String(iTop) + " riskiest get a stub"), "")) to asOut[SizeOfArray(asOut)]
+        Move ("  Need more tests:  " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests - more If, Case and loop branches than tests that call them by name") to asOut[SizeOfArray(asOut)]
+        Move ("  Hard to test:     " + String(Analysis.iUI) + " in views, dialogs and programs, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("  In no list:       " + String(Analysis.iTrivial) + " with no decision and at most two lines. Files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files skipped: " + String(Analysis.iTestFiles) + If((Analysis.iGenerated > 0), (", generated files skipped: " + String(Analysis.iGenerated)), "")) to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move ("Choose a list below, and click a column's header to sort by it. 2. Write test stubs writes every list to " + CS_BuilderReportFile + " too.") to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    { Visibility=Private }
+    Function ListRow tCoverageMethod Listed String sHome Integer iRank String sNote Returns tBuilderListRow
+        tBuilderListRow Row
+        Move iRank to Row.iRank
+        Move Listed.sFile to Row.sFile
+        Get ShownPath of (phoCoverage(Self)) Listed.sFile sHome to Row.sShown
+        Move Listed.iLine to Row.iLine
+        Move Listed.sDecl to Row.sDecl
+        Move Listed.sClass to Row.sClass
+        Move Listed.iDecisions to Row.iDecisions
+        Move Listed.iLines to Row.iLines
+        Move Listed.iCallers to Row.iCallers
+        Move sNote to Row.sNote
+        Function_Return Row
+    End_Function
+
+    // The rows of one of the window's lists, eList (CB_List...): the methods worth a test that no test calls,
+    // riskiest first - the iTop riskiest noted as getting a stub; the tested methods that decide more than their
+    // tests try, most untried first; or the methods in views, dialogs and programs, file by file. Pure.
+    Function ListRows tBuilderResult Analysis Integer eList Integer iTop Returns tBuilderListRow[]
+        tBuilderListRow[] aRows
+        String sNote
+        Integer iItem
+
+        Get TopCount Analysis iTop to iTop
+        If (eList = CB_ListMoreTests) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aMore) - 1)
+                If (Analysis.aMore[iItem].iTests = 0) Begin
+                    Move "no test names it - the tests reach it through other methods" to sNote
+                End
+                Else Begin
+                    Move (String(Analysis.aMore[iItem].iTests) + If((Analysis.aMore[iItem].iTests = 1), " test calls it", " tests call it")) to sNote
+                End
+                Move (ListRow(Self, Analysis.aMore[iItem].Tested, Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
+            Loop
+        End
+        Else If (eList = CB_ListHardToTest) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+                If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                    Move (If(Analysis.aMethods[iItem].bCalled, "called by a test", "")) to sNote
+                    Move (ListRow(Self, Analysis.aMethods[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), sNote)) to aRows[SizeOfArray(aRows)]
+                End
+            Loop
+        End
+        Else Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+                Move (If((iItem < iTop), "gets a stub", "")) to sNote
+                Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
+            Loop
+        End
+        Function_Return aRows
     End_Function
 
     // ---- Writing -----------------------------------------------------------------------------------------------
@@ -1539,12 +1897,49 @@ Class cTestBuilder is a cObject
     End_Function
 
     // The arguments that run the tests of the test program sProgram: on the console with no window (-c), the
-    // results written as JUnit XML (TestResultsName), and the methods called written for the coverage. Pure.
-    Function RunArguments String sProgram Returns String
+    // results written as JUnit XML (TestResultsName), and with bCoverage the methods called written for the
+    // coverage. Without it no --coverage: a test program compiled without DFUNIT_ENABLE_COVERAGE (RecordsCoverage)
+    // ends at once with exit code -1 when it is given one, and writes no results. Pure.
+    Function RunArguments String sProgram Boolean bCoverage Returns String
         String sExe sBase
         Get TestProgramExe sProgram to sExe
         Move (Left(sExe, (Length(sExe) - 6))) to sBase
+        If (bCoverage = False) Begin
+            Function_Return ("-c -o " + sBase + ".results.xml")
+        End
         Function_Return ("-c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt")
+    End_Function
+
+    // Whether one of the lines asCode is "Define DFUNIT_ENABLE_COVERAGE for 1" - the line that makes a DFUnit test
+    // program record the methods its tests call. Case and spacing do not matter; a line commented out does not
+    // count. Pure.
+    Function HasCoverageDefine String[] asCode Returns Boolean
+        String sLine
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Move (Uppercase(Trim(Replaces(Character(9), asCode[iItem], " ")))) to sLine
+            If (Left(sLine, 7) = "DEFINE ") Begin
+                While (sLine contains "  ")
+                    Move (Replaces("  ", sLine, " ")) to sLine
+                Loop
+                If (Left(sLine, 35) = "DEFINE DFUNIT_ENABLE_COVERAGE FOR 1" and (Length(sLine) = 35 or Mid(sLine, 1, 36) = " ")) Begin
+                    Function_Return True
+                End
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // Whether the test program sProgram records coverage: its source has the line HasCoverageDefine looks for.
+    // True too when the source cannot be read - the test programs this program writes have the line - so only a
+    // test program that is there without it is run without --coverage.
+    Function RecordsCoverage String sProgram Returns Boolean
+        String[] asCode
+        If (vFilePathExists(sProgram) = 0) Begin
+            Function_Return True
+        End
+        Move (rfReadEncodedFileAsStringArray(sProgram)) to asCode
+        Function_Return (HasCoverageDefine(Self, asCode))
     End_Function
 
     // ---- A test run's results ----------------------------------------------------------------------------------
@@ -1908,6 +2303,39 @@ Class cTestBuilder is a cObject
         Loop
         Move "" to asOut[SizeOfArray(asOut)]
 
+        // The tested methods that need more tests (Add more tests)
+        If (SizeOfArray(Analysis.aMore) > 0) Begin
+            Move (SizeOfArray(Analysis.aMore)) to iNumber
+            If (iNumber > CI_BuilderMoreTop) Begin
+                Move CI_BuilderMoreTop to iNumber
+            End
+            Move "## Methods that need more tests" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "Many branches, few tests: a test calls each of these methods, but it has more branches - every `If`, `Else If`," to asOut[SizeOfArray(asOut)]
+            Move "`Case`, `While`, `For` and `Repeat` - than tests that call it by name. Most branches per test first. When asked to" to asOut[SizeOfArray(asOut)]
+            Move "add more tests, for each method:" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "1. Read the method, its callers, and the tests that call it now, until you know which ways through it they take." to asOut[SizeOfArray(asOut)]
+            Move "2. Add a test for each way no test takes yet: each branch, the edge values (zero, empty, the limit and one past" to asOut[SizeOfArray(asOut)]
+            Move "   it), the error paths. One case per test procedure, with its own name and its own `{ Published = True }`," to asOut[SizeOfArray(asOut)]
+            Move "   beside the tests it has now - in the test file named, or the one that tests its class." to asOut[SizeOfArray(asOut)]
+            Move "3. Do not add a test that only repeats one there is. A way that cannot be reached from a test: leave it, and say so." to asOut[SizeOfArray(asOut)]
+            Move "4. Compile and run the tests after each method. A new test that fails because the code is wrong stays failing," to asOut[SizeOfArray(asOut)]
+            Move "   marked `// Shows a bug:` - rule 5 of How to fill in a stub. Never change the code under test." to asOut[SizeOfArray(asOut)]
+            Move "5. Only these methods in one run: the change stays small enough to review." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (iNumber - 1)
+                Get ShownPath of hoCoverage Analysis.aMore[iItem].Tested.sFile sHome to sShown
+                Move (If((Analysis.aMore[iItem].Tested.sClass = ""), "", (" (class " + Analysis.aMore[iItem].Tested.sClass + ")"))) to sClass
+                Move "" to sWhere
+                If (Analysis.aMore[iItem].sTestFile <> "") Begin
+                    Move (" - its tests: `" + ShownPath(hoCoverage, Analysis.aMore[iItem].sTestFile, sHome) + "`") to sWhere
+                End
+                Move (String(iItem + 1) + ". `" + Analysis.aMore[iItem].Tested.sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aMore[iItem].Tested.iLine) + " - " + MoreReason(Self, Analysis.aMore[iItem]) + sWhere) to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
         Move "## How to fill in a stub" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "1. Read the method under test, and its callers, until you know what it is for. The stub cannot know that." to asOut[SizeOfArray(asOut)]
@@ -1927,6 +2355,10 @@ Class cTestBuilder is a cObject
         Move "   `// Shows a bug: <why, in one line>` right above its `{ Published = True }`, and report it." to asOut[SizeOfArray(asOut)]
         Move "6. Delete the stubs not worth a test (`Construct_Object`, `End_Construct_Object`, events the runtime sends)." to asOut[SizeOfArray(asOut)]
         Move "7. Keep the files' CRLF line ends and plain ASCII text. Never change a file under `DfPkg\`: it is a package." to asOut[SizeOfArray(asOut)]
+        Move "8. A failed assert does not end the test procedure: guard what follows it (an array index, a handle), and put" to asOut[SizeOfArray(asOut)]
+        Move "   changed data back before the asserts. A test that sends `ExpectError` must send `UnExpectError` itself." to asOut[SizeOfArray(asOut)]
+        Move "9. While you work on one fixture, run only it (the test program's `-f` option), and end a run that takes more" to asOut[SizeOfArray(asOut)]
+        Move "   than a minute: a test that hangs is almost always a loop of its own that never ends." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
 
         If (bInProgramFolder = False) Begin
@@ -1965,9 +2397,15 @@ Class cTestBuilder is a cObject
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
-            Move (".\" + sExe + " " + RunArguments(Self, sProgram)) to asOut[SizeOfArray(asOut)]
+            Move (".\" + sExe + " " + RunArguments(Self, sProgram, (RecordsCoverage(Self, sProgram)))) to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
+            If (RecordsCoverage(Self, sProgram) = False) Begin
+                Move "The test program records no coverage - it has no `Define DFUNIT_ENABLE_COVERAGE for 1` before `Use DFUnit.pkg` -" to asOut[SizeOfArray(asOut)]
+                Move "so do not add `--coverage`: the program would end at once with exit code -1 and write no results. Do not add" to asOut[SizeOfArray(asOut)]
+                Move "the line yourself either: the test program is the user's." to asOut[SizeOfArray(asOut)]
+                Move "" to asOut[SizeOfArray(asOut)]
+            End
             Move "With `.\` - from PowerShell, or any shell that does not look in the current folder (`./` in bash). `-c` runs" to asOut[SizeOfArray(asOut)]
             Move "the tests with no window. Exit code 0: every test passed; -1: one failed." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
@@ -1981,7 +2419,7 @@ Class cTestBuilder is a cObject
         Move "## When you are done" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "Tell the user which failing tests you fixed, which you marked as showing a bug and why, which stubs you filled" to asOut[SizeOfArray(asOut)]
-        Move "in, and which stubs you deleted. Analyze in" to asOut[SizeOfArray(asOut)]
+        Move "in, which stubs you deleted, and which tests you added - and any way through a method you could not test. Analyze in" to asOut[SizeOfArray(asOut)]
         Move "DFUnitTestBuilder then shows the methods still without a test." to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
@@ -2080,6 +2518,15 @@ Class cTestBuilder is a cObject
         Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and check the failing tests it lists first, as it says: fix a test that is wrong, and mark one that shows a bug in the code under test. Then fill in any DFUnit test stubs it lists, riskiest first, compiling and running the tests as it says. Do not change the code under test.")
     End_Function
 
+    // The first prompt when every test passes and some tested methods decide more than their tests try: add tests
+    // for those, as AGENTS.md in sFolder says. No double quote in it. Pure.
+    Function MorePrompt String sFolder String sHome Returns String
+        String sShown
+        Move (vFolderFormat(sFolder)) to sFolder
+        Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and add tests for the methods it lists under Methods that need more tests, as it says: a test for each way through a method that no test takes yet, beside its tests now, compiling and running the tests after each method. Do not write or fill in stubs, and do not change the code under test.")
+    End_Function
+
     // Claude Code's program, claude.exe (or claude.cmd from npm), found on the PATH or where its installer puts it
     // (%USERPROFILE%\.local\bin); "" when this computer does not have it.
     Function ClaudeCodeFile Returns String
@@ -2161,6 +2608,80 @@ Class cTestBuilder is a cObject
         Function_Return asShown
     End_Function
 
+    // How long a step has run, for the run panel: "35 s", and with the time it took the last time, iExpectedSecs
+    // (0: not known), "35 s - the last time it took 75 s". Pure.
+    Function RunProgressText Integer iSecs Integer iExpectedSecs Returns String
+        If (iExpectedSecs <= 0) Begin
+            Function_Return (String(iSecs) + " s")
+        End
+        Function_Return (String(iSecs) + " s - the last time it took " + String(iExpectedSecs) + " s")
+    End_Function
+
+    // How far the run panel's bar is, in thousandths: iWaitedMs against the iExpectedSecs the step took the last
+    // time, never past 990 - a step that runs longer than last time is not done. -1 when there is no last time
+    // (iExpectedSecs 0). Pure.
+    Function RunProgressPerMille Integer iWaitedMs Integer iExpectedSecs Returns Integer
+        Integer iPerMille
+        If (iExpectedSecs <= 0) Begin
+            Function_Return -1
+        End
+        Move (iWaitedMs / iExpectedSecs) to iPerMille
+        If (iPerMille > 990) Begin
+            Move 990 to iPerMille
+        End
+        Function_Return iPerMille
+    End_Function
+
+    // sProgram sParams run in sWorkDir as RDCRunProgramBounded runs it - no console window, ended after
+    // iTimeoutSecs - and while it runs, every 200 ms the run panel (phoRunPanel, when there is one) is told how long
+    // it has run, against iExpectedSecs. Returns the child's exit code, or CI_RDCRunToolFailedToStart /
+    // CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only the panel is kept painted.
+    Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
+        Handle hoProc hoPanel
+        Boolean bOk bRunning
+        Integer iWaitedMs iLimitMs iChildExit iVoid
+
+        Set piRunSeconds to 0
+        Get phoRunPanel to hoPanel
+        If (iTimeoutSecs < 1) Begin
+            Move 1 to iTimeoutSecs
+        End
+        Move (iTimeoutSecs * 1000) to iLimitMs
+        If (Trim(sWorkDir) = "") Begin
+            Move "." to sWorkDir
+        End
+        Get Create (RefClass(cRDCAsyncProcess)) to hoProc
+        Get StartProcess of hoProc sProgram sParams sWorkDir False to bOk
+        If (bOk = False) Begin
+            Send CleanUp of hoProc
+            Send Destroy of hoProc
+            Function_Return CI_RDCRunToolFailedToStart
+        End
+
+        Move 0 to iWaitedMs
+        Move True to bRunning
+        While (bRunning = True and iWaitedMs < iLimitMs)
+            Move (SleepEf(200)) to iVoid
+            Move (iWaitedMs + 200) to iWaitedMs
+            If (hoPanel <> 0) Begin
+                Send ShowRunProgress of hoPanel iWaitedMs (RunProgressPerMille(Self, iWaitedMs, iExpectedSecs)) (RunProgressText(Self, (iWaitedMs / 1000), iExpectedSecs))
+            End
+            Get IsProcessRunning of hoProc to bRunning
+        Loop
+        Set piRunSeconds to ((iWaitedMs + 500) / 1000)
+
+        If (bRunning = True) Begin
+            Send KillProcess of hoProc 1
+            Send CleanUp of hoProc
+            Send Destroy of hoProc
+            Function_Return CI_RDCRunToolTimedOut
+        End
+        Get ProcessExitCode of hoProc to iChildExit
+        Send CleanUp of hoProc
+        Send Destroy of hoProc
+        Function_Return iChildExit
+    End_Function
+
     // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
     // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
     // compiler's error lines.
@@ -2183,7 +2704,8 @@ Class cTestBuilder is a cObject
         Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-build.txt") to sOutput
         Move (rfDeleteFile(sOutput)) to bVoid
         Move ('/c ""' + sDfCli + '" ' + BuildArguments(Self, Analysis, sProgram) + ' > "' + sOutput + '" 2>&1"') to sParams
-        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, Analysis.WS.sHome, CI_BuilderBuildSeconds)) to iToolExit
+        Move (RunShown(Self, Trim(sComSpec), sParams, Analysis.WS.sHome, CI_BuilderBuildSeconds, piExpectedBuildSeconds(Self))) to iToolExit
+        Set piBuildSeconds to (piRunSeconds(Self))
         If (iToolExit = 0) Begin
             Function_Return True
         End
@@ -2209,7 +2731,7 @@ Class cTestBuilder is a cObject
     Function RunTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns String
         String sExe sResults
         Integer iExitCode
-        Boolean bVoid
+        Boolean bVoid bCoverage
 
         Move (Analysis.WS.sPrograms + TestProgramExe(Self, sProgram)) to sExe
         If (vFilePathExists(sExe) = 0) Begin
@@ -2218,7 +2740,12 @@ Class cTestBuilder is a cObject
         End
         Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
         Move (rfDeleteFile(sResults)) to bVoid
-        Move (RDCRunProgramBounded(sExe, RunArguments(Self, sProgram), Analysis.WS.sPrograms, CI_BuilderTestSeconds)) to iExitCode
+        Get RecordsCoverage sProgram to bCoverage
+        If (bCoverage = False) Begin
+            Move ("The tests run without coverage: " + sProgram + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'. Add it and compile the test program, and the run also writes which methods the tests called.") to asLog[SizeOfArray(asLog)]
+        End
+        Move (RunShown(Self, sExe, RunArguments(Self, sProgram, bCoverage), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
+        Set piTestSeconds to (piRunSeconds(Self))
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
             Move ("The tests were still running after " + String(CI_BuilderTestSeconds) + " seconds, and were ended. A test may be waiting for an answer in a message box: run the tests in the Studio (Open in Studio) to see it.") to asLog[SizeOfArray(asLog)]
             Function_Return ""

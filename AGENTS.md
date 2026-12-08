@@ -43,6 +43,11 @@ How to fill one in:
 7. Compile the test program and run it from `Programs\`: `UnitTests64.exe -c`. Every test either passes or fails for
    a reason you can name.
 
+Adding more tests (step 3 when every test passes - `MoreTests`, `MorePrompt`): the generated `AGENTS.md` lists, under
+"Methods that need more tests", the tested methods with many branches, few tests - two decisions or more,
+and at least two of the ways through them (decisions + 1) more than the published tests that name them. A test with
+a TODO is a stub and counts for nothing. Add one test per untried way, beside the method's tests now.
+
 The test program's own rules (the order in `UnitTests.src`, its `.cfg` and manifest) are under "Things that bite"
 below.
 
