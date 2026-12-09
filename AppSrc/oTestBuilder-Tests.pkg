@@ -413,7 +413,7 @@
             Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "Total and Recalc"
 
             // the stubs in the test program's folder, df-cli on this computer
-            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "C:\DF\Bin64\df-cli.exe" "2026-12-07" aNone to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "C:\DF\Bin64\df-cli.exe" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send AssertSAreEqual CS_BuilderAgentsMark (Left(asLines[0], Length(CS_BuilderAgentsMark))) "marked as this program's"
             Send Assert (sAll contains "# Filling in the DFUnit test stubs of Shop26") "the title"
@@ -441,7 +441,7 @@
             Move "Test Limit" to aFailures[1].sTest
             Move "Test_Limit" to aFailures[1].sProcedure
             Move "the limit refuses its own maximum" to aFailures[1].sBug
-            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aFailures to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aFailures CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "## Failing tests - check these first") "the failures first"
             Send Assert (sAll contains "1. `Test_Tax` - UnitTests\oOrder-Tests.pkg, line 12 - fails: expected 25") "each with where it is, and why it fails"
@@ -452,7 +452,7 @@
             Send Assert (Pos("## Failing tests", sAll) < Pos("## The methods, riskiest first", sAll)) "before the stubs"
 
             // the builder's own folder, no test program, no df-cli
-            Get AgentLines of oBuilder Analysis 1 (sRoot + "DFUnitTestBuilder\") "" "" "2026-12-07" aNone to asLines
+            Get AgentLines of oBuilder Analysis 1 (sRoot + "DFUnitTestBuilder\") "" "" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "1. `Total`") "the one method asked for"
             Send AssertFalse (sAll contains "2. `Recalc`") "...and no more"
@@ -460,7 +460,7 @@
             Send AssertFalse (sAll contains "## Compile and run") "nothing to compile"
 
             // the builder's folder, with a test program elsewhere: copy the stubs there; compile in the Studio
-            Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains ("Copy each file you fill in into the test program's folder, `" + sRoot + "Tests\`")) "where to copy them"
             Send Assert (sAll contains "compile the test program in the DataFlex Studio") "no df-cli: the Studio"
@@ -470,7 +470,7 @@
             // a test program that records no coverage: no --coverage, and a word why
             Move "Use DFUnit.pkg" to asProgram[0]
             Send _WriteFile (sRoot + "Tests\MyTests.src") asProgram
-            Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains ("MyTests64.exe -c -o MyTests.results.xml" + Character(10))) "the run command without --coverage"
             Send AssertFalse (sAll contains "--coverage MyTests.coverage.txt") "...nowhere"
@@ -697,11 +697,11 @@
             // In AGENTS.md: the section, each method with where its tests are; and the prompt that asks for them
             Get _AnalyzedShop sRoot to Analysis
             Send AssertIAreEqual 0 (SizeOfArray(Analysis.aMore)) "no test in the sample workspace"
-            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send AssertFalse (sAll contains "## Methods that need more tests") "none to list"
             Move aMore to Analysis.aMore
-            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures to asLines
+            Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "## Methods that need more tests") "the section"
             Send Assert (sAll contains "1. `Deep` (class cShop) - AppSrc\cShop.pkg, line 40 - 6 decisions, no test calls it by name") "the most untried first"
@@ -975,6 +975,214 @@
             Send _WriteFile (sRoot + "Shop.sws") asLines
             Send _WriteFile (sRoot + "AppSrc\DFUnit.pkg") asLines
             Send AssertIAreEqual CI_DFUnitThere (DFUnitState(oBuilder, Analysis)) "DFUnit.pkg in a source folder"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // Which DFUnit: RDC's has Coverage.pkg; one that declares cDFUnitTestApplication has no coverage; one
+        // without it is the original
+        {Published = True}
+        Procedure TestBuilder_DFUnitKindOf
+            String[] asApplication asNone
+            Send AssertIAreEqual CI_DFUnitKindRDC (DFUnitKindOf(oBuilder, True, asNone)) "Coverage.pkg there"
+            Move "Use DFUnit\Fixturing.pkg" to asApplication[0]
+            Move "Class  cDFUnitTestApplication is a cDFUnitFixture" to asApplication[1]
+            Send AssertIAreEqual CI_DFUnitKindNoCoverage (DFUnitKindOf(oBuilder, False, asApplication)) "the class, any spacing"
+            Move "// Class cDFUnitTestApplication is a cDFUnitFixture" to asApplication[1]
+            Send AssertIAreEqual CI_DFUnitKindOriginal (DFUnitKindOf(oBuilder, False, asApplication)) "commented out: not declared"
+            Send AssertIAreEqual CI_DFUnitKindOriginal (DFUnitKindOf(oBuilder, False, asNone)) "no Application.pkg"
+            Send AssertSAreEqual "" (DFUnitKindNote(oBuilder, CI_DFUnitKindRDC)) "RDC DFUnit: nothing to say"
+            Send Assert (DFUnitKindNote(oBuilder, CI_DFUnitKindNoCoverage) contains "0.1.3") "no coverage: names the version that has it"
+            Send Assert (DFUnitKindNote(oBuilder, CI_DFUnitKindOriginal) contains "cDFUnitTestApplication") "the original: says what is missing"
+        End_Procedure
+
+        // DFUnitFolder and DFUnitKind on a workspace: DFUnit in a source folder, a library by its path (its AppSrc),
+        // and the package folder of the version the .sws names
+        {Published = True}
+        Procedure TestBuilder_DFUnitKind
+            String sRoot
+            String[] asLines asApp
+            tBuilderResult Analysis
+            Boolean bOk
+
+            Move (_Root(Self) + "DFUnitKind\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Move '{ "df": 26.0 }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to Analysis.WS
+            Send AssertSAreEqual "" (DFUnitFolder(oBuilder, Analysis)) "none"
+            Send AssertIAreEqual CI_DFUnitKindUnknown (DFUnitKind(oBuilder, Analysis)) "none: not known"
+
+            // a library by its path, DFUnit.pkg in its AppSrc - Data Access's layout
+            Move '{ "df": 26.0, "dependencies": [ "Libs/DFUnit/DFUnit.sws" ] }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "Libs\DFUnit\AppSrc\DFUnit.pkg") asLines
+            Move "Class cDFUnitTestApplication is a cDFUnitFixture" to asApp[0]
+            Send _WriteFile (sRoot + "Libs\DFUnit\AppSrc\DFUnit\Application.pkg") asApp
+            Send AssertSAreEqual (sRoot + "Libs\DFUnit\AppSrc\") (DFUnitFolder(oBuilder, Analysis)) "the library's AppSrc"
+            Send AssertIAreEqual CI_DFUnitKindNoCoverage (DFUnitKind(oBuilder, Analysis)) "no Coverage.pkg"
+
+            // a package, two versions installed: the one named
+            Move '{ "df": 26.0, "dependencies": [ { "source": "https://github.com/NilsSve/Library-DFUnit.git", "version": "0.1.3" } ] }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.2\DFUnit.pkg") asLines
+            Send _WriteFile (sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.3\DFUnit.pkg") asLines
+            Send _WriteFile (sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.3\DFUnit\Coverage.pkg") asLines
+            Send AssertSAreEqual (sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.3\") (DFUnitFolder(oBuilder, Analysis)) "the version named"
+            Send AssertIAreEqual CI_DFUnitKindRDC (DFUnitKind(oBuilder, Analysis)) "Coverage.pkg there"
+
+            // DFUnit.pkg in a source folder comes first; no Application.pkg there: the original
+            Send _WriteFile (sRoot + "AppSrc\DFUnit.pkg") asLines
+            Send AssertSAreEqual (sRoot + "AppSrc\") (DFUnitFolder(oBuilder, Analysis)) "a source folder first"
+            Send AssertIAreEqual CI_DFUnitKindOriginal (DFUnitKind(oBuilder, Analysis)) "no cDFUnitTestApplication"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // AGENTS.md rule 9 names -f only for RDC DFUnit
+        {Published = True}
+        Procedure TestBuilder_AgentRuleNineByKind
+            tBuilderResult Analysis
+            tBuilderTestFailure[] aNone
+            String[] asLines
+            String sAll
+            Get AgentLines of oBuilder Analysis 1 "C:\WS\DFUnitTestBuilder\" "" "" "2026-12-10" aNone CI_DFUnitKindRDC to asLines
+            Move (StrJoinFromArray(asLines, " ")) to sAll
+            Send Assert (sAll contains "`-f`") "RDC DFUnit: run one fixture with -f"
+            Get AgentLines of oBuilder Analysis 1 "C:\WS\DFUnitTestBuilder\" "" "" "2026-12-10" aNone CI_DFUnitKindNoCoverage to asLines
+            Move (StrJoinFromArray(asLines, " ")) to sAll
+            Send AssertFalse (sAll contains "`-f`") "Data Access's DFUnit: no -f"
+            Send Assert (sAll contains "9. End a run that takes more than a minute") "the rest of the rule stays"
+        End_Procedure
+
+        // The kept tests' folder in the .sws: added to appSrc once; AppSrc named when nothing was
+        {Published = True}
+        Procedure TestBuilder_SwsWithSourceFolder
+            String sOut sError
+            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0, "paths": { "appSrc": [ "AppSrc", "Shared" ] }, "projects": [ "Shop.src" ] }' "DFUnitTestBuilder/Tests" (&sError) to sOut
+            Send AssertSAreEqual "" sError
+            Send Assert (sOut contains '"DFUnitTestBuilder/Tests"') "added"
+            Send Assert (sOut contains '"Shared"') "the others kept"
+            Send AssertFalse (Lowercase(sOut) contains "unittests.src") "no test program added"
+            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0, "paths": { "appSrc": [ "AppSrc", "dfunittestbuilder\tests\" ] } }' "DFUnitTestBuilder/Tests" (&sError) to sOut
+            Send AssertFalse (sOut contains '"DFUnitTestBuilder/Tests"') "there already, any case and slash: not twice"
+            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0 }' "DFUnitTestBuilder/Tests" (&sError) to sOut
+            Send Assert (sOut contains '"AppSrc"') "none named: AppSrc, the default, named too"
+            Send Assert (sOut contains '"DFUnitTestBuilder/Tests"') "and the folder"
+        End_Procedure
+
+        // A Use line for each kept test file in the root fixture: after its last Use line, as indented; not twice
+        {Published = True}
+        Procedure TestBuilder_RootWithUses
+            String[] asRoot asFixtures asOut
+            Move "Use DFUnit\Fixturing\Fixture.pkg" to asRoot[0]
+            Move "Object oShop_Tests is a cTestFixture" to asRoot[1]
+            Move "    Procedure Setup" to asRoot[2]
+            Move "    End_Procedure" to asRoot[3]
+            Move "    Use oOrder-Tests.pkg  // the orders" to asRoot[4]
+            Move "" to asRoot[5]
+            Move "End_Object" to asRoot[6]
+            Move "OORDER-TESTS.PKG" to asFixtures[0]
+            Move "oTax-Tests.pkg" to asFixtures[1]
+            Get RootWithUses of oBuilder asRoot asFixtures to asOut
+            Send AssertIAreEqual 8 (SizeOfArray(asOut)) "one line added"
+            Send AssertSAreEqual "    Use oTax-Tests.pkg" asOut[5] "after the last Use line, as indented"
+            Send AssertSAreEqual "End_Object" asOut[7]
+            Get RootWithUses of oBuilder asOut asFixtures to asOut
+            Send AssertIAreEqual 8 (SizeOfArray(asOut)) "used already: nothing added"
+            Move "" to asRoot[4]
+            Get RootWithUses of oBuilder asRoot asFixtures to asOut
+            Send AssertSAreEqual "    Use OORDER-TESTS.PKG" asOut[6] "no Use line in the object: before End_Object"
+            Send AssertSAreEqual "End_Object" asOut[8]
+            Send AssertSAreEqual "oshop.pkg" (UsedFileName(oBuilder, '    Use "..\Lib\oShop.pkg" // x')) "the file name only"
+            Send AssertSAreEqual "" (UsedFileName(oBuilder, "// Use oShop.pkg")) "a comment is no Use line"
+        End_Procedure
+
+        // A kept test file gets its Use line only when the test program compiles its code under test already
+        {Published = True}
+        Procedure TestBuilder_DepHasFile
+            UChar[] ucDep
+            String[] asStub asSources
+            String sDep
+            Integer iChar
+            Move ("VEFD" + Character(1) + "C:\WS\AppSrc\cOrder.pkg" + Character(1) + "XCTAX.PKG" + Character(1)) to sDep
+            For iChar from 1 to (Length(sDep))
+                Move (Ascii(Mid(sDep, 1, iChar))) to ucDep[iChar - 1]
+            Loop
+            Send Assert (DepHasFile(oBuilder, ucDep, "corder.pkg")) "a full path, any case"
+            Send AssertFalse (DepHasFile(oBuilder, ucDep, "cTax.pkg")) "the end of a longer name is not it"
+            Send AssertFalse (DepHasFile(oBuilder, ucDep, "cShop.pkg")) "not there"
+            Move "// stubs" to asStub[0]
+            Move "Use DFUnit\Fixturing\Fixture.pkg" to asStub[1]
+            Move "Use cOrder.pkg   // the code under test" to asStub[2]
+            Move "Object oOrder_Tests is a cTestFixture" to asStub[3]
+            Move "    Use oMore.pkg" to asStub[4]
+            Get UsedSources of oBuilder asStub to asSources
+            Send AssertIAreEqual 1 (SizeOfArray(asSources)) "the code under test only: not DFUnit, not an indented Use"
+            Send AssertSAreEqual "corder.pkg" asSources[0]
+        End_Procedure
+
+        // Kept tests: a file there is never written over, a stub not filled in yet gets no second one, and the root
+        // fixture the test program Uses gets the Use lines
+        {Published = True}
+        Procedure TestBuilder_KeptTests
+            String sRoot sKept sFirst
+            String[] asLines asLog asRead
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            Integer iAdded
+            Boolean bOk
+
+            Move (_Root(Self) + "Kept\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0, "workspaceName": "Shop" }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Move "Use cDFUnitTestApplication.pkg" to asLines[0]
+            Move "Object oApp is a cDFUnitTestApplication" to asLines[1]
+            Move "    Use oUnit_Tests.pkg" to asLines[2]
+            Move "End_Object" to asLines[3]
+            Send _WriteFile (sRoot + "AppSrc\UnitTests.src") asLines
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Use DFUnit\Fixturing\Fixture.pkg" to asLines[0]
+            Move "Object oShop_Tests is a cTestFixture" to asLines[1]
+            Move "End_Object" to asLines[2]
+            Send _WriteFile (sRoot + "AppSrc\oUnit_Tests.pkg") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertSAreEqual (sRoot + "AppSrc\oUnit_Tests.pkg") (RootFixtureFile(oBuilder, Analysis, (sRoot + "AppSrc\UnitTests.src"))) "the root fixture: a Use of the program, a cTestFixture"
+
+            Get KeptTestsFolder of oBuilder WS.sHome to sKept
+            Send AssertSAreEqual (sRoot + "DFUnitTestBuilder\Tests\") sKept
+            Set psKeptTestsFolder of oBuilder to sKept
+            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) True (&asLog) to bOk
+            Send Assert (vFilePathExists(sKept + "oOrder-Tests.pkg")) "the stubs in the kept folder"
+            Send AssertFalse (vFilePathExists(StubFolder(oBuilder, WS.sHome) + "oOrder-Tests.pkg")) "not in the run's folder"
+            Move (rfReadEncodedFileAsStringArray(sKept + "oOrder-Tests.pkg")) to asRead
+            Move (StrJoinFromArray(asRead, Character(10))) to sFirst
+
+            // a second run: both stubs still have their TODO - no second file, the first not written over
+            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) True (&asLog) to bOk
+            Send AssertFalse (vFilePathExists(sKept + "oOrder-MoreTests.pkg")) "no second stub for a stub not filled in"
+            Move (rfReadEncodedFileAsStringArray(sKept + "oOrder-Tests.pkg")) to asRead
+            Send AssertSAreEqual sFirst (StrJoinFromArray(asRead, Character(10))) "the kept file as it was"
+            Set psKeptTestsFolder of oBuilder to ""
+
+            // the .sws gets the folder; the root fixture a Use line - once
+            Get AddKeptTestsToSws of oBuilder WS (&asLog) to bOk
+            Send Assert bOk "the workspace file changed"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "Shop.sws")) to asRead
+            Send Assert (StrJoinFromArray(asRead, " ") contains "DFUnitTestBuilder/Tests") "the folder in the .sws"
+            Get AddKeptUsesToRoot of oBuilder (sRoot + "AppSrc\oUnit_Tests.pkg") sKept (sRoot + "AppSrc\UnitTests.src") (&asLog) to iAdded
+            Send AssertIAreEqual 0 iAdded "never compiled: no Use line"
+            // the last compile had cOrder.pkg in it
+            Move "VEFD C:\SHOP\APPSRC\CORDER.PKG" to asLines[0]
+            Send _WriteFile (sRoot + "AppSrc\UnitTests.x64.dep") asLines
+            Get AddKeptUsesToRoot of oBuilder (sRoot + "AppSrc\oUnit_Tests.pkg") sKept (sRoot + "AppSrc\UnitTests.src") (&asLog) to iAdded
+            Send AssertIAreEqual 1 iAdded "a Use line added"
+            Get AddKeptUsesToRoot of oBuilder (sRoot + "AppSrc\oUnit_Tests.pkg") sKept (sRoot + "AppSrc\UnitTests.src") (&asLog) to iAdded
+            Send AssertIAreEqual 0 iAdded "not twice"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "AppSrc\oUnit_Tests.pkg")) to asRead
+            Send AssertSAreEqual "    Use oOrder-Tests.pkg" asRead[2] "before End_Object"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 

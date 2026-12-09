@@ -172,9 +172,9 @@ Object oTestBuilder is a cRDCView
     Procedure WriteTestStubs
         tBuilderResult Analysis
         String[] asLog
-        String sSws sFolder
-        Integer iTop
-        Boolean bOk
+        String sSws sFolder sProgram sKept sRoot
+        Integer iTop iAdded
+        Boolean bOk bKeep
 
         Get Value of oWorkspace_fm to sSws
         If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
@@ -191,6 +191,20 @@ Object oTestBuilder is a cRDCView
             Procedure_Return
         End
         Get StubFolder of oBuilder Analysis.WS.sHome to sFolder
+        // A workspace with a test program can keep its tests in the builder's folder - asked once (KeepTestsWanted)
+        Get ExistingTestProgram of oBuilder Analysis to sProgram
+        Move "" to sKept
+        Move "" to sRoot
+        If (sProgram <> "") Begin
+            Get RootFixtureFile of oBuilder Analysis sProgram to sRoot
+            If (sRoot <> "") Begin
+                Get KeepTestsWanted Analysis sRoot to bKeep
+                If (bKeep) Begin
+                    Get KeptTestsFolder of oBuilder Analysis.WS.sHome to sKept
+                End
+            End
+        End
+        Set psKeptTestsFolder of oBuilder to sKept
         // The run panel shows the stubs written: hundreds of them take a while
         Get TopCount of oBuilder Analysis (TopWanted(Self)) to iTop
         Send ShowRunStep of oBuilderRunPanel "Write test stubs" ("Writing the stubs of the " + String(iTop) + " riskiest methods...") sFolder
@@ -199,18 +213,52 @@ Object oTestBuilder is a cRDCView
         Get SaveRun of oBuilder Analysis (TopWanted(Self)) True sFolder True (&asLog) to bOk
         If (bOk) Begin
             Send ShowRunProgress of oBuilderRunPanel 0 1000 ("Writing " + CS_BuilderAgentsFile)
-            Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sFolder (ExistingTestProgram(oBuilder, Analysis)) (&asLog) to bOk
+            Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sFolder sProgram (&asLog) to bOk
         End
+        // Kept tests: their folder among the workspace's source folders, and a Use line for each in the root fixture
+        If (bOk and sKept <> "") Begin
+            Get AddKeptTestsToSws of oBuilder Analysis.WS (&asLog) to bOk
+            If (bOk) Begin
+                Get AddKeptUsesToRoot of oBuilder sRoot sKept sProgram (&asLog) to iAdded
+            End
+        End
+        Set psKeptTestsFolder of oBuilder to ""
         Set phoRunPanel of oBuilder to 0
         Send Stop_StatusPanel of oBuilderRunPanel
         Send Cursor_Ready of Cursor_Control
-        Set Value of oOutput_fm to sFolder
-        If (bOk) Begin
+        Set Value of oOutput_fm to (If((sKept <> ""), sKept, sFolder))
+        // Kept tests are in the test program already: nothing to copy in - the stubs wait to be filled in
+        If (bOk and sKept <> "") Begin
+            Set piPendingStubs to -1
+        End
+        Else If (bOk) Begin
             Set psStubsWritten to sFolder
         End
         // A window to resize: a run for every method writes a line for each of hundreds of files
-        Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder)
+        Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + If((sKept <> ""), sKept, sFolder))
     End_Procedure
+
+    // Whether the workspace of Analysis keeps its tests in the builder's folder (KeptTestsFolder): asked once per
+    // workspace, the answer saved. Yes: the stubs are written there and stay, that folder is added to the workspace
+    // file, and the root fixture sRoot gets a Use line for each test file. No: the stubs go to the builder's own
+    // folder, replaced at each run, to be copied into the test program by hand.
+    Function KeepTestsWanted tBuilderResult Analysis String sRoot Returns Boolean
+        String sCRLF sKey
+        Integer iSaved iAnswer
+
+        Move ("KeepTests " + Analysis.WS.sSwsFile) to sKey
+        Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
+        If (iSaved <> 0) Begin
+            Function_Return (iSaved = 1)
+        End
+        Move (Character(13) + Character(10)) to sCRLF
+        Get FTYesNoBox ("Keep the unit tests in " + KeptTestsFolder(oBuilder, Analysis.WS.sHome) + "?" + sCRLF + sCRLF + ;
+            "Yes: the test stubs are written there and stay - a new run never removes or replaces them. That folder is added to the workspace's source folders (" + Analysis.WS.sSwsFile + ", the old file kept beside it), and " + sRoot + " gets a Use line for each test file there, so the test program runs them at once. Reopen the workspace in the Studio afterwards." + sCRLF + sCRLF + ;
+            "No: the stubs are written to " + StubFolder(oBuilder, Analysis.WS.sHome) + ", replaced at each run, and you copy the ones you want into the test program yourself." + sCRLF + sCRLF + ;
+            "The answer is kept for this workspace.") "Write test stubs" MB_DEFBUTTON1 to iAnswer
+        Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((iAnswer = MBR_Yes), 1, 2))
+        Function_Return (iAnswer = MBR_Yes)
+    End_Function
 
     // Yes, when DFUnit - missing from the workspace as iState says (DFUnitState) - is to be installed now. sIntro
     // opens the question; sNo says, as a whole sentence, what happens on No. Each answer says what it does, step by
