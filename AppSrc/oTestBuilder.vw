@@ -173,6 +173,7 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         String[] asLog
         String sSws sFolder
+        Integer iTop
         Boolean bOk
 
         Get Value of oWorkspace_fm to sSws
@@ -190,17 +191,25 @@ Object oTestBuilder is a cRDCView
             Procedure_Return
         End
         Get StubFolder of oBuilder Analysis.WS.sHome to sFolder
+        // The run panel shows the stubs written: hundreds of them take a while
+        Get TopCount of oBuilder Analysis (TopWanted(Self)) to iTop
+        Send ShowRunStep of oBuilderRunPanel "Write test stubs" ("Writing the stubs of the " + String(iTop) + " riskiest methods...") sFolder
+        Set phoRunPanel of oBuilder to oBuilderRunPanel
         Send Cursor_Wait of Cursor_Control
         Get SaveRun of oBuilder Analysis (TopWanted(Self)) True sFolder True (&asLog) to bOk
         If (bOk) Begin
+            Send ShowRunProgress of oBuilderRunPanel 0 1000 ("Writing " + CS_BuilderAgentsFile)
             Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sFolder (ExistingTestProgram(oBuilder, Analysis)) (&asLog) to bOk
         End
+        Set phoRunPanel of oBuilder to 0
+        Send Stop_StatusPanel of oBuilderRunPanel
         Send Cursor_Ready of Cursor_Control
         Set Value of oOutput_fm to sFolder
         If (bOk) Begin
             Set psStubsWritten to sFolder
         End
-        Send FTInfoBox (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder) "Write test stubs"
+        // A window to resize: a run for every method writes a line for each of hundreds of files
+        Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + sFolder)
     End_Procedure
 
     // Yes, when DFUnit - missing from the workspace as iState says (DFUnitState) - is to be installed now. sIntro
@@ -450,7 +459,7 @@ Object oTestBuilder is a cRDCView
     Procedure RunTests
         tBuilderResult Analysis
         tBuilderTestFailure[] aFailures aBefore
-        String[] asLog asResults
+        String[] asLog asResults asWaiting
         String sSws sProgram sResults sExe
         Integer iTests iKnown iTestsBefore
         Boolean bOk
@@ -494,6 +503,13 @@ Object oTestBuilder is a cRDCView
                 Get ResultLines of oBuilder iTests aFailures Analysis.WS.sHome to asResults
                 If (SizeOfArray(asResults) = 0) Begin
                     Move "The test program ran, but has no tests yet." to asLog[SizeOfArray(asLog)]
+                End
+                // Stubs Write test stubs wrote are not run until they are copied in: a clean run says nothing of them
+                Get WaitingStubFiles of oBuilder Analysis.WS.sHome Analysis.asFiles to asWaiting
+                If (SizeOfArray(asWaiting) > 0) Begin
+                    Move ("    ! " + String(SizeOfArray(asWaiting)) + If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + " in " + StubFolder(oBuilder, Analysis.WS.sHome) + ;
+                        If((SizeOfArray(asWaiting) = 1), " is", " are") + " not in the test program, so " + If((SizeOfArray(asWaiting) = 1), "it", "they") + " did not run. Copy those you want into " + ;
+                        Left(sProgram, RightPos("\", sProgram)) + " and Use each in " + CS_BuilderTestRoot + ".") to asResults[SizeOfArray(asResults)]
                 End
             End
         End

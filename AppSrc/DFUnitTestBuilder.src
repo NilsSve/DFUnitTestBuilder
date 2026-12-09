@@ -38,6 +38,8 @@ End_Object
 Use oEditContextMenu.pkg
 // The window that shows while Run tests compiles and runs the test program (oTestBuilder.vw)
 Use BuilderRunPanel.pkg
+// The window that shows what Write test stubs wrote - one to resize (oTestBuilder.vw)
+Use BuilderResultDialog.dg
 
 Object oMain is a Panel
     Set Label to (psProduct(ghoApplication))

@@ -1,0 +1,59 @@
+// BuilderResultDialog.dg - the window that shows what Write test stubs wrote: a line per file, and the folder.
+//
+// It can be long - a line per stub file, and a run for every method worth a test writes hundreds - so it is a
+// window to resize, with the text in a read-only edit that scrolls, not a message box: FTInfoBox's box has a fixed
+// size, as Windows' own message box has. Esc and OK close it. ShowBuilderResult fills it and pops it up.
+Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
+Use cTextEdit.pkg
+Use cRDCButton.pkg
+Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
+
+Object oBuilderResultDialog is a cRDCModalPanel
+    Set Label to "Write test stubs"
+    Set Size to 230 460
+    Set piMinSize to 120 240
+    Set Location to 2 2
+    Set Locate_Mode to Center_On_Panel
+    Set Border_Style to Border_Thick
+
+    Object oResult_edt is a cTextEdit
+        Set Size to 192 448
+        Set Location to 6 6
+        Set Read_Only_State to True
+        Set Typeface to "Consolas"
+        Set FontPointHeight to 9
+        Set peAnchors to anAll
+    End_Object
+
+    Object oOK_btn is a cRDCButton
+        Set Label to "OK"
+        Set Size to 14 50
+        Set Location to 202 404
+        Set Default_State to True
+        Set peAnchors to anBottomRight
+
+        Procedure OnClick
+            Send Close_Panel
+        End_Procedure
+    End_Object
+
+    On_Key Key_Escape Send Close_Panel
+
+    // In the dark theme the title bar is dark too - once the window exists.
+    Procedure Page Integer iPageObject
+        Forward Send Page iPageObject
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+    End_Procedure
+
+    // The window, titled sTitle, with sText in it - lines joined with CR LF - until OK or Esc.
+    Procedure ShowBuilderResult String sTitle String sText
+        Set Label to sTitle
+        Set Value of oResult_edt to sText
+        Send Popup
+    End_Procedure
+End_Object

@@ -962,6 +962,38 @@ Class cTestBuilder is a cObject
         Function_Return (vFolderFormat(sHome) + CS_BuilderFolder + "\")
     End_Function
 
+    // The stub files (<name>-Tests.pkg) of asStubs - file names - that the workspace's sources asFiles (full paths)
+    // do not have: Write test stubs wrote them beside the report, and they are not in the test program yet, so Run
+    // tests does not run them. Any case; in the order of asStubs. Pure.
+    Function StubsNotCopied String[] asStubs String[] asFiles Returns String[]
+        String[] asNames asOut
+        Integer iItem
+
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            Move (Lowercase(Right(asFiles[iItem], (Length(asFiles[iItem]) - RightPos("\", asFiles[iItem]))))) to asNames[iItem]
+        Loop
+        For iItem from 0 to (SizeOfArray(asStubs) - 1)
+            If (Lowercase(Right(asStubs[iItem], 10)) = "-tests.pkg" and SearchArray(Lowercase(asStubs[iItem]), asNames) = -1) Begin
+                Move asStubs[iItem] to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // The stub files in the builder's folder of the workspace at sHome (StubFolder) that its sources asFiles do not
+    // have (StubsNotCopied). Pure, but for the folder listing.
+    Function WaitingStubFiles String sHome String[] asFiles Returns String[]
+        tRFSearchResult[] aFound
+        String[] asStubs
+        Integer iItem
+
+        Move (rfFileSearch((StubFolder(Self, sHome) + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[iItem].sFilename to asStubs[iItem]
+        Loop
+        Function_Return (StubsNotCopied(Self, asStubs, asFiles))
+    End_Function
+
     // The last run's files in sFolder - the report and the stub files (*.pkg) - moved to the Recycle Bin (or deleted,
     // pbRecycle False), so a new run leaves no stub of a method that has a test by now. Only for the builder's own
     // folder: a folder the user named may hold files of its own. Returns how many went; asLog says so, and names a
@@ -1019,7 +1051,7 @@ Class cTestBuilder is a cObject
         tCoverageMethod[] aFileMethods aNone
         String[] asDone asExisting asOut asUsed
         String sShown sFixture sStubFile sNote sWritten
-        Handle hoCoverage
+        Handle hoCoverage hoPanel
         Integer iItem iInner iWritten iSuffix iPos
         Boolean bOk
         DateTime dtNow
@@ -1043,8 +1075,13 @@ Class cTestBuilder is a cObject
             Move (Lowercase(Mid(Analysis.asFiles[iItem], Length(Analysis.asFiles[iItem]), (iPos + 1)))) to asExisting[SizeOfArray(asExisting)]
         Loop
 
+        Get phoRunPanel to hoPanel
         Move 0 to iWritten
         For iItem from 0 to (iTop - 1)
+            // the run panel, when there is one: the stubs are most of the bar, after the report (200)
+            If (hoPanel <> 0 and Mod(iItem, 10) = 0) Begin
+                Send ShowRunProgress of hoPanel 0 (200 + ((iItem * 800) / iTop)) ("Writing the stub of method " + String(iItem + 1) + " of " + String(iTop))
+            End
             If (SearchArray(Analysis.aRisk[iItem].sFile, asDone) = -1) Begin
                 Move Analysis.aRisk[iItem].sFile to asDone[SizeOfArray(asDone)]
                 Move aNone to aFileMethods
@@ -1090,7 +1127,9 @@ Class cTestBuilder is a cObject
         String[] asReport
         Integer iStubs
         Boolean bOk
+        Handle hoPanel
 
+        Get phoRunPanel to hoPanel
         Move (vFolderFormat(sFolder)) to sFolder
         Move (rfDirectoryCreateEx(sFolder, False)) to bOk
         If (bOk = False) Begin
@@ -1098,7 +1137,13 @@ Class cTestBuilder is a cObject
             Function_Return False
         End
         If (bClearFirst) Begin
+            If (hoPanel <> 0) Begin
+                Send ShowRunProgress of hoPanel 0 0 "Moving the last run's files to the Recycle Bin"
+            End
             Get ClearRunFolder sFolder (&asLog) to iStubs
+        End
+        If (hoPanel <> 0) Begin
+            Send ShowRunProgress of hoPanel 0 100 ("Writing the report, " + CS_BuilderReportFile)
         End
         Get ReportLines Analysis iTop to asReport
         Get WriteLines (sFolder + CS_BuilderReportFile) asReport to bOk

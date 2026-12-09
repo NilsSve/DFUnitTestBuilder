@@ -113,6 +113,22 @@
         End_Procedure
 
         {Published = True}
+        Procedure TestBuilder_StubsNotCopied
+            String[] asStubs asFiles asWaiting
+            Move "cOrder-Tests.pkg" to asStubs[0]
+            Move "cTax-Tests.pkg" to asStubs[1]
+            Move "Notes.pkg" to asStubs[2]
+            Move "C:\WS\AppSrc\cOrder.pkg" to asFiles[0]
+            Move "C:\WS\UnitTests\CORDER-TESTS.PKG" to asFiles[1]
+            Get StubsNotCopied of oBuilder asStubs asFiles to asWaiting
+            Send AssertIAreEqual 1 (SizeOfArray(asWaiting)) "one stub not copied in"
+            Send AssertSAreEqual "cTax-Tests.pkg" asWaiting[0] "the one the test folder lacks; any case; not a non-stub"
+            Move (ResizeArray(asFiles, 0)) to asFiles
+            Get StubsNotCopied of oBuilder asStubs asFiles to asWaiting
+            Send AssertIAreEqual 2 (SizeOfArray(asWaiting)) "no sources: both stubs wait"
+        End_Procedure
+
+        {Published = True}
         Procedure TestBuilder_MissingWorkspace
             tBuilderWorkspace WS
             Get ReadWorkspace of oBuilder (_Root(Self) + "NoSuch\NoSuch.sws") to WS
