@@ -102,7 +102,7 @@ Struct tBuilderResult
     tCoverageMethod[] aRisk            // the methods worth a test that no test calls, riskiest first
     tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first
     Integer           iTestFiles       // test files skipped
-    Integer           iGenerated       // generated files skipped: the Studio's COM proxy classes (IsGeneratedFile)
+    Integer           iGenerated       // generated files skipped: COM proxy classes, DUF database updates (IsGeneratedFile)
     Integer           iLogic           // methods worth a test
     Integer           iLogicCalled     // ...that a test calls
     Integer           iUI              // methods in views, dialogs and programs
@@ -372,12 +372,18 @@ Class cTestBuilder is a cObject
 
     // ---- The analysis ------------------------------------------------------------------------------------------
 
-    // True when the file's lines asCode were generated, not written: the COM proxy classes the Studio writes when it
-    // imports a type library. Each method only passes a call on to the COM object - nothing to unit test - and one
-    // file can hold thousands. DFSourceReader's srIsCOMProxyFile tells it: the first line is the Studio's comment
-    // "// DataFlex COM proxy classes generated from ..." - DFRefactor's rule. Pure.
+    // True when the file's lines asCode were generated, not written - nothing to unit test:
+    // - the COM proxy classes the Studio writes when it imports a type library: each method only passes a call on
+    //   to the COM object, and one file can hold thousands. DFSourceReader's srIsCOMProxyFile: the first line is
+    //   the Studio's comment "// DataFlex COM proxy classes generated from ..." - DFRefactor's rule;
+    // - the database updates the DUF Update Code Generator writes: one long OnUpdate per database version, run
+    //   once by DUF. srIsDUFUpdateFile: one of the first three lines is "// Created by: 'DUF Update Code Generator'".
+    // Pure.
     Function IsGeneratedFile String[] ByRef asCode Returns Boolean
-        Function_Return (srIsCOMProxyFile(&asCode))
+        If (srIsCOMProxyFile(&asCode)) Begin
+            Function_Return True
+        End
+        Function_Return (srIsDUFUpdateFile(&asCode))
     End_Function
 
     // The methods whose stub is not filled in yet, lowercase, sorted: X when the procedure Test_X of a stub file
@@ -858,7 +864,7 @@ Class cTestBuilder is a cObject
         Move ("  Not worth a test on their own (no decision, at most two lines): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
         Move ("  Source files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files among them skipped: " + String(Analysis.iTestFiles)) to asOut[SizeOfArray(asOut)]
         If (Analysis.iGenerated > 0) Begin
-            Move ("  Generated files skipped (the Studio's COM proxy classes - nothing to unit test): " + String(Analysis.iGenerated)) to asOut[SizeOfArray(asOut)]
+            Move ("  Generated files skipped (the Studio's COM proxy classes, DUF's database updates - nothing to unit test): " + String(Analysis.iGenerated)) to asOut[SizeOfArray(asOut)]
         End
         Function_Return asOut
     End_Function

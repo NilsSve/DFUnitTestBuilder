@@ -202,7 +202,7 @@
         {Published = True}
         Procedure TestBuilder_ProjectFolders
             String sRoot
-            String[] asLines asFolders
+            String[] asLines asFolders asDufLines
             tBuilderWorkspace WS
             tBuilderResult Analysis
             Boolean bOk bGenerated
@@ -262,6 +262,24 @@
             Move "Move '// DataFlex COM proxy classes generated from' to sMarker" to asLines[0]
             Get IsGeneratedFile of oBuilder (&asLines) to bGenerated
             Send AssertFalse bGenerated "not in code"
+
+            // A database update the DUF Update Code Generator wrote: skipped, and counted
+            Move "//  ***  The Database Update Framework (DUF) ***" to asDufLines[0]
+            Move "// Created by: 'DUF Update Code Generator'. Created: 2023-12-22 15:21:17,821" to asDufLines[1]
+            Move "Use cDbUpdateVersion.pkg" to asDufLines[2]
+            Move "Object oDbUpdateVersion1 is a cDbUpdateVersion" to asDufLines[3]
+            Move "    Procedure OnUpdate" to asDufLines[4]
+            Move "        If (bOK) Begin" to asDufLines[5]
+            Move "            Send CreateTables" to asDufLines[6]
+            Move "        End" to asDufLines[7]
+            Move "    End_Procedure" to asDufLines[8]
+            Move "End_Object" to asDufLines[9]
+            Get IsGeneratedFile of oBuilder (&asDufLines) to bGenerated
+            Send Assert bGenerated "DUF's line, second"
+            Send _WriteFile (sRoot + "AppSrc\DUF_Shop1_0.pkg") asDufLines
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "none of the DUF file's methods"
+            Send AssertIAreEqual 2 Analysis.iGenerated "counted with the COM proxy file"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
