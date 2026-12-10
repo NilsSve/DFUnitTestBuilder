@@ -46,7 +46,7 @@ Object oMain is a Panel
     Set Location to 4 3
     Set Size to 380 620
 //    Set Locate_Mode to Center_On_Screen
-    Set Icon to "UnitTesting.ico"
+    Set Icon to "UnitTestBuilder.ico"
 
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject
@@ -209,7 +209,7 @@ Object oMain is a Panel
     // Setting the icon here as well puts it in the Windows taskbar.
     Procedure End_Construct_Object
         Forward Send End_Construct_Object
-        Set Icon to "UnitTesting.ico"
+        Set Icon to "UnitTestBuilder.ico"
     End_Procedure
 
 End_Object

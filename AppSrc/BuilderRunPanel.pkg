@@ -75,8 +75,14 @@ Object oBuilderRunPanel is a cProcessStatusPanel
         If (iPerMille < 0) Begin
             Move (Mod((iWaitedMs / 20), 1000)) to iPerMille
         End
-        Set piPosition of oRunBar to iPerMille
-        Set Label of oTimeTxt to sTime
+        // Only what changed: setting a TextBox's label, even to the same text, erases it and paints it again - five
+        // times a second, a flash in the dark theme (Nils 2026-12-10). The time text changes once a second.
+        If (piPosition(oRunBar) <> iPerMille) Begin
+            Set piPosition of oRunBar to iPerMille
+        End
+        If (Label(oTimeTxt) <> sTime) Begin
+            Set Label of oTimeTxt to sTime
+        End
         Send ProcessEvents
     End_Procedure
 

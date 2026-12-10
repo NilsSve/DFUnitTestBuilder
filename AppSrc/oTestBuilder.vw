@@ -34,7 +34,7 @@ Object oTestBuilder is a cRDCView
     Set Border_Style to Border_Thick
     Set Maximize_Icon to True
     Set pbAutoActivate to True
-    Set Icon to "UnitTesting.ico"
+    Set Icon to "UnitTestBuilder.ico"
 
     // The last analysis, and the .sws it was made of ("" = none yet)
     Property tBuilderResult pResult
