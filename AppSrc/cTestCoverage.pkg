@@ -459,8 +459,8 @@ Class cTestCoverage is a cObject
     Function TestStub tCoverageMethod MethodInfo Returns String[]
         String[] asOut asSplit asWord asType asParam
         Boolean[] abByRef
-        String sReturns sLowReturns sType sResult sArgs sLine sTodoArgs
-        Boolean bFunction bSet bGlobal bByRef bParsed bObject bCreate
+        String sReturns sLowReturns sType sResult sArgs sLine sTodoArgs sForClass
+        Boolean bFunction bSet bGlobal bByRef bParsed bObject bCreate bDesktop
         Integer iItem iWords iParams
 
         // the declaration's words
@@ -479,6 +479,12 @@ Class cTestCoverage is a cObject
                 Move True to bSet
                 Move 3 to iItem
             End
+        End
+        // "Procedure [Set] Foo for cSomeClass ...": the method is added to that class - its parameters follow
+        Move "" to sForClass
+        If ((iItem + 1) < iWords and Lowercase(asWord[iItem]) = "for") Begin
+            Move asWord[iItem + 1] to sForClass
+            Move (iItem + 2) to iItem
         End
         // the parameters: Type [ByRef] Name ... [Returns Type]
         Move False to bGlobal
@@ -526,7 +532,9 @@ Class cTestCoverage is a cObject
         End
 
         Move (bGlobal = False) to bObject
-        Move (bObject and MethodInfo.sClass <> "") to bCreate
+        // "for cDesktop": every object has it - the test sends it to Desktop, never creates one
+        Move (Lowercase(sForClass) = "cdesktop" or Lowercase(sForClass) = "desktop") to bDesktop
+        Move (bObject and bDesktop = False and (MethodInfo.sClass <> "" or sForClass <> "")) to bCreate
         Move "    { Published = True }" to asOut[SizeOfArray(asOut)]
         Move ("    Procedure Test_" + MethodInfo.sName) to asOut[SizeOfArray(asOut)]
         If (bObject) Begin
@@ -554,7 +562,10 @@ Class cTestCoverage is a cObject
         Move "        Procedure_Return" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         If (bCreate) Begin
-            Move ("        Get Create (RefClass(" + MethodInfo.sClass + ")) to hoSubject") to asOut[SizeOfArray(asOut)]
+            Move ("        Get Create (RefClass(" + If((sForClass <> ""), sForClass, MethodInfo.sClass) + ")) to hoSubject") to asOut[SizeOfArray(asOut)]
+        End
+        Else If (bDesktop) Begin
+            Move "        Move Desktop to hoSubject" to asOut[SizeOfArray(asOut)]
         End
         Else If (bObject) Begin
             // Until the developer points hoSubject at the object, the test fails with the TODO: a message sent to

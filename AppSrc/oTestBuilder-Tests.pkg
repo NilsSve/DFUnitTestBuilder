@@ -541,6 +541,44 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // AGENTS.md lists every stub with a TODO left, not as many as 'Stubs to write:' shows
+        {Published = True}
+        Procedure TestBuilder_StubbedRisk
+            tBuilderResult Analysis
+            tCoverageMethod[] aRisk
+            String[] asLines
+            String sRoot sFolder
+            Integer iTop iRisk
+            Boolean bOk
+
+            Move (_Root(Self) + "StubbedRisk\") to sRoot
+            Get _AnalyzedShop sRoot to Analysis
+            Move (SizeOfArray(Analysis.aRisk)) to iRisk
+            Send Assert (iRisk >= 2) "Total and Recalc have no test"
+            Move (sRoot + "Stubs\") to sFolder
+            Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+            Move 1 to iTop
+            Get StubbedRisk of oBuilder Analysis sFolder (&iTop) to aRisk
+            Send AssertIAreEqual iRisk (SizeOfArray(aRisk)) "no stub: the list as it was"
+            Send AssertIAreEqual 1 iTop "and the count chosen"
+
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
+            Move "    Procedure Test_Total" to asLines[1]
+            Move "        Send AssertIAreEqual 6 (Total(oOrder, 3))" to asLines[2]
+            Move "    End_Procedure" to asLines[3]
+            Move "    Procedure Test_Recalc" to asLines[4]
+            Move '        Send Assert False "Recalc: TODO - check what it changed"' to asLines[5]
+            Move "    End_Procedure" to asLines[6]
+            Move "End_Object" to asLines[7]
+            Send _WriteFile (sFolder + "oOrder-Tests.pkg") asLines
+            Move 20 to iTop
+            Get StubbedRisk of oBuilder Analysis sFolder (&iTop) to aRisk
+            Send AssertIAreEqual 1 (SizeOfArray(aRisk)) "only the stub with a TODO left"
+            Send AssertSAreEqual "recalc" (Lowercase(aRisk[0].sName))
+            Send AssertIAreEqual 1 iTop "all of them, whatever was chosen"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_FillPromptAndClaude
             String sPrompt
@@ -851,11 +889,14 @@
             Move "    Procedure Test_Tax" to asLines[12]
             Move "    End_Procedure" to asLines[13]
             Move "End_Object" to asLines[14]
+            // an object inside the fixture - a fake - before the test: the test is still the fixture's
             Move "Object oStub_Tests is a cTestFixture" to asLines[15]
-            Move "    Procedure Test_Open" to asLines[16]
-            Move '        Send Assert False "Open: TODO - check what it changed"' to asLines[17]
-            Move "    End_Procedure" to asLines[18]
-            Move "End_Object" to asLines[19]
+            Move "    Object oFakeEditor is a cObject" to asLines[16]
+            Move "    End_Object" to asLines[17]
+            Move "    Procedure Test_Open" to asLines[18]
+            Move '        Send Assert False "Open: TODO - check what it changed"' to asLines[19]
+            Move "    End_Procedure" to asLines[20]
+            Move "End_Object" to asLines[21]
             Send _WriteFile (sRoot + "oOrder-Tests.pkg") asLines
             Move (sRoot + "oOrder-Tests.pkg") to asFiles[0]
 
@@ -1224,6 +1265,29 @@
             Send Assert (sAll contains (Character(10) + "        Procedure Test_Recalc")) "the stub's code at the fixture's indent"
             Send Assert (sAll contains "        Procedure Test_Total2") "renamed, indented"
             Send AssertSAreEqual "    End_Object" asOut[SizeOfArray(asOut) - 1] "the fixture's End_Object, not the inner one's"
+            Send Assert (Pos("Procedure Test_Recalc", sAll) > Pos("        End_Procedure", sAll)) "merged after the test file's own test, not after the inner object"
+
+            // a stub with a class of its own and a Setup: in whole, as a fixture of its own after the test file's
+            Move (ResizeArray(asStub, 0)) to asStub
+            Move "Use cOrder.pkg" to asStub[0]
+            Move "Use cTax.pkg" to asStub[1]
+            Move "Class _cTestOrder is a cObject" to asStub[2]
+            Move "End_Class" to asStub[3]
+            Move "Object oOrder_Tests is a cTestFixture" to asStub[4]
+            Move "    Procedure Setup" to asStub[5]
+            Move "    End_Procedure" to asStub[6]
+            Move "    Procedure Test_Total" to asStub[7]
+            Move "    End_Procedure" to asStub[8]
+            Move "End_Object" to asStub[9]
+            Get MergedTestLines of oBuilder asTarget asStub to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send Assert (sAll contains ("    End_Object" + Character(10) + Character(10) + "    Class _cTestOrder is a cObject")) "the class after the test file's fixture"
+            Send Assert (sAll contains "    Object oOrder_Tests2 is a cTestFixture") "its own fixture, the name numbered"
+            Send Assert (sAll contains (Character(10) + "        Procedure Setup")) "its Setup in its own fixture"
+            Send Assert (sAll contains (Character(10) + "        Procedure Test_Total" + Character(10))) "its own scope: not numbered"
+            Send AssertSAreEqual "    End_Object" asOut[SizeOfArray(asOut) - 1] "its End_Object last"
+            Send AssertSAreEqual "    Use cTax.pkg" asOut[1] "its other Use above"
+            Send AssertIAreEqual 15 (Length(sAll) - Length(Replaces("Procedure Setup", sAll, ""))) "its code once"
         End_Procedure
 
         // The root fixture's Use line of a file: renamed, its folder taken off, or taken out
@@ -1271,6 +1335,60 @@
         End_Procedure
 
         // Kept tests on disk: the tests the workspace had moved in and back; filled-in stubs moved up and merged
+        // What '4. Run tests' runs, in the overview: every test in the test program - the kept test files, and the
+        // stub files waiting in Stubs with how many stubs are not filled in yet
+        {Published = True}
+        Procedure TestBuilder_RunTestsLine
+            String sRoot sLine
+            String[] asLines
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            Boolean bOk
+
+            Move (_Root(Self) + "RunLine\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+            Get RunTestsLine of oBuilder Analysis to sLine
+            Send AssertSAreEqual "" sLine "no test program: nothing to say"
+
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Object oTestApplication is a cDFUnitTestApplication" to asLines[0]
+            Move "End_Object" to asLines[1]
+            Send _WriteFile (sRoot + "AppSrc\UnitTests.src") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+            Get RunTestsLine of oBuilder Analysis to sLine
+            Send Assert (sLine contains "until you copy them in") "not kept: copied in by hand"
+
+            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc", "DFUnitTests", "DFUnitTests/Stubs" ] } }' to asLines[0]
+            Move (ResizeArray(asLines, 1)) to asLines
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
+            Move "    Procedure Test_Total" to asLines[1]
+            Move "    End_Procedure" to asLines[2]
+            Move "End_Object" to asLines[3]
+            Send _WriteFile (sRoot + "DFUnitTests\oOrder-Tests.pkg") asLines
+            Move "Object oTax_Tests is a cTestFixture" to asLines[0]
+            Move "    Procedure Test_Tax" to asLines[1]
+            Move '        Send Skip "Tax: TODO - not filled in yet"' to asLines[2]
+            Move "    End_Procedure" to asLines[3]
+            Move "    Procedure Test_Rate" to asLines[4]
+            Move '        Send Skip "Rate: TODO - not filled in yet"' to asLines[5]
+            Move "    End_Procedure" to asLines[6]
+            Move "End_Object" to asLines[7]
+            Send _WriteFile (sRoot + "DFUnitTests\Stubs\oTax-Tests.pkg") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+            Get RunTestsLine of oBuilder Analysis to sLine
+            Send Assert (sLine contains "1 test file in DFUnitTests, and 1 stub file in DFUnitTests\Stubs (2 stubs not filled in yet)") sLine
+            Send Assert (sLine contains "whatever 'Stubs to write:' says") "not the combo's choice"
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_MoveAndPromote
             String sRoot sKept
@@ -1407,6 +1525,24 @@
             Send AssertFalse (vFilePathExists(sKept + "Stubs\oOrder-MoreTests.pkg")) "no second stub for a stub not filled in"
             Move (rfReadEncodedFileAsStringArray(sKept + "Stubs\oOrder-Tests.pkg")) to asRead
             Send AssertSAreEqual sFirst (StrJoinFromArray(asRead, Character(10))) "the kept file as it was"
+            Move (rfReadEncodedFileAsStringArray(sKept + "StubsWritten.txt")) to asRead
+            Send AssertIAreEqual 4 (SizeOfArray(asRead)) "the record: two comment lines, the two methods - once"
+
+            // filled in, not run since: the coverage file does not name the methods, but they get no second stub
+            Move (Replaces("TODO", sFirst, "done")) to sFirst
+            Move (StrSplitToArray(sFirst, Character(10))) to asLines
+            Send _WriteFile (sKept + "Stubs\oOrder-Tests.pkg") asLines
+            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) False (&asLog) to bOk
+            Send AssertFalse (vFilePathExists(sKept + "Stubs\oOrder-MoreTests.pkg")) "no second stub for a test filled in, not run since"
+            Send Assert (StrJoinFromArray(asLog, " ") contains "have a test already, not run since") "the log says why"
+
+            // the stub deleted, as not worth a test: not written again
+            Move (rfDeleteFile(sKept + "Stubs\oOrder-Tests.pkg")) to bOk
+            Move (ResizeArray(asLog, 0)) to asLog
+            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) False (&asLog) to bOk
+            Send AssertFalse (vFilePathExists(sKept + "Stubs\oOrder-Tests.pkg")) "a stub deleted is not written again"
+            Send Assert (StrJoinFromArray(asLog, " ") contains "had a stub that was deleted") "the log says why"
+            Send _WriteFile (sKept + "Stubs\oOrder-Tests.pkg") asLines
             Set psKeptTestsFolder of oBuilder to ""
 
             // the .sws gets both folders; the root fixture a Use line - once

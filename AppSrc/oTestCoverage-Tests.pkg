@@ -320,6 +320,25 @@
             Get TestStub of oCoverage MethodInfo to asStub
             Move (StrJoinFromArray(asStub, Character(10))) to sAll
             Send Assert (sAll contains "Set Label of hoSubject to sLabel") "a Procedure Set"
+
+            // "for cSomeClass": the method is added to that class, and its parameters follow it
+            Move "Procedure Set ActionText for cCJStatusBar String sText" to MethodInfo.sDecl
+            Move "ActionText" to MethodInfo.sName
+            Move "cUnitCommandBar" to MethodInfo.sClass
+            Get TestStub of oCoverage MethodInfo to asStub
+            Move (StrJoinFromArray(asStub, Character(10))) to sAll
+            Send Assert (sAll contains "Get Create (RefClass(cCJStatusBar)) to hoSubject") "the class it is added to"
+            Send Assert (sAll contains "Set ActionText of hoSubject to sText") "a Procedure Set, its parameter read"
+            Send Assert (not(sAll contains "could not be read")) "the parameters read"
+
+            Move "Procedure Error_Report for cDesktop Integer iErrNum String sErrMsg" to MethodInfo.sDecl
+            Move "Error_Report" to MethodInfo.sName
+            Move "" to MethodInfo.sClass
+            Get TestStub of oCoverage MethodInfo to asStub
+            Move (StrJoinFromArray(asStub, Character(10))) to sAll
+            Send Assert (sAll contains "Move Desktop to hoSubject") "sent to Desktop"
+            Send Assert (not(sAll contains "RefClass(cDesktop)")) "no desktop created"
+            Send Assert (sAll contains "Send Error_Report of hoSubject iErrNum sErrMsg") "the parameters read"
         End_Procedure
 
 
