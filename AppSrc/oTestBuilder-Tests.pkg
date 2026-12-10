@@ -108,8 +108,10 @@
 
         {Published = True}
         Procedure TestBuilder_StubFolder
-            Send AssertSAreEqual "C:\WS\DFUnitTestBuilder\" (StubFolder(oBuilder, "C:\WS"))
-            Send AssertSAreEqual "C:\WS\DFUnitTestBuilder\" (StubFolder(oBuilder, "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\" (StubFolder(oBuilder, "C:\WS"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\" (StubFolder(oBuilder, "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\Stubs\" (NewStubsFolder(oBuilder, "C:\WS"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\" (KeptTestsFolder(oBuilder, "C:\WS")) "the tests live with the report"
         End_Procedure
 
         {Published = True}
@@ -800,6 +802,32 @@
             Send AssertSAreEqual "B" (XmlAttribute(oBuilder, '<testcase classname="A" name="B">', "name")) "name, not classname"
         End_Procedure
 
+        // A skipped test (DFUnit 0.1.4 Skip) is a stub not filled in yet: neither passed nor failed
+        {Published = True}
+        Procedure TestBuilder_TestResultLinesSkipped
+            tBuilderTestFailure[] aFailures
+            String[] asLines
+            String sXml
+            Integer iTests
+            Move ('<testsuites><testsuite name="oOrder_Tests" tests="3" failures="1" errors="0" skipped="1" time="0">' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Total" assertions="1" time="0"></testcase>' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Tax" assertions="0" time="0"><skipped message="Tax: TODO - not filled in yet"/></testcase>' + ;
+                '<testcase classname="oOrder_Tests" name="Test_Open" assertions="1" time="0"><failure message="no" type="AssertionFailure">x</failure></testcase>' + ;
+                '</testsuite></testsuites>') to sXml
+            Get TestFailures of oBuilder sXml (&iTests) to aFailures
+            Send AssertIAreEqual 3 iTests
+            Send AssertIAreEqual 2 (SizeOfArray(aFailures)) "the skipped one, and the failed one"
+            Send Assert (aFailures[0].bSkipped and aFailures[0].bStub) "skipped: a stub"
+            Send AssertIAreEqual 0 (KnownBugCount(oBuilder, aFailures) + SizeOfArray(aFailures) - UnfilledStubCount(oBuilder, aFailures) - 1) "one to check"
+            Get TestResultLines of oBuilder sXml to asLines
+            Send AssertIAreEqual 3 (SizeOfArray(asLines))
+            Send AssertSAreEqual "Tests run: 3, passed: 1, failed: 1, skipped: 1." asLines[0]
+            Send AssertSAreEqual "    FAILED  oOrder_Tests / Test_Open: no" asLines[1]
+            Send AssertSAreEqual "    + 1 stub not filled in yet: it is skipped until the TODOs are filled in - step 3." asLines[2]
+            Get TestResultLines of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="m"/></testcase></testsuites>' to asLines
+            Send AssertSAreEqual "Tests run: 1, passed: 0, failed: 0, skipped: 1 - no test failed." asLines[0]
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_LocateFailures
             tBuilderTestFailure[] aFailures
@@ -1121,6 +1149,206 @@
             Send AssertSAreEqual "corder.pkg" asSources[0]
         End_Procedure
 
+        // Test files by their name: oX-Tests.pkg, oX-MoreTests2.pkg - any case; not another .pkg
+        {Published = True}
+        Procedure TestBuilder_IsTestFileName
+            Send Assert (IsTestFileName(oBuilder, "C:\WS\AppSrc\oOrder-Tests.pkg"))
+            Send Assert (IsTestFileName(oBuilder, "oOrder-MoreTests2.PKG")) "a numbered More file, any case"
+            Send AssertFalse (IsTestFileName(oBuilder, "C:\WS\Tests\cOrder.pkg")) "a folder named Tests does not count"
+            Send AssertFalse (IsTestFileName(oBuilder, "oOrder-Tests.vw")) "not a package"
+        End_Procedure
+
+        // A filled-in stub's name among the tests: without More and the number
+        {Published = True}
+        Procedure TestBuilder_PromotedName
+            Send AssertSAreEqual "oOrder-Tests.pkg" (PromotedName(oBuilder, "oOrder-Tests.pkg")) "already its name"
+            Send AssertSAreEqual "oOrder-Tests.pkg" (PromotedName(oBuilder, "oOrder-MoreTests.pkg"))
+            Send AssertSAreEqual "oOrder-Tests.pkg" (PromotedName(oBuilder, "oOrder-MoreTests2.pkg"))
+            Send AssertSAreEqual "oOrder-Tests.pkg" (PromotedName(oBuilder, "oOrder-Tests3.pkg")) "two sources of one name"
+        End_Procedure
+
+        // A stub merged into a test file: its tests before the End_Object, a name taken numbered, its Use added once
+        {Published = True}
+        Procedure TestBuilder_MergedTestLines
+            String[] asTarget asStub asOut asEmpty
+            String sAll
+            Move "// The order tests" to asTarget[0]
+            Move "Use cOrder.pkg" to asTarget[1]
+            Move "" to asTarget[2]
+            Move "Object oOrder_Tests is a cTestFixture" to asTarget[3]
+            Move "    { Published = True }" to asTarget[4]
+            Move "    Procedure Test_Total" to asTarget[5]
+            Move "    End_Procedure" to asTarget[6]
+            Move "" to asTarget[7]
+            Move "End_Object" to asTarget[8]
+            Move "// Unit test stubs" to asStub[0]
+            Move "Use cOrder.pkg" to asStub[1]
+            Move "Use cTax.pkg" to asStub[2]
+            Move "" to asStub[3]
+            Move "Object oOrder_MoreTests is a cTestFixture" to asStub[4]
+            Move "" to asStub[5]
+            Move "    { Published = True }" to asStub[6]
+            Move "    Procedure Test_Total" to asStub[7]
+            Move "        Send AssertIAreEqual 3 3" to asStub[8]
+            Move "    End_Procedure" to asStub[9]
+            Move "" to asStub[10]
+            Move "    { Published = True }" to asStub[11]
+            Move "    Procedure Test_Recalc" to asStub[12]
+            Move "    End_Procedure" to asStub[13]
+            Move "" to asStub[14]
+            Move "End_Object" to asStub[15]
+            Get MergedTestLines of oBuilder asTarget asStub to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send AssertSAreEqual "Use cTax.pkg" asOut[2] "the stub's other Use, after the test file's"
+            Send AssertSAreEqual "Object oOrder_Tests is a cTestFixture" asOut[4] "the test file's own object"
+            Send Assert (sAll contains "    Procedure Test_Total2") "a name the test file has, numbered"
+            Send Assert (sAll contains "    Procedure Test_Recalc") "a new name as it is"
+            Send AssertSAreEqual "End_Object" asOut[SizeOfArray(asOut) - 1] "the test file's End_Object last"
+            Send AssertSAreEqual "" asOut[SizeOfArray(asOut) - 2] "a blank line before it"
+            Send AssertFalse (sAll contains "oOrder_MoreTests") "not the stub's object"
+            Send AssertSAreEqual "" asOut[3] "Use cOrder.pkg not twice: the blank line next"
+            Get MergedTestLines of oBuilder asTarget asEmpty to asOut
+            Send AssertIAreEqual 0 (SizeOfArray(asOut)) "no fixture in the stub: nothing"
+
+            // a test file the root fixture Uses inside its object: its fixture indented, an object inside it
+            Move (ResizeArray(asTarget, 0)) to asTarget
+            Move "    Object oOrder_Tests is a cTestFixture" to asTarget[0]
+            Move "        Object oData is a cObject" to asTarget[1]
+            Move "        End_Object" to asTarget[2]
+            Move "        Procedure Test_Total" to asTarget[3]
+            Move "        End_Procedure" to asTarget[4]
+            Move "    End_Object" to asTarget[5]
+            Get MergedTestLines of oBuilder asTarget asStub to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send AssertSAreEqual "    Use cOrder.pkg" asOut[0] "its Uses at the fixture's indent, above it"
+            Send Assert (sAll contains (Character(10) + "        Procedure Test_Recalc")) "the stub's code at the fixture's indent"
+            Send Assert (sAll contains "        Procedure Test_Total2") "renamed, indented"
+            Send AssertSAreEqual "    End_Object" asOut[SizeOfArray(asOut) - 1] "the fixture's End_Object, not the inner one's"
+        End_Procedure
+
+        // The root fixture's Use line of a file: renamed, its folder taken off, or taken out
+        {Published = True}
+        Procedure TestBuilder_RootUseChanged
+            String[] asRoot asOut
+            Move "Object oUnit_Tests is a cTestFixture" to asRoot[0]
+            Move "    Use oOrder-MoreTests.pkg   // the order" to asRoot[1]
+            Move "    Use Tests\oTax-Tests.pkg" to asRoot[2]
+            Move "    Use oShip-Tests.pkg" to asRoot[3]
+            Move "End_Object" to asRoot[4]
+            Get RootUseChanged of oBuilder asRoot "oOrder-MoreTests.pkg" "oOrder-Tests.pkg" to asOut
+            Send AssertSAreEqual "    Use oOrder-Tests.pkg   // the order" asOut[1] "renamed, the comment kept"
+            Get RootUseChanged of oBuilder asOut "oTax-Tests.pkg" "oTax-Tests.pkg" to asOut
+            Send AssertSAreEqual "    Use oTax-Tests.pkg" asOut[2] "the folder taken off"
+            Move "    Use OSHIP-TESTS.PKG" to asOut[3]
+            Get RootUseChanged of oBuilder asOut "oShip-Tests.pkg" "oShip-Tests.pkg" to asOut
+            Send AssertSAreEqual "    Use OSHIP-TESTS.PKG" asOut[3] "named already, no folder: as it is"
+            Get RootUseChanged of oBuilder asOut "oTax-Tests.pkg" "" to asOut
+            Send AssertIAreEqual 4 (SizeOfArray(asOut)) "taken out"
+        End_Procedure
+
+        // After a move: the moved files with a test failing that passed before
+        {Published = True}
+        Procedure TestBuilder_NewlyFailingFiles
+            tBuilderTestFailure[] aBefore aAfter
+            String[] asMoved asOut
+            Move "Shop / oOrder_Tests" to aBefore[0].sFixture
+            Move "Test Total" to aBefore[0].sTest
+            Move "C:\WS\DFUnitTests\oOrder-Tests.pkg" to aBefore[0].sFile
+            Move aBefore[0] to aAfter[0]
+            Move "Shop / oTax_Tests" to aAfter[1].sFixture
+            Move "Test Rate" to aAfter[1].sTest
+            Move "C:\WS\DFUnitTests\oTax-Tests.pkg" to aAfter[1].sFile
+            Move aAfter[1] to aAfter[2]
+            Move "Test Round" to aAfter[2].sTest
+            Move "Shop / oShip_Tests" to aAfter[3].sFixture
+            Move "Test Cost" to aAfter[3].sTest
+            Move "C:\WS\AppSrc\oShip-Tests.pkg" to aAfter[3].sFile
+            Move "C:\WS\DFUnitTests\oOrder-Tests.pkg" to asMoved[0]
+            Move "c:\ws\dfunittests\otax-tests.pkg" to asMoved[1]
+            Get NewlyFailingFiles of oBuilder aBefore aAfter asMoved to asOut
+            Send AssertIAreEqual 1 (SizeOfArray(asOut)) "failing before: not the move's; not moved: not the move's; once"
+            Send AssertSAreEqual "C:\WS\DFUnitTests\oTax-Tests.pkg" asOut[0]
+        End_Procedure
+
+        // Kept tests on disk: the tests the workspace had moved in and back; filled-in stubs moved up and merged
+        {Published = True}
+        Procedure TestBuilder_MoveAndPromote
+            String sRoot sKept
+            String[] asLines asLog asFiles asFrom asTo asNone asRead
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            Integer iMoved iBack iDone
+            Boolean bOk
+
+            Move (_Root(Self) + "Promote\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc", "DFUnitTests", "DFUnitTests/Stubs" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Object oShop_Tests is a cTestFixture" to asLines[0]
+            Move "    Use Tests\oOrder-Tests.pkg" to asLines[1]
+            Move "    Use oTax-MoreTests.pkg" to asLines[2]
+            Move "    Use oShip-Tests.pkg" to asLines[3]
+            Move "End_Object" to asLines[4]
+            Send _WriteFile (sRoot + "AppSrc\oUnit_Tests.pkg") asLines
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Use cOrder.pkg" to asLines[0]
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[1]
+            Move "    Procedure Test_Total" to asLines[2]
+            Move "    End_Procedure" to asLines[3]
+            Move "End_Object" to asLines[4]
+            Send _WriteFile (sRoot + "AppSrc\oOrder-Tests.pkg") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+
+            // the test files the workspace has: the fixture, not the root, not the code
+            Get TestFilesToMove of oBuilder Analysis (sRoot + "AppSrc\oUnit_Tests.pkg") to asFiles
+            Send AssertIAreEqual 1 (SizeOfArray(asFiles)) "oOrder-Tests.pkg only"
+            Get MoveTestFiles of oBuilder asFiles WS.sHome (sRoot + "AppSrc\oUnit_Tests.pkg") (&asFrom) (&asTo) (&asLog) to iMoved
+            Send AssertIAreEqual 1 iMoved
+            Get KeptTestsFolder of oBuilder WS.sHome to sKept
+            Send Assert (vFilePathExists(sKept + "oOrder-Tests.pkg")) "moved in"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "AppSrc\oUnit_Tests.pkg")) to asRead
+            Send AssertSAreEqual "    Use oOrder-Tests.pkg" asRead[1] "its folder taken off the Use line"
+            Get MoveTestFilesBack of oBuilder asFrom asTo asNone (&asLog) to iBack
+            Send AssertIAreEqual 1 iBack
+            Send Assert (vFilePathExists(sRoot + "AppSrc\oOrder-Tests.pkg")) "moved back"
+            Move (ResizeArray(asFrom, 0)) to asFrom
+            Move (ResizeArray(asTo, 0)) to asTo
+            Get MoveTestFiles of oBuilder asFiles WS.sHome (sRoot + "AppSrc\oUnit_Tests.pkg") (&asFrom) (&asTo) (&asLog) to iMoved
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+
+            // three stubs: one filled in for a file with tests (merged), one for a file without (moved up), one not yet
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Use cOrder.pkg" to asLines[0]
+            Move "Object oOrder_MoreTests is a cTestFixture" to asLines[1]
+            Move "    Procedure Test_Recalc" to asLines[2]
+            Move "        Send AssertIAreEqual 1 1" to asLines[3]
+            Move "    End_Procedure" to asLines[4]
+            Move "End_Object" to asLines[5]
+            Send _WriteFile (sKept + "Stubs\oOrder-MoreTests.pkg") asLines
+            Move "Object oTax_MoreTests is a cTestFixture" to asLines[1]
+            Send _WriteFile (sKept + "Stubs\oTax-MoreTests.pkg") asLines
+            Move "Object oShip_Tests is a cTestFixture" to asLines[1]
+            Move '        Send Assert False "Recalc: TODO - not filled in yet"' to asLines[3]
+            Send _WriteFile (sKept + "Stubs\oShip-Tests.pkg") asLines
+            Get PromoteFilledStubs of oBuilder Analysis (sRoot + "AppSrc\oUnit_Tests.pkg") (&asLog) to iDone
+            Send AssertIAreEqual 2 iDone "two filled in"
+            Send AssertFalse (vFilePathExists(sKept + "Stubs\oOrder-MoreTests.pkg")) "merged: gone from Stubs"
+            Move (rfReadEncodedFileAsStringArray(sKept + "oOrder-Tests.pkg")) to asRead
+            Send Assert (StrJoinFromArray(asRead, " ") contains "Procedure Test_Recalc") "merged into the test file"
+            Send Assert (vFilePathExists(sKept + "oTax-Tests.pkg")) "no test file of that name: moved up, renamed"
+            Move (rfReadEncodedFileAsStringArray(sKept + "oTax-Tests.pkg")) to asRead
+            Send AssertSAreEqual "Object oTax_Tests is a cTestFixture" asRead[1] "its object named after its file"
+            Send Assert (vFilePathExists(sKept + "Stubs\oShip-Tests.pkg")) "not filled in: stays"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "AppSrc\oUnit_Tests.pkg")) to asRead
+            Send AssertSAreEqual "    Use oTax-Tests.pkg" asRead[2] "the root fixture's Use line renamed"
+            Send AssertSAreEqual "    Use oShip-Tests.pkg" asRead[3] "the waiting stub's as it was"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // Need more tests: a method a test names first, one reached only through other methods after it
         {Published = True}
         Procedure TestBuilder_CompareMoreNamedFirst
@@ -1166,26 +1394,31 @@
             Send AssertSAreEqual (sRoot + "AppSrc\oUnit_Tests.pkg") (RootFixtureFile(oBuilder, Analysis, (sRoot + "AppSrc\UnitTests.src"))) "the root fixture: a Use of the program, a cTestFixture"
 
             Get KeptTestsFolder of oBuilder WS.sHome to sKept
-            Send AssertSAreEqual (sRoot + "DFUnitTestBuilder\Tests\") sKept
+            Send AssertSAreEqual (sRoot + "DFUnitTests\") sKept
             Set psKeptTestsFolder of oBuilder to sKept
-            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) True (&asLog) to bOk
-            Send Assert (vFilePathExists(sKept + "oOrder-Tests.pkg")) "the stubs in the kept folder"
-            Send AssertFalse (vFilePathExists(StubFolder(oBuilder, WS.sHome) + "oOrder-Tests.pkg")) "not in the run's folder"
-            Move (rfReadEncodedFileAsStringArray(sKept + "oOrder-Tests.pkg")) to asRead
+            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) False (&asLog) to bOk
+            Send Assert (vFilePathExists(sKept + "Stubs\oOrder-Tests.pkg")) "the stubs in the kept tests' Stubs folder"
+            Send AssertFalse (vFilePathExists(sKept + "oOrder-Tests.pkg")) "not with the filled-in tests"
+            Move (rfReadEncodedFileAsStringArray(sKept + "Stubs\oOrder-Tests.pkg")) to asRead
             Move (StrJoinFromArray(asRead, Character(10))) to sFirst
 
             // a second run: both stubs still have their TODO - no second file, the first not written over
-            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) True (&asLog) to bOk
-            Send AssertFalse (vFilePathExists(sKept + "oOrder-MoreTests.pkg")) "no second stub for a stub not filled in"
-            Move (rfReadEncodedFileAsStringArray(sKept + "oOrder-Tests.pkg")) to asRead
+            Get SaveRun of oBuilder Analysis 2 True (StubFolder(oBuilder, WS.sHome)) False (&asLog) to bOk
+            Send AssertFalse (vFilePathExists(sKept + "Stubs\oOrder-MoreTests.pkg")) "no second stub for a stub not filled in"
+            Move (rfReadEncodedFileAsStringArray(sKept + "Stubs\oOrder-Tests.pkg")) to asRead
             Send AssertSAreEqual sFirst (StrJoinFromArray(asRead, Character(10))) "the kept file as it was"
             Set psKeptTestsFolder of oBuilder to ""
 
-            // the .sws gets the folder; the root fixture a Use line - once
+            // the .sws gets both folders; the root fixture a Use line - once
+            Send AssertFalse (KeepsTests(oBuilder, WS)) "not yet"
             Get AddKeptTestsToSws of oBuilder WS (&asLog) to bOk
             Send Assert bOk "the workspace file changed"
             Move (rfReadEncodedFileAsStringArray(sRoot + "Shop.sws")) to asRead
-            Send Assert (StrJoinFromArray(asRead, " ") contains "DFUnitTestBuilder/Tests") "the folder in the .sws"
+            Send Assert (StrJoinFromArray(asRead, " ") contains '"DFUnitTests"') "the tests' folder in the .sws"
+            Send Assert (StrJoinFromArray(asRead, " ") contains "DFUnitTests/Stubs") "and its Stubs folder"
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Send Assert (KeepsTests(oBuilder, WS)) "the workspace keeps its tests now"
+            Move (sKept + "Stubs\") to sKept
             Get AddKeptUsesToRoot of oBuilder (sRoot + "AppSrc\oUnit_Tests.pkg") sKept (sRoot + "AppSrc\UnitTests.src") (&asLog) to iAdded
             Send AssertIAreEqual 0 iAdded "never compiled: no Use line"
             // the last compile had cOrder.pkg in it

@@ -40,6 +40,13 @@ End_Struct
 
 Class cTestCoverage is a cObject
 
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // True: a stub not filled in yet is skipped (Send Skip, DFUnit 0.1.4 and later) rather than failing (Send
+        // Assert False) - the test window shows it as skipped, not as an error
+        Property Boolean pbSkipStubs False
+    End_Procedure
+
     // The message name DataFlex gives the method that a line of code declares, lowercase, as DFUnit's coverage file
     // writes it: "msg_<name>" for a Procedure, "set_<name>" for a Procedure Set, "get_<name>" for a Function
     // (measured on DataFlex 26 with DFUnit's recording). "" when the line declares no method. sCode is the line's
@@ -538,7 +545,12 @@ Class cTestCoverage is a cObject
         // (0, "", an empty struct) can reach code only the real program has - an "Invalid message" error box that
         // stops the whole test run.
         Move "        // TODO: fill in this test, then delete the next two lines. Until then it calls nothing." to asOut[SizeOfArray(asOut)]
-        Move ("        Send Assert False " + '"' + MethodInfo.sName + ": TODO - not filled in yet" + '"') to asOut[SizeOfArray(asOut)]
+        If (pbSkipStubs(Self)) Begin
+            Move ("        Send Skip " + '"' + MethodInfo.sName + ": TODO - not filled in yet" + '"') to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move ("        Send Assert False " + '"' + MethodInfo.sName + ": TODO - not filled in yet" + '"') to asOut[SizeOfArray(asOut)]
+        End
         Move "        Procedure_Return" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         If (bCreate) Begin

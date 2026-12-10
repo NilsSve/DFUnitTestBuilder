@@ -158,6 +158,10 @@ Object oTestBuilder is a cRDCView
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
         Set psStubsWritten to ""
+        // Where Write test stubs writes, known from the analysis on
+        If (WS.sError = "") Begin
+            Set Value of oOutput_fm to (StubFolder(oBuilder, WS.sHome))
+        End
         Send RefreshKeepTests
         Send UpdateSteps
         Send ShowReport
@@ -174,8 +178,8 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         String[] asLog
         String sSws sFolder sProgram sKept sRoot
-        Integer iTop iAdded
-        Boolean bOk bKeep
+        Integer iTop iAdded iPromoted
+        Boolean bOk bKeep bMoved
 
         Get Value of oWorkspace_fm to sSws
         If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
@@ -205,23 +209,41 @@ Object oTestBuilder is a cRDCView
                 End
             End
         End
+        // Kept tests: DFUnitTests and its Stubs folder among the workspace's source folders; the tests it had before
+        // moved there (asked once); the stubs filled in since the last run moved up
+        If (sKept <> "") Begin
+            Get AddKeptTestsToSws of oBuilder Analysis.WS (&asLog) to bOk
+            If (bOk = False) Begin
+                Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))))
+                Procedure_Return
+            End
+            Get MoveExistingTests Analysis sProgram sRoot (&asLog) to bMoved
+            If (bMoved) Begin
+                // the files are elsewhere now, and the workspace file names the new folders
+                Set psAnalyzed to ""
+                If (AnalyzeWorkspace(Self) = False) Begin
+                    Procedure_Return
+                End
+                Get pResult to Analysis
+            End
+            Get PromoteFilledStubs of oBuilder Analysis sRoot (&asLog) to iPromoted
+        End
         Set psKeptTestsFolder of oBuilder to sKept
         // The run panel shows the stubs written: hundreds of them take a while
         Get TopCount of oBuilder Analysis (TopWanted(Self)) to iTop
         Send ShowRunStep of oBuilderRunPanel "Write test stubs" ("Writing the stubs of the " + String(iTop) + " riskiest methods...") sFolder
         Set phoRunPanel of oBuilder to oBuilderRunPanel
         Send Cursor_Wait of Cursor_Control
-        Get SaveRun of oBuilder Analysis (TopWanted(Self)) True sFolder True (&asLog) to bOk
+        // The last run's stubs are cleared - unless the test program compiles them (KeepsTests)
+        Get SaveRun of oBuilder Analysis (TopWanted(Self)) True sFolder (sKept = "" and KeepsTests(oBuilder, Analysis.WS) = False) (&asLog) to bOk
         If (bOk) Begin
             Send ShowRunProgress of oBuilderRunPanel 0 1000 ("Writing " + CS_BuilderAgentsFile)
             Get WriteAgentFiles of oBuilder Analysis (TopWanted(Self)) sFolder sProgram (&asLog) to bOk
         End
-        // Kept tests: their folder among the workspace's source folders, and a Use line for each in the root fixture
+        // Kept tests: a Use line in the root fixture for each test file the test program can compile
         If (bOk and sKept <> "") Begin
-            Get AddKeptTestsToSws of oBuilder Analysis.WS (&asLog) to bOk
-            If (bOk) Begin
-                Get AddKeptUsesToRoot of oBuilder sRoot sKept sProgram (&asLog) to iAdded
-            End
+            Get AddKeptUsesToRoot of oBuilder sRoot (NewStubsFolder(oBuilder, Analysis.WS.sHome)) sProgram (&asLog) to iAdded
+            Get AddKeptUsesToRoot of oBuilder sRoot sKept sProgram (&asLog) to iAdded
         End
         Set psKeptTestsFolder of oBuilder to ""
         Set phoRunPanel of oBuilder to 0
@@ -238,6 +260,119 @@ Object oTestBuilder is a cRDCView
         // A window to resize: a run for every method writes a line for each of hundreds of files
         Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + If((sKept <> ""), sKept, sFolder))
     End_Procedure
+
+    // The test program sProgram compiled and its tests run, the run panel showing sStep; aFailures gets the failed
+    // tests (LastRunFailures) and iTests how many ran. False when it did not compile, or ran without results.
+    Function CompileAndRunTests tBuilderResult Analysis String sProgram String sStep String[] ByRef asLog tBuilderTestFailure[] ByRef aFailures Integer ByRef iTests Returns Boolean
+        String sResults
+        Boolean bOk
+
+        Set piExpectedBuildSeconds of oBuilder to (ReadInteger(ghoApplication, CS_BuilderSettings, ("BuildSeconds " + sProgram), 0))
+        Set piExpectedTestSeconds  of oBuilder to (ReadInteger(ghoApplication, CS_BuilderSettings, ("TestSeconds " + sProgram), 0))
+        Set phoRunPanel of oBuilder to oBuilderRunPanel
+        Send ShowRunStep of oBuilderRunPanel sStep ("Compiling the test program, " + TestProgramExe(oBuilder, sProgram) + " (df-cli)...") ""
+        Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
+        Move "" to sResults
+        If (bOk) Begin
+            Send ShowRunStep of oBuilderRunPanel sStep ("Running the tests of " + TestProgramExe(oBuilder, sProgram) + "...") ""
+            Get RunTestProgram of oBuilder Analysis sProgram (&asLog) to sResults
+        End
+        Set phoRunPanel of oBuilder to 0
+        Send Stop_StatusPanel of oBuilderRunPanel
+        If (sResults = "") Begin
+            Function_Return False
+        End
+        Get LastRunFailures of oBuilder Analysis sProgram (&iTests) to aFailures
+        Function_Return True
+    End_Function
+
+    // The workspace's test files outside DFUnitTests (TestFilesToMove) moved there, when the user wants it - asked
+    // once per workspace, the answer saved. To check the move, the tests run before it and after it: when the test
+    // program no longer compiles, every file is offered to go back; a file whose tests passed before and fail after
+    // (NewlyFailingFiles) - a test that reads a file beside it, say - is offered to go back alone. True when files
+    // were moved: the workspace is to be analyzed again.
+    Function MoveExistingTests tBuilderResult Analysis String sProgram String sRoot String[] ByRef asLog Returns Boolean
+        tBuilderTestFailure[] aBefore aAfter
+        String[] asFiles asFrom asTo asBroken asNone
+        String sCRLF sKey sList sKept
+        Integer iSaved iAnswer iItem iTestsBefore iTestsAfter iMoved iBack
+        Boolean bOk
+
+        If (sProgram = "" or sRoot = "") Begin
+            Function_Return False
+        End
+        Move ("MoveTests " + Analysis.WS.sSwsFile) to sKey
+        Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
+        If (iSaved <> 0) Begin
+            Function_Return False
+        End
+        Get TestFilesToMove of oBuilder Analysis sRoot to asFiles
+        If (SizeOfArray(asFiles) = 0) Begin
+            Function_Return False
+        End
+        Move (Character(13) + Character(10)) to sCRLF
+        Get KeptTestsFolder of oBuilder Analysis.WS.sHome to sKept
+        Move "" to sList
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            If (iItem < 12) Begin
+                Move (sList + "    " + asFiles[iItem] + sCRLF) to sList
+            End
+        Loop
+        If (SizeOfArray(asFiles) > 12) Begin
+            Move (sList + "    ... and " + String(SizeOfArray(asFiles) - 12) + " more" + sCRLF) to sList
+        End
+        Get FTYesNoBox ("Move the workspace's " + String(SizeOfArray(asFiles)) + " test file(s) into " + sKept + "?" + sCRLF + sCRLF + sList + sCRLF + ;
+            "They keep working: a Use line finds a file through the workspace's source folders, and " + sKept + " is one now. The root fixture (" + sRoot + ") and the test program stay where they are." + sCRLF + sCRLF + ;
+            "To check, the tests run before the move and after it. If the test program no longer compiles, you are asked to move every file back; a file whose tests passed before and fail after is offered to go back on its own." + sCRLF + sCRLF + ;
+            "In a git repository, git shows each move as a rename once both sides are committed. Asked once for this workspace.") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Send WriteInteger of ghoApplication CS_BuilderSettings sKey 2
+            Function_Return False
+        End
+
+        // before: the tests as they are
+        Send Cursor_Wait of Cursor_Control
+        Get CompileAndRunTests Analysis sProgram "Before the move" (&asLog) (&aBefore) (&iTestsBefore) to bOk
+        If (bOk = False) Begin
+            Send Cursor_Ready of Cursor_Control
+            Move "The test files were not moved: the test program does not compile or run now, so a move could not be checked. Make it run, then Write test stubs again - you are asked again." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get MoveTestFiles of oBuilder asFiles Analysis.WS.sHome sRoot (&asFrom) (&asTo) (&asLog) to iMoved
+        If (iMoved = 0) Begin
+            Send Cursor_Ready of Cursor_Control
+            Function_Return False
+        End
+        Send WriteInteger of ghoApplication CS_BuilderSettings sKey 1
+
+        // after: the same tests, from their new folder
+        Get CompileAndRunTests Analysis sProgram "After the move" (&asLog) (&aAfter) (&iTestsAfter) to bOk
+        Send Cursor_Ready of Cursor_Control
+        If (bOk = False) Begin
+            Get FTYesNoBox ("After the move the test program does not compile or run (the log says why). Move every test file back to where it was?") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
+            If (iAnswer = MBR_Yes) Begin
+                Get MoveTestFilesBack of oBuilder asFrom asTo asNone (&asLog) to iBack
+                Send WriteInteger of ghoApplication CS_BuilderSettings sKey 0
+            End
+            Function_Return True
+        End
+        Get NewlyFailingFiles of oBuilder aBefore aAfter asTo to asBroken
+        If (SizeOfArray(asBroken) > 0) Begin
+            Move "" to sList
+            For iItem from 0 to (SizeOfArray(asBroken) - 1)
+                Move (sList + "    " + asBroken[iItem] + sCRLF) to sList
+            Loop
+            Get FTYesNoBox ("These test files have a test that passed before the move and fails after it:" + sCRLF + sCRLF + sList + sCRLF + ;
+                "A test that reads a file beside it, say, no longer finds it. Move these back to where they were?") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
+            If (iAnswer = MBR_Yes) Begin
+                Get MoveTestFilesBack of oBuilder asFrom asTo asBroken (&asLog) to iBack
+            End
+        End
+        Else Begin
+            Move ("The tests ran before and after the move: " + String(iTestsBefore) + " then " + String(iTestsAfter) + ", none failing that passed before.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return True
+    End_Function
 
     // The settings key of the analysed workspace's answer to KeepTestsWanted; "" before an analysis.
     Function KeepTestsKey Returns String
@@ -265,9 +400,9 @@ Object oTestBuilder is a cRDCView
     End_Procedure
 
     // Whether the workspace of Analysis keeps its tests in the builder's folder (KeptTestsFolder): asked once per
-    // workspace, the answer saved. Yes: the stubs are written there and stay, that folder is added to the workspace
-    // file, and the root fixture sRoot gets a Use line for each test file. No: the stubs go to the builder's own
-    // folder, replaced at each run, to be copied into the test program by hand.
+    // workspace, the answer saved. Yes: the stubs are written to its Stubs folder and stay, both folders are added
+    // to the workspace file, and the root fixture sRoot gets a Use line for each test file. No: the stubs go to the
+    // Stubs folder, replaced at each run, to be copied into the test program by hand.
     Function KeepTestsWanted tBuilderResult Analysis String sRoot Returns Boolean
         String sCRLF sKey
         Integer iSaved iAnswer
@@ -279,8 +414,8 @@ Object oTestBuilder is a cRDCView
         End
         Move (Character(13) + Character(10)) to sCRLF
         Get FTYesNoBox ("Keep the unit tests in " + KeptTestsFolder(oBuilder, Analysis.WS.sHome) + "?" + sCRLF + sCRLF + ;
-            "Yes: the test stubs are written there and stay - a new run never removes or replaces them. That folder is added to the workspace's source folders (" + Analysis.WS.sSwsFile + ", the old file kept beside it), and " + sRoot + " gets a Use line for each test file there, so the test program runs them at once. Reopen the workspace in the Studio afterwards." + sCRLF + sCRLF + ;
-            "No: the stubs are written to " + StubFolder(oBuilder, Analysis.WS.sHome) + ", replaced at each run, and you copy the ones you want into the test program yourself." + sCRLF + sCRLF + ;
+            "Yes: every test file goes there. New stubs are written to " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + " and stay - a new run never removes or replaces them. Once a stub file is filled in, Run tests moves it up, into the test file of the same name when there is one. Both folders are added to the workspace's source folders (" + Analysis.WS.sSwsFile + ", the old file kept beside it), and " + sRoot + " gets a Use line for each test file, so the test program runs them at once. You are asked next whether to move the tests the workspace has already." + sCRLF + sCRLF + ;
+            "No: the stubs are written to " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + ", replaced at each run, and you copy the ones you want into the test program yourself." + sCRLF + sCRLF + ;
             "The answer is kept for this workspace: change it under New stubs go.") "Write test stubs" MB_DEFBUTTON1 to iAnswer
         Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((iAnswer = MBR_Yes), 1, 2))
         Send RefreshKeepTests
@@ -416,7 +551,7 @@ Object oTestBuilder is a cRDCView
     // the first prompt (FillPrompt) - it reads AGENTS.md beside the stubs, and asks before each change it makes and
     // each command it runs, so the user watches it work and answers there. Without Claude Code on this computer the
     // prompt goes on the clipboard, for whichever AI coding tool the user has. The stubs are the ones written last
-    // (the Written to folder), else the test program's - a test program set up before AGENTS.md was written gets one
+    // (the Files go to folder), else the test program's - a test program set up before AGENTS.md was written gets one
     // now - else the builder's own folder. Its AGENTS.md is written again first, from this analysis.
     Procedure FillInWithAI
         tBuilderResult Analysis
@@ -535,9 +670,9 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         tBuilderTestFailure[] aFailures aBefore
         String[] asLog asResults asWaiting
-        String sSws sProgram sResults sExe
-        Integer iTests iKnown iTestsBefore
-        Boolean bOk
+        String sSws sProgram sResults sExe sRoot
+        Integer iTests iKnown iTestsBefore iPromoted iAdded
+        Boolean bOk bKept
 
         Get Value of oWorkspace_fm to sSws
         If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
@@ -553,6 +688,18 @@ Object oTestBuilder is a cRDCView
         If (sProgram = "") Begin
             Send FTInfoBox "The workspace has no DFUnit test program yet, so there are no tests to run: Set up test program writes one." "Run tests"
             Procedure_Return
+        End
+
+        // Kept tests: the stubs filled in since the last run move up to the other tests first
+        Move (KeepTestsKey(Self) <> "" and ReadInteger(ghoApplication, CS_BuilderSettings, KeepTestsKey(Self), 0) = 1) to bKept
+        If (bKept) Begin
+            Get RootFixtureFile of oBuilder Analysis sProgram to sRoot
+            If (sRoot <> "") Begin
+                Get PromoteFilledStubs of oBuilder Analysis sRoot (&asLog) to iPromoted
+                If (iPromoted > 0) Begin
+                    Get AddKeptUsesToRoot of oBuilder sRoot (KeptTestsFolder(oBuilder, Analysis.WS.sHome)) sProgram (&asLog) to iAdded
+                End
+            End
         End
 
         // The run panel shows what runs and how long it has run, against the last time (saved per test program)
@@ -580,9 +727,11 @@ Object oTestBuilder is a cRDCView
                     Move "The test program ran, but has no tests yet." to asLog[SizeOfArray(asLog)]
                 End
                 // Stubs Write test stubs wrote are not run until they are copied in: a clean run says nothing of them
-                Get WaitingStubFiles of oBuilder Analysis.WS.sHome Analysis.asFiles to asWaiting
+                If (bKept = False) Begin
+                    Get WaitingStubFiles of oBuilder Analysis.WS.sHome Analysis.asFiles to asWaiting
+                End
                 If (SizeOfArray(asWaiting) > 0) Begin
-                    Move ("    ! " + String(SizeOfArray(asWaiting)) + If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + " in " + StubFolder(oBuilder, Analysis.WS.sHome) + ;
+                    Move ("    ! " + String(SizeOfArray(asWaiting)) + If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + " in " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + ;
                         If((SizeOfArray(asWaiting) = 1), " is", " are") + " not in the test program, so " + If((SizeOfArray(asWaiting) = 1), "it", "they") + " did not run. Copy those you want into " + ;
                         Left(sProgram, RightPos("\", sProgram)) + " and Use each in " + CS_BuilderTestRoot + ".") to asResults[SizeOfArray(asResults)]
                 End
@@ -687,7 +836,7 @@ Object oTestBuilder is a cRDCView
             Function_Return "click 2. Set up test program - the workspace has no unit tests yet. It writes a test program, with a stub for each of the riskiest methods."
         End
         If (psStubsWritten(Self) <> "") Begin
-            Function_Return "copy the stubs you want from the Written to folder into the test program's folder, and Use each file in its root fixture. Then 3. Fill in."
+            Function_Return "copy the stubs you want from the Stubs folder under Files go to into the test program's folder, and Use each file in its root fixture. Then 3. Fill in."
         End
         If (iFailed > 0) Begin
             Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: Claude Code fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
@@ -827,74 +976,9 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
-    Object oAnalyze_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 28 70
-        Set Label to "1. Analyze"
-        Set psToolTip to "Read the workspace and show which methods to unit test first - nothing is written"
-        Set Default_State to True
-
-        Procedure OnClick
-            Boolean bOk
-            Get AnalyzeWorkspace to bOk
-        End_Procedure
-    End_Object
-
-    // Step 2: Set up test program, or - once the workspace has one - Write test stubs (Step2, UpdateSteps)
-    Object oStep2_btn is a cRDCButton
-        Set Size to 13 100
-        Set Location to 28 144
-        Set Label to "2. Set up test program..."
-        Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into the DFUnitTestBuilder folder"
-
-        Procedure OnClick
-            Send Step2
-        End_Procedure
-    End_Object
-
-    Object oFillIn_btn is a cRDCButton
-        Set Size to 13 112
-        Set Location to 28 248
-        Set Label to "3. Fill in with Claude Code..."
-        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool. It checks failing tests when a test fails, and adds more tests when every test passes"
-
-        Procedure OnClick
-            Send FillInWithAI
-        End_Procedure
-    End_Object
-
-    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
-    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
-    Object oRunTests_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 28 364
-        Set Label to "4. Run tests"
-        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - Set up test program writes one"
-
-        Function IsEnabled Returns Boolean
-            Function_Return (pbHasTestProgram(oTestBuilder))
-        End_Function
-
-        Procedure OnClick
-            Send RunTests
-        End_Procedure
-    End_Object
-
-    Object oStudio_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 28 514
-        Set Label to "Open in Studio"
-        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
-        Set peAnchors to anTopRight
-
-        Procedure OnClick
-            Send OpenInStudio
-        End_Procedure
-    End_Object
-
     Object oTop_cf is a cRDCComboForm
         Set Size to 13 140
-        Set Location to 46 70
+        Set Location to 28 70
         Set Label to "Stubs for:"
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
@@ -946,12 +1030,12 @@ Object oTestBuilder is a cRDCView
     // the Use lines stay.
     Object oKeepTests_cf is a cRDCComboForm
         Set Size to 13 220
-        Set Location to 46 290
+        Set Location to 28 290
         Set Label to "New stubs go:"
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
         Set Entry_State to False
-        Set psToolTip to "For a workspace with a test program: into DFUnitTestBuilder\Tests, where they stay and the test program runs them - or into DFUnitTestBuilder, replaced at each run, to copy in by hand. Kept per workspace"
+        Set psToolTip to "For a workspace with a test program: into DFUnitTests\Stubs, where they stay and the test program runs them, and once filled in Run tests moves them up to the other tests in DFUnitTests - or into DFUnitTests\Stubs, replaced at each run, to copy in by hand. Kept per workspace"
 
         Procedure Combo_Fill_List
             Send Combo_Add_Item CS_BuilderKeepAsk
@@ -978,37 +1062,106 @@ Object oTestBuilder is a cRDCView
 
     Object oOutput_fm is a cRDCForm
         Set Size to 13 440
-        Set Location to 64 70
-        Set Label to "Written to:"
+        Set Location to 46 70
+        Set Label to "Files go to:"
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
         Set Enabled_State to False
-        Set psToolTip to "The folder the last Write test stubs wrote into"
+        Set psToolTip to "Where Write test stubs writes: the report, AGENTS.md, the stubs in its Stubs folder - and, when the workspace keeps its tests there, every test file"
         Set peAnchors to anTopLeftRight
     End_Object
 
     Object oOpen_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 64 514
-        Set Label to "Open"
-        Set psToolTip to "Show the folder in Explorer"
+        Set Location to 46 514
+        Set Label to "Show in Explorer"
+        Set psToolTip to "Open this folder in Windows Explorer"
         Set peAnchors to anTopRight
 
         Procedure OnClick
             String sFolder
             Get Value of oOutput_fm to sFolder
             If (Trim(sFolder) = "") Begin
-                Send FTInfoBox "Nothing is written yet: Write test stubs writes the report and the stubs into a folder of its own." "Open"
+                Send FTInfoBox "Analyze a workspace first: its files go to a folder of their own in it." "Show in Explorer"
+                Procedure_Return
+            End
+            If (vFolderExists(sFolder) = False) Begin
+                Send FTInfoBox (sFolder + " is not there yet: Write test stubs makes it.") "Show in Explorer"
                 Procedure_Return
             End
             Send vShellExecute "open" sFolder "" ""
         End_Procedure
     End_Object
 
+    Object oAnalyze_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 64 70
+        Set Label to "1. Analyze"
+        Set psToolTip to "Read the workspace and show which methods to unit test first - nothing is written"
+        Set Default_State to True
+
+        Procedure OnClick
+            Boolean bOk
+            Get AnalyzeWorkspace to bOk
+        End_Procedure
+    End_Object
+
+    // Step 2: Set up test program, or - once the workspace has one - Write test stubs (Step2, UpdateSteps)
+    Object oStep2_btn is a cRDCButton
+        Set Size to 13 100
+        Set Location to 64 144
+        Set Label to "2. Set up test program..."
+        Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into the DFUnitTestBuilder folder"
+
+        Procedure OnClick
+            Send Step2
+        End_Procedure
+    End_Object
+
+    Object oFillIn_btn is a cRDCButton
+        Set Size to 13 112
+        Set Location to 64 248
+        Set Label to "3. Fill in with Claude Code..."
+        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool. It checks failing tests when a test fails, and adds more tests when every test passes"
+
+        Procedure OnClick
+            Send FillInWithAI
+        End_Procedure
+    End_Object
+
+    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
+    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
+    Object oRunTests_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 64 364
+        Set Label to "4. Run tests"
+        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - Set up test program writes one"
+
+        Function IsEnabled Returns Boolean
+            Function_Return (pbHasTestProgram(oTestBuilder))
+        End_Function
+
+        Procedure OnClick
+            Send RunTests
+        End_Procedure
+    End_Object
+
+    Object oStudio_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 64 514
+        Set Label to "Open in Studio"
+        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
+        Set peAnchors to anTopRight
+
+        Procedure OnClick
+            Send OpenInStudio
+        End_Procedure
+    End_Object
+
     // What to do now (NextStep), kept current by UpdateSteps
     Object oNext_tb is a TextBox
         Set Auto_Size_State to False
-        Set Size to 18 574
+        Set Size to 16 574
         Set Location to 82 10
         Set Label to "Next: choose the workspace's .sws file, and click 1. Analyze."
         Set FontWeight to fw_Bold
@@ -1017,8 +1170,8 @@ Object oTestBuilder is a cRDCView
 
     // The overview (OverviewLines), after the last Run tests' results; until the first analysis, how it works
     Object oReport_edt is a cTextEdit
-        Set Size to 80 574
-        Set Location to 102 10
+        Set Size to 95 574
+        Set Location to 101 10
         Set Read_Only_State to True
         Set Typeface to "Consolas"
         Set FontPointHeight to 9
@@ -1028,7 +1181,7 @@ Object oTestBuilder is a cRDCView
     // Which list the grid shows (ShowList)
     Object oList_cf is a cRDCComboForm
         Set Size to 13 300
-        Set Location to 186 70
+        Set Location to 199 70
         Set Label to "List:"
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
@@ -1065,8 +1218,8 @@ Object oTestBuilder is a cRDCView
     // One list of methods at a time (ShowList): read only; a click on a column's header sorts by it, again the
     // other way round
     Object oMethods_grd is a cCJGrid
-        Set Size to 123 574
-        Set Location to 202 10
+        Set Size to 112 574
+        Set Location to 215 10
         Set peAnchors to anAll
         Set pbReadOnly to True
         Set pbFocusSubItems to False

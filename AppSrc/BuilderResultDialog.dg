@@ -26,7 +26,7 @@ Object oBuilderResultDialog is a cRDCModalPanel
     End_Object
 
     Object oOK_btn is a cRDCButton
-        Set Label to "OK"
+        Set Label to "Close"
         Set Size to 14 50
         Set Location to 202 404
         Set Default_State to True

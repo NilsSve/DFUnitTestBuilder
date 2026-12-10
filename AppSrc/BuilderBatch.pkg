@@ -12,10 +12,10 @@
 // ends with the prompt to give that tool.
 //
 // Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
-// into the /out folder, or else into <workspace>\DFUnitTestBuilder\. What it did is written to
-// the console it was started from. No window opens and no message box can show. In <workspace>\DFUnitTestBuilder\ the
-// last run's files go to the Recycle Bin first; in an /out folder files of the same name are replaced, and others
-// are left alone.
+// into the /out folder, or else into <workspace>\DFUnitTests\ (the stubs into its Stubs folder). What it did is
+// written to the console it was started from. No window opens and no message box can show. In <workspace>\DFUnitTests\
+// the last run's report and stubs go to the Recycle Bin first - not when the workspace keeps its tests there; in an
+// /out folder files of the same name are replaced, and others are left alone.
 //
 // The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written,
 // 3 = the command line is wrong, 4 = the test program was not set up (/program), 5 = set up, but DFUnit could not
@@ -208,7 +208,7 @@ Procedure BuilderRunBatch Global
     Else Begin
         Move (BuilderFullPath(sOut)) to sOut
     End
-    Get SaveRun of hoBuilder Analysis iTop bStubs sOut bOwnFolder (&asLog) to bOk
+    Get SaveRun of hoBuilder Analysis iTop bStubs sOut (bOwnFolder and KeepsTests(hoBuilder, WS) = False) (&asLog) to bOk
     If (bOk and bStubs) Begin
         Get WriteAgentFiles of hoBuilder Analysis iTop sOut (ExistingTestProgram(hoBuilder, Analysis)) (&asLog) to bAgents
     End
