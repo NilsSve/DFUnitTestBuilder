@@ -400,8 +400,8 @@ Class cTestBuilder is a cObject
     End_Function
 
     // The methods whose stub is not filled in yet, lowercase, sorted: X when the procedure Test_X of a stub file
-    // (<name>-Tests.pkg, as Write test stubs names them) still has a TODO in it. A stub calls its method before it
-    // is filled in, so the coverage file names the method after the first run: it is not tested until the TODOs
+    // (<name>-Tests.pkg, as Write test stubs names them) still has a TODO in it. A stub without the "not filled in yet" guard calls its
+    // method before it is filled in, so the coverage file names the method after the first run: it is not tested until the TODOs
     // are gone. Pure, but for reading the files.
     Function PendingStubNames String[] asFiles Returns String[]
         String[] asCode asPending
@@ -2697,10 +2697,14 @@ Class cTestBuilder is a cObject
 
     // The failed tests of the test program sProgram's last run, located in the workspace's files (LocateFailures),
     // from its results file in the Programs folder (TestResultsName). iTests gets how many tests ran: -1 when there
-    // is no results file - the tests have not run yet.
+    // is no results file - the tests have not run yet. The kept tests' folder (KeptTestsFolder) is read as it is now:
+    // stubs written there after the analysis are not among its files.
     Function LastRunFailures tBuilderResult Analysis String sProgram Integer ByRef iTests Returns tBuilderTestFailure[]
         tBuilderTestFailure[] aFailures
-        String sResults
+        tRFSearchResult[] aFound
+        String[] asFiles asLow
+        String sResults sKept
+        Integer iItem
 
         Move -1 to iTests
         If (sProgram = "") Begin
@@ -2711,7 +2715,18 @@ Class cTestBuilder is a cObject
             Function_Return aFailures
         End
         Get TestFailures (rfReadEncodedFileAsString(sResults)) (&iTests) to aFailures
-        Send LocateFailures Analysis.asFiles (&aFailures)
+        Move Analysis.asFiles to asFiles
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            Move (Lowercase(asFiles[iItem])) to asLow[iItem]
+        Loop
+        Get KeptTestsFolder Analysis.WS.sHome to sKept
+        Move (rfFileSearch((sKept + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            If (SearchArray(Lowercase(sKept + aFound[iItem].sFilename), asLow) = -1) Begin
+                Move (sKept + aFound[iItem].sFilename) to asFiles[SizeOfArray(asFiles)]
+            End
+        Loop
+        Send LocateFailures asFiles (&aFailures)
         Function_Return aFailures
     End_Function
 

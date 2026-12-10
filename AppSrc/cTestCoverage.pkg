@@ -444,7 +444,8 @@ Class cTestCoverage is a cObject
     End_Function
 
     // A DFUnit test stub for a method: a published fixture procedure that calls it, the
-    // parameters declared as locals, and an Assert to fill in - lines to paste into an Object ... is a cTestFixture,
+    // parameters declared as locals, and an Assert to fill in - first a failing "not filled in yet" Assert and a
+    // Procedure_Return, for the developer to delete, so a stub never calls the method with placeholder values - lines to paste into an Object ... is a cTestFixture,
     // indented for that. A class's method is called on an object the stub creates and destroys; a global method
     // directly; any other on hoSubject, which the developer points at the object that declares it - until then the
     // test fails with a TODO, and nothing is sent to object 0. Pure.
@@ -532,6 +533,13 @@ Class cTestCoverage is a cObject
             Move (VarPrefix(Self, sReturns) + "Result") to sResult
             Move ("        " + sReturns + " " + sResult) to asOut[SizeOfArray(asOut)]
         End
+        Move "" to asOut[SizeOfArray(asOut)]
+        // Until it is filled in, the stub fails here and calls nothing: the method called with placeholder values
+        // (0, "", an empty struct) can reach code only the real program has - an "Invalid message" error box that
+        // stops the whole test run.
+        Move "        // TODO: fill in this test, then delete the next two lines. Until then it calls nothing." to asOut[SizeOfArray(asOut)]
+        Move ("        Send Assert False " + '"' + MethodInfo.sName + ": TODO - not filled in yet" + '"') to asOut[SizeOfArray(asOut)]
+        Move "        Procedure_Return" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         If (bCreate) Begin
             Move ("        Get Create (RefClass(" + MethodInfo.sClass + ")) to hoSubject") to asOut[SizeOfArray(asOut)]

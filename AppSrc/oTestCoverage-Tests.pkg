@@ -292,6 +292,8 @@
             Send Assert (sAll contains "Get Add of hoSubject iA iB to iResult") "the call"
             Send Assert (sAll contains "Send AssertIAreEqual 0 iResult") "an Integer assert"
             Send Assert (sAll contains "Send Destroy of hoSubject") "the object destroyed"
+            Send Assert (sAll contains 'Send Assert False "Add: TODO - not filled in yet"') "fails until filled in"
+            Send Assert (Pos("Procedure_Return", sAll) > 0 and Pos("Procedure_Return", sAll) < Pos("Get Create", sAll)) "returns before anything is created or called"
 
             Move "Function Unused Global Returns String" to MethodInfo.sDecl
             Move "Unused" to MethodInfo.sName
