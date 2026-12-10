@@ -41,6 +41,11 @@ Define CS_BuilderFolder      for "DFUnitTestBuilder"
 // The instructions for an AI coding tool, beside the stubs (WriteAgentFiles); the first line of each marks it as
 // this program's, so only such a file is ever replaced.
 Define CS_BuilderAgentsFile for "AGENTS.md"
+// New stubs go: the answers to whether a workspace keeps its tests in the builder's folder (KeepTestsWanted)
+Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
+Define CS_BuilderKeepYes      for "Into DFUnitTestBuilder\Tests, kept"
+Define CS_BuilderKeepNo       for "Into DFUnitTestBuilder, copied by hand"
+
 // The subfolder of CS_BuilderFolder the tests are kept in, when the workspace keeps them there (KeptTestsFolder)
 Define CS_BuilderKeptTests  for "Tests"
 Define CS_BuilderClaudeFile for "CLAUDE.md"
@@ -513,10 +518,18 @@ Class cTestBuilder is a cObject
         Function_Return asTests
     End_Function
 
-    // SortArray's order for MoreTests: the most ways through a method that its tests may not take first (its
-    // decisions + 1, less its tests), then the riskiest (iScore), then by file and line.
+    // SortArray's order for MoreTests: first the methods a test names (iTests > 0), then those reached only through
+    // other methods - a workspace whose tests run whole programs end to end reaches most methods that way, and they
+    // are tested more than their count says. In each: the most ways through a method that its tests may not take
+    // first (its decisions + 1, less its tests), then the riskiest (iScore), then by file and line.
     Function CompareMore tBuilderMoreTests More1 tBuilderMoreTests More2 Returns Integer
         Integer iUntried1 iUntried2
+        If (More1.iTests > 0 and More2.iTests = 0) Begin
+            Function_Return (LT)
+        End
+        If (More1.iTests = 0 and More2.iTests > 0) Begin
+            Function_Return (GT)
+        End
         Move (More1.Tested.iDecisions + 1 - More1.iTests) to iUntried1
         Move (More2.Tested.iDecisions + 1 - More2.iTests) to iUntried2
         If (iUntried1 > iUntried2) Begin
@@ -1131,6 +1144,10 @@ Class cTestBuilder is a cObject
                     Loop
                     Move (Lowercase(sStubFile)) to asUsed[SizeOfArray(asUsed)]
                     Get FixtureFile of hoCoverage Analysis.aRisk[iItem].sFile sStubFile sShown aFileMethods sWritten to asOut
+                    // kept tests: the file stays where it is written, and the test program compiles that folder
+                    If (psKeptTestsFolder(Self) <> "") Begin
+                        Move "// not worth a test. It stays in this folder, which the test program compiles: no copy needed." to asOut[2]
+                    End
                     Get WriteLines (sFolder + sStubFile) asOut to bOk
                     If (bOk) Begin
                         Add (SizeOfArray(aFileMethods)) to iWritten
@@ -2892,7 +2909,27 @@ Class cTestBuilder is a cObject
             Move "9. While you work on one fixture, run only it (the test program's `-f` option), and end a run that takes more" to asOut[SizeOfArray(asOut)]
             Move "   than a minute: a test that hangs is almost always a loop of its own that never ends." to asOut[SizeOfArray(asOut)]
         End
+        Move "10. Never change the test program's own file (the `.src`), and in the root fixture only add a `Use` line for a" to asOut[SizeOfArray(asOut)]
+        Move "    test file. Each stub starts with a failing `TODO - not filled in yet` assert and a `Procedure_Return`, so it" to asOut[SizeOfArray(asOut)]
+        Move "    calls nothing: delete those two lines once the stub is filled in." to asOut[SizeOfArray(asOut)]
+        Move "11. `Use` only packages that declare classes and global methods. A package that declares objects (a view, a" to asOut[SizeOfArray(asOut)]
+        Move "    dialog, an `oX.pkg`) or needs the real program's globals adds them to the test program, or stops it compiling:" to asOut[SizeOfArray(asOut)]
+        Move "    test such a method through its class, or leave its stub and say why." to asOut[SizeOfArray(asOut)]
+        Move "12. No `Panel`, view or dialog in a test, and no `Popup` or `Activate`: a window flashes up during the run, or" to asOut[SizeOfArray(asOut)]
+        Move "    waits for a click and stops it. A method that needs a parent window gets a `ModalPanel`, created and destroyed" to asOut[SizeOfArray(asOut)]
+        Move "    in the test, never paged." to asOut[SizeOfArray(asOut)]
+        Move "13. Always run the test program with `-c`: without it, it opens its window and waits." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
+
+        If (psKeptTestsFolder(Self) <> "") Begin
+            Move "## Into the test program" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("These stubs are in `" + psKeptTestsFolder(Self) + "`, a folder the test program compiles: no copy needed. The") to asOut[SizeOfArray(asOut)]
+            Move "root fixture `Use`s each file whose code under test the test program has already. A file it does not `Use` yet" to asOut[SizeOfArray(asOut)]
+            Move "tests a package the test program does not have: add its `Use` line only once the test is filled in and that" to asOut[SizeOfArray(asOut)]
+            Move "package compiles there (rule 11)." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
 
         If (bInProgramFolder = False) Begin
             Move "## Into the test program" to asOut[SizeOfArray(asOut)]

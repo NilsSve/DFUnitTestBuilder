@@ -669,7 +669,7 @@
             Move aMethods[0] to aMethods[1]
             Move "Total" to aMethods[1].sName
             Move 2 to aMethods[1].iDecisions
-            // Deep: 6 decisions, reached only through other methods - 7 untried, first
+            // Deep: 6 decisions, reached only through other methods - 7 untried, but after Tax, which a test names
             Move aMethods[0] to aMethods[2]
             Move "Deep" to aMethods[2].sName
             Move 6 to aMethods[2].iDecisions
@@ -685,14 +685,14 @@
 
             Get MoreTests of oBuilder (&aMethods) (&asTestWords) (&asTestFileOf) to aMore
             Send AssertIAreEqual 2 (SizeOfArray(aMore)) "Deep and Tax"
-            Send AssertSAreEqual "Deep" aMore[0].Tested.sName "most untried first"
-            Send AssertIAreEqual 0 aMore[0].iTests
-            Send AssertSAreEqual "" aMore[0].sTestFile "no test names it"
-            Send AssertSAreEqual "Tax" aMore[1].Tested.sName
-            Send AssertIAreEqual 1 aMore[1].iTests
-            Send AssertSAreEqual (sRoot + "UnitTests\oShop-Tests.pkg") aMore[1].sTestFile "where its tests are"
-            Send AssertSAreEqual "4 decisions, 1 test calls it" (MoreReason(oBuilder, aMore[1]))
-            Send Assert (MoreReason(oBuilder, aMore[0]) contains "only through other methods") "reached through others"
+            Send AssertSAreEqual "Tax" aMore[0].Tested.sName "named by a test: first"
+            Send AssertIAreEqual 1 aMore[0].iTests
+            Send AssertSAreEqual (sRoot + "UnitTests\oShop-Tests.pkg") aMore[0].sTestFile "where its tests are"
+            Send AssertSAreEqual "4 decisions, 1 test calls it" (MoreReason(oBuilder, aMore[0]))
+            Send AssertSAreEqual "Deep" aMore[1].Tested.sName "reached only through others: after, though most untried"
+            Send AssertIAreEqual 0 aMore[1].iTests
+            Send AssertSAreEqual "" aMore[1].sTestFile "no test names it"
+            Send Assert (MoreReason(oBuilder, aMore[1]) contains "only through other methods") "reached through others"
 
             // In AGENTS.md: the section, each method with where its tests are; and the prompt that asks for them
             Get _AnalyzedShop sRoot to Analysis
@@ -704,8 +704,8 @@
             Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "## Methods that need more tests") "the section"
-            Send Assert (sAll contains "1. `Deep` (class cShop) - AppSrc\cShop.pkg, line 40 - 6 decisions, no test calls it by name") "the most untried first"
-            Send Assert (sAll contains "2. `Tax` (class cShop) - AppSrc\cShop.pkg, line 10 - 4 decisions, 1 test calls it - its tests: `UnitTests\oShop-Tests.pkg`") "with where its tests are"
+            Send Assert (sAll contains "1. `Tax` (class cShop) - AppSrc\cShop.pkg, line 10 - 4 decisions, 1 test calls it - its tests: `UnitTests\oShop-Tests.pkg`") "named by a test first, with where its tests are"
+            Send Assert (sAll contains "2. `Deep` (class cShop) - AppSrc\cShop.pkg, line 40 - 6 decisions, no test calls it by name") "then one reached through others"
             Get MorePrompt of oBuilder (sRoot + "UnitTests") sRoot to sPrompt
             Send Assert (sPrompt contains "Read UnitTests\AGENTS.md and add tests for the methods it lists under Methods that need more tests") "the prompt"
             Send AssertFalse (sPrompt contains '"') "one argument on a command line"
@@ -1119,6 +1119,20 @@
             Get UsedSources of oBuilder asStub to asSources
             Send AssertIAreEqual 1 (SizeOfArray(asSources)) "the code under test only: not DFUnit, not an indented Use"
             Send AssertSAreEqual "corder.pkg" asSources[0]
+        End_Procedure
+
+        // Need more tests: a method a test names first, one reached only through other methods after it
+        {Published = True}
+        Procedure TestBuilder_CompareMoreNamedFirst
+            tBuilderMoreTests Named Through
+            Move 1 to Named.iTests
+            Move 1 to Named.Tested.iDecisions
+            Move 0 to Through.iTests
+            Move 9 to Through.Tested.iDecisions
+            Send AssertIAreEqual (LT) (CompareMore(oBuilder, Named, Through)) "named by a test: first, though it has fewer ways untried"
+            Send AssertIAreEqual (GT) (CompareMore(oBuilder, Through, Named)) "reached only through others: after"
+            Move 2 to Through.iTests
+            Send AssertIAreEqual (GT) (CompareMore(oBuilder, Named, Through)) "both named: the most ways untried first"
         End_Procedure
 
         // Kept tests: a file there is never written over, a stub not filled in yet gets no second one, and the root

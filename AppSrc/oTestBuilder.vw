@@ -158,6 +158,7 @@ Object oTestBuilder is a cRDCView
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
         Set psStubsWritten to ""
+        Send RefreshKeepTests
         Send UpdateSteps
         Send ShowReport
         // Closed once the report shows: it takes a moment too
@@ -238,6 +239,31 @@ Object oTestBuilder is a cRDCView
         Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + If((sKept <> ""), sKept, sFolder))
     End_Procedure
 
+    // The settings key of the analysed workspace's answer to KeepTestsWanted; "" before an analysis.
+    Function KeepTestsKey Returns String
+        tBuilderResult Analysis
+        If (psAnalyzed(Self) = "") Begin
+            Function_Return ""
+        End
+        Get pResult to Analysis
+        If (Analysis.WS.sSwsFile = "") Begin
+            Function_Return ""
+        End
+        Function_Return ("KeepTests " + Analysis.WS.sSwsFile)
+    End_Function
+
+    // New stubs go shows the analysed workspace's saved answer.
+    Procedure RefreshKeepTests
+        String sKey
+        Integer iSaved
+        Get KeepTestsKey to sKey
+        Move 0 to iSaved
+        If (sKey <> "") Begin
+            Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
+        End
+        Set Value of oKeepTests_cf to (If((iSaved = 1), CS_BuilderKeepYes, If((iSaved = 2), CS_BuilderKeepNo, CS_BuilderKeepAsk)))
+    End_Procedure
+
     // Whether the workspace of Analysis keeps its tests in the builder's folder (KeptTestsFolder): asked once per
     // workspace, the answer saved. Yes: the stubs are written there and stay, that folder is added to the workspace
     // file, and the root fixture sRoot gets a Use line for each test file. No: the stubs go to the builder's own
@@ -246,7 +272,7 @@ Object oTestBuilder is a cRDCView
         String sCRLF sKey
         Integer iSaved iAnswer
 
-        Move ("KeepTests " + Analysis.WS.sSwsFile) to sKey
+        Get KeepTestsKey to sKey
         Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
         If (iSaved <> 0) Begin
             Function_Return (iSaved = 1)
@@ -255,8 +281,9 @@ Object oTestBuilder is a cRDCView
         Get FTYesNoBox ("Keep the unit tests in " + KeptTestsFolder(oBuilder, Analysis.WS.sHome) + "?" + sCRLF + sCRLF + ;
             "Yes: the test stubs are written there and stay - a new run never removes or replaces them. That folder is added to the workspace's source folders (" + Analysis.WS.sSwsFile + ", the old file kept beside it), and " + sRoot + " gets a Use line for each test file there, so the test program runs them at once. Reopen the workspace in the Studio afterwards." + sCRLF + sCRLF + ;
             "No: the stubs are written to " + StubFolder(oBuilder, Analysis.WS.sHome) + ", replaced at each run, and you copy the ones you want into the test program yourself." + sCRLF + sCRLF + ;
-            "The answer is kept for this workspace.") "Write test stubs" MB_DEFBUTTON1 to iAnswer
+            "The answer is kept for this workspace: change it under New stubs go.") "Write test stubs" MB_DEFBUTTON1 to iAnswer
         Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((iAnswer = MBR_Yes), 1, 2))
+        Send RefreshKeepTests
         Function_Return (iAnswer = MBR_Yes)
     End_Function
 
@@ -910,6 +937,41 @@ Object oTestBuilder is a cRDCView
         Procedure OnChange
             If (psAnalyzed(oTestBuilder) <> "") Begin
                 Send ShowReport
+            End
+        End_Procedure
+    End_Object
+
+    // Where Write test stubs puts the stubs of the analysed workspace: the answer KeepTestsWanted saves, to see and to
+    // change. Changing it changes nothing that was written: the kept folder, its stubs, the workspace file's path and
+    // the Use lines stay.
+    Object oKeepTests_cf is a cRDCComboForm
+        Set Size to 13 220
+        Set Location to 46 290
+        Set Label to "New stubs go:"
+        Set Label_Justification_Mode to JMode_Right
+        Set Label_Col_Offset to 2
+        Set Entry_State to False
+        Set psToolTip to "For a workspace with a test program: into DFUnitTestBuilder\Tests, where they stay and the test program runs them - or into DFUnitTestBuilder, replaced at each run, to copy in by hand. Kept per workspace"
+
+        Procedure Combo_Fill_List
+            Send Combo_Add_Item CS_BuilderKeepAsk
+            Send Combo_Add_Item CS_BuilderKeepYes
+            Send Combo_Add_Item CS_BuilderKeepNo
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send Combo_Fill_List
+            Set Value to CS_BuilderKeepAsk
+        End_Procedure
+
+        // A choice is saved for the analysed workspace at once
+        Procedure OnChange
+            String sKey sValue
+            Get KeepTestsKey of oTestBuilder to sKey
+            If (sKey <> "") Begin
+                Get Value to sValue
+                Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((sValue = CS_BuilderKeepYes), 1, If((sValue = CS_BuilderKeepNo), 2, 0)))
             End
         End_Procedure
     End_Object
