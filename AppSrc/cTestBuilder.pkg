@@ -126,7 +126,8 @@ End_Struct
 // against iTests published tests that name it.
 Struct tBuilderMoreTests
     tCoverageMethod Tested
-    Integer iTests       // published tests (not stubs with a TODO) that name it; 0 = reached only through other methods
+    Integer iTests       // published tests (not stubs with a TODO) that name it, or call a helper of their file that does;
+                         // 0 = reached only through other methods
     String  sTestFile    // the first test file that names it, full path; "" when none does
 End_Struct
 
@@ -744,23 +745,45 @@ Class cTestBuilder is a cObject
         Function_Return asKept
     End_Function
 
+    // asWords sorted, each word once, joined by spaces; an empty word left out. Pure.
+    Function UniqueWordsJoined String[] asWords Returns String
+        String sPrev sJoined
+        Integer iWord
+        Move (SortArray(asWords)) to asWords
+        Move "" to sPrev
+        Move "" to sJoined
+        For iWord from 0 to (SizeOfArray(asWords) - 1)
+            If (asWords[iWord] <> sPrev and asWords[iWord] <> "") Begin
+                Move (sJoined + " " + asWords[iWord]) to sJoined
+            End
+            Move asWords[iWord] to sPrev
+        Loop
+        Function_Return (Trim(sJoined))
+    End_Function
+
     // The published tests in a test file's lines asCode: one entry per test procedure - under a { Published = True }
     // meta-tag, and without a TODO (a stub not filled in yet is no test) - with the lowercase words of its code, each
-    // once, joined by spaces. Read fast, line by line, as a large workspace has thousands of tests: a "//" comment is
-    // cut, but a string's words count - a test's messages name what it calls anyway. Pure.
+    // once, joined by spaces. A test gets the words of the file's helpers it calls too - a Procedure or Function of the
+    // file that is no test, such as a ScanSnippet that calls the method under test - and of the helpers those call
+    // (2026-12-12: 15 tests that reached their method through a helper of their fixture counted for nothing). Read
+    // fast, line by line, as a large workspace has thousands of tests: a "//" comment is cut, but a string's words
+    // count - a test's messages name what it calls anyway. Pure.
     Function TestWords String[] ByRef asCode Returns String[]
-        String[] asTests asWords asLineWords
-        String sLow sPrev sJoined
+        String[] asTests asWords asLineWords asHelperOf asHelperText asAll asHelperNames asHelperWords
+        Boolean[] abUsed
+        String sLow sName
         Handle hoCoverage
-        Integer iItem iWord iPos
-        Boolean bPublished bInTest bTodo
+        Integer iItem iWord iPos iIdx iTest
+        Boolean bPublished bInMethod bIsTest bTodo bAdded
 
         Get phoCoverage to hoCoverage
         Move False to bPublished
-        Move False to bInTest
+        Move False to bInMethod
+        Move False to bIsTest
         Move False to bTodo
+        Move "" to sName
         For iItem from 0 to (SizeOfArray(asCode) - 1)
-            If (bInTest and (asCode[iItem] contains "TODO")) Begin
+            If (bInMethod and (asCode[iItem] contains "TODO")) Begin
                 Move True to bTodo
             End
             Move (Lowercase(Trim(Replaces((Character(9)), asCode[iItem], " ")))) to sLow
@@ -769,28 +792,37 @@ Class cTestBuilder is a cObject
                     Move True to bPublished
                 End
             End
-            Else If (Left(sLow, 10) = "procedure ") Begin
-                Move bPublished to bInTest
+            Else If (Left(sLow, 10) = "procedure " or Left(sLow, 9) = "function ") Begin
+                // its name: the word after the keyword - after "Set" for a Procedure Set
+                Move (Trim(Right(sLow, (Length(sLow) - Pos(" ", sLow))))) to sName
+                If (Left(sName, 4) = "set ") Begin
+                    Move (Trim(Right(sName, (Length(sName) - 4)))) to sName
+                End
+                Move (Pos(" ", sName)) to iPos
+                If (iPos > 0) Begin
+                    Move (Left(sName, (iPos - 1))) to sName
+                End
+                Move (bPublished and (Left(sLow, 10) = "procedure ")) to bIsTest
+                Move True to bInMethod
                 Move False to bPublished
                 Move False to bTodo
                 Move (ResizeArray(asWords, 0)) to asWords
             End
-            Else If (Left(sLow, 13) = "end_procedure") Begin
-                If (bInTest and bTodo = False) Begin
-                    Move (SortArray(asWords)) to asWords
-                    Move "" to sPrev
-                    Move "" to sJoined
-                    For iWord from 0 to (SizeOfArray(asWords) - 1)
-                        If (asWords[iWord] <> sPrev) Begin
-                            Move (sJoined + " " + asWords[iWord]) to sJoined
+            Else If (Left(sLow, 13) = "end_procedure" or Left(sLow, 12) = "end_function") Begin
+                If (bInMethod) Begin
+                    If (bIsTest) Begin
+                        If (bTodo = False) Begin
+                            Move (UniqueWordsJoined(Self, asWords)) to asTests[SizeOfArray(asTests)]
                         End
-                        Move asWords[iWord] to sPrev
-                    Loop
-                    Move (Trim(sJoined)) to asTests[SizeOfArray(asTests)]
+                    End
+                    Else If (sName <> "") Begin
+                        Move sName to asHelperOf[SizeOfArray(asHelperOf)]
+                        Move (UniqueWordsJoined(Self, asWords)) to asHelperText[SizeOfArray(asHelperText)]
+                    End
                 End
-                Move False to bInTest
+                Move False to bInMethod
             End
-            Else If (bInTest and sLow <> "" and Left(sLow, 2) <> "//") Begin
+            Else If (bInMethod and sLow <> "" and Left(sLow, 2) <> "//") Begin
                 Move (Pos("//", sLow)) to iPos
                 If (iPos > 0) Begin
                     Move (Left(sLow, (iPos - 1))) to sLow
@@ -801,6 +833,57 @@ Class cTestBuilder is a cObject
                         Move asLineWords[iWord] to asWords[SizeOfArray(asWords)]
                     End
                 Loop
+            End
+        Loop
+        If (SizeOfArray(asHelperOf) = 0) Begin
+            Function_Return asTests
+        End
+
+        // the helpers by name, sorted for BinarySearchArray; a name the file declares twice (two fixtures) has the
+        // words of both
+        Move (SortArray(asHelperOf)) to asAll
+        For iItem from 0 to (SizeOfArray(asAll) - 1)
+            If (SizeOfArray(asHelperNames) = 0) Begin
+                Move asAll[iItem] to asHelperNames[0]
+            End
+            Else If (asHelperNames[SizeOfArray(asHelperNames) - 1] <> asAll[iItem]) Begin
+                Move asAll[iItem] to asHelperNames[SizeOfArray(asHelperNames)]
+            End
+        Loop
+        For iIdx from 0 to (SizeOfArray(asHelperNames) - 1)
+            Move "" to asHelperWords[iIdx]
+        Loop
+        For iItem from 0 to (SizeOfArray(asHelperOf) - 1)
+            Move (BinarySearchArray(asHelperOf[iItem], asHelperNames)) to iIdx
+            If (iIdx >= 0) Begin
+                Move (Trim(asHelperWords[iIdx] + " " + asHelperText[iItem])) to asHelperWords[iIdx]
+            End
+        Loop
+
+        // each test: its words, those of each helper they name, and of each helper those name - each helper once
+        For iTest from 0 to (SizeOfArray(asTests) - 1)
+            Move (StrSplitToArray(asTests[iTest], " ")) to asWords
+            For iIdx from 0 to (SizeOfArray(asHelperNames) - 1)
+                Move False to abUsed[iIdx]
+            Loop
+            Move False to bAdded
+            Move 0 to iWord
+            While (iWord < SizeOfArray(asWords))
+                Move (BinarySearchArray(asWords[iWord], asHelperNames)) to iIdx
+                If (iIdx >= 0) Begin
+                    If (abUsed[iIdx] = False) Begin
+                        Move True to abUsed[iIdx]
+                        Move True to bAdded
+                        Move (StrSplitToArray(asHelperWords[iIdx], " ")) to asLineWords
+                        For iPos from 0 to (SizeOfArray(asLineWords) - 1)
+                            Move asLineWords[iPos] to asWords[SizeOfArray(asWords)]
+                        Loop
+                    End
+                End
+                Increment iWord
+            Loop
+            If (bAdded) Begin
+                Move (UniqueWordsJoined(Self, asWords)) to asTests[iTest]
             End
         Loop
         Function_Return asTests
@@ -849,8 +932,9 @@ Class cTestBuilder is a cObject
 
     // The methods worth a test that a test calls (aMethods, measured) and that decide more than their tests try:
     // two decisions or more, and at least two of the ways through them (decisions + 1) more than the published
-    // tests that name them - asTestWords (TestWords: one entry per test), each test's file in asTestFileOf. A method
-    // a test reaches only through other methods has no test that names it. Most untried first (CompareMore). A name
+    // tests that name them - asTestWords (TestWords: one entry per test, with the words of the helpers of its file it
+    // calls), each test's file in asTestFileOf. A method a test reaches only through other methods of the code under
+    // test has no test that names it. Most untried first (CompareMore). A name
     // is matched as a word, so methods of the same name in two classes share one count. Pure.
     Function MoreTests tCoverageMethod[] ByRef aMethods String[] ByRef asTestWords String[] ByRef asTestFileOf Returns tBuilderMoreTests[]
         tBuilderMoreTests[] aMore
@@ -1151,8 +1235,9 @@ Class cTestBuilder is a cObject
                 Move CI_BuilderMoreTop to iLast
             End
             Move ("NEED MORE TESTS - many branches, few tests: the " + String(iLast) + " with the most branches per test") to asOut[SizeOfArray(asOut)]
-            Move "  A test calls each of them, but it has more If, Case and loop branches than tests that call it by name. Counted," to asOut[SizeOfArray(asOut)]
-            Move "  not measured: which branches a test takes is not known. 3. Add more tests asks an AI coding tool for them." to asOut[SizeOfArray(asOut)]
+            Move "  A test calls each of them, but it has more If, Case and loop branches than tests that call it by name -" to asOut[SizeOfArray(asOut)]
+            Move "  themselves or through a helper in their test file. Counted, not measured: which branches a test takes is" to asOut[SizeOfArray(asOut)]
+            Move "  not known. 3. Add more tests asks an AI coding tool for them." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             For iItem from 0 to (iLast - 1)
                 Get ShownPath of hoCoverage Analysis.aMore[iItem].Tested.sFile Analysis.WS.sHome to sShown

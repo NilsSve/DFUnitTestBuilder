@@ -743,6 +743,68 @@
             Send AssertFalse ((" " + asTests[0] + " ") contains " recalc ") "only the helper calls Recalc"
         End_Procedure
 
+        // A test that calls a helper of its file - a Function or Procedure that is no test - gets the helper's words, and
+        // those of the helpers it calls in turn; a helper no test calls adds nothing, and one that calls itself is read once
+        {Published = True}
+        Procedure TestBuilder_TestWordsThroughHelpers
+            String[] asCode asTests
+
+            Move "Object oScan_Tests is a cTestFixture" to asCode[0]
+            Move "    Function _Snippet String[] asLines Returns Integer" to asCode[1]
+            Move "        Get ScanLines of hoSubject (&asLines) to iHits" to asCode[2]
+            Move "        Function_Return iHits" to asCode[3]
+            Move "    End_Function" to asCode[4]
+            Move "    Procedure _Outer" to asCode[5]
+            Move "        Move (_Snippet(Self, asLines)) to iHits" to asCode[6]
+            Move "    End_Procedure" to asCode[7]
+            Move "    Procedure Set psStored String sValue" to asCode[8]
+            Move "        Send Store of hoSubject sValue" to asCode[9]
+            Move "    End_Procedure" to asCode[10]
+            Move "    Function _Unused Returns Integer" to asCode[11]
+            Move "        Get Recalc of hoSubject to iHits" to asCode[12]
+            Move "    End_Function" to asCode[13]
+            Move "    Function _Again Integer iDepth Returns Integer" to asCode[14]
+            Move "        Move (_Again(Self, iDepth)) to iDepth" to asCode[15]
+            Move "        Get Reset of hoSubject to iDepth" to asCode[16]
+            Move "    End_Function" to asCode[17]
+            Move "    {Published = True}" to asCode[18]
+            Move "    Procedure Test_Direct" to asCode[19]
+            Move "        Get _Snippet asLines to iHits" to asCode[20]
+            Move "    End_Procedure" to asCode[21]
+            Move "    {Published = True}" to asCode[22]
+            Move "    Procedure Test_TwoDeep" to asCode[23]
+            Move "        Send _Outer" to asCode[24]
+            Move "    End_Procedure" to asCode[25]
+            Move "    {Published = True}" to asCode[26]
+            Move "    Procedure Test_Setter" to asCode[27]
+            Move "        Set psStored to 'x'" to asCode[28]
+            Move "    End_Procedure" to asCode[29]
+            Move "    {Published = True}" to asCode[30]
+            Move "    Procedure Test_Plain" to asCode[31]
+            Move "        Get Total of hoSubject to iHits" to asCode[32]
+            Move "    End_Procedure" to asCode[33]
+            Move "    {Published = True}" to asCode[34]
+            Move "    Procedure Test_Loop" to asCode[35]
+            Move "        Get _Again 1 to iHits" to asCode[36]
+            Move "    End_Procedure" to asCode[37]
+            Move "    {Published = True}" to asCode[38]
+            Move "    Procedure Test_Stub" to asCode[39]
+            Move '        Get _Snippet asLines to iHits  // TODO - the expected value' to asCode[40]
+            Move "    End_Procedure" to asCode[41]
+            Move "End_Object" to asCode[42]
+            Get TestWords of oBuilder (&asCode) to asTests
+            Send AssertIAreEqual 5 (SizeOfArray(asTests)) "five tests; the stub and the helpers are none"
+            If (SizeOfArray(asTests) = 5) Begin
+                Send Assert ((" " + asTests[0] + " ") contains " scanlines ") "through the helper it calls"
+                Send Assert ((" " + asTests[1] + " ") contains " scanlines ") "through a helper of a helper"
+                Send Assert ((" " + asTests[2] + " ") contains " store ") "through a Procedure Set"
+                Send AssertFalse ((" " + asTests[3] + " ") contains " scanlines ") "a test that calls no helper"
+                Send AssertFalse ((" " + asTests[3] + " ") contains " recalc ") "a helper no test calls adds nothing"
+                Send Assert ((" " + asTests[4] + " ") contains " reset ") "a helper that calls itself, read once"
+                Send AssertFalse ((" " + asTests[0] + " ") contains " store ") "only the helpers it calls"
+            End
+        End_Procedure
+
         // The tested methods that decide more than their tests try: at least two decisions, and at least two ways
         // through them (decisions + 1) more than the tests that name them. Most untried first.
         {Published = True}

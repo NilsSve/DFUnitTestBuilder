@@ -45,8 +45,8 @@ How to fill one in:
 
 Adding more tests (step 3 when every test passes - `MoreTests`, `MorePrompt`): the generated `AGENTS.md` lists, under
 "Methods that need more tests", the tested methods with many branches, few tests - two decisions or more,
-and at least two of the ways through them (decisions + 1) more than the published tests that name them. A test with
-a TODO is a stub and counts for nothing. Add one test per untried way, beside the method's tests now.
+and at least two of the ways through them (decisions + 1) more than the published tests that name them - in their own
+code, or in a helper of their test file they call (`TestWords`). A test with a TODO is a stub and counts for nothing. Add one test per untried way, beside the method's tests now.
 
 The test program's own rules (the order in `UnitTests.src`, its `.cfg` and manifest) are under "Things that bite"
 below.
