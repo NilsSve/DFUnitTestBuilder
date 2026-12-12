@@ -66,9 +66,9 @@ Define CS_BuilderPromptMark    for "{prompt}"
 Define CS_BuilderStubsFolder for "Stubs"
 // Kept tests: the methods Write test stubs has written a stub for, one a line - a stub deleted is not written again
 Define CS_BuilderStubsRecord for "StubsWritten.txt"
-// The record of the methods an Add more tests round has gone through, beside it: the next round gets the next ones
+// The record of the methods an Add more tests round added tests for, beside it: the next round gets the next ones
 Define CS_BuilderMoreRecord  for "MoreTestsDone.txt"
-Define CS_BuilderMoreRound   for "MoreTestsRound.txt"   // an Add more tests round's methods, until a test file changes
+Define CS_BuilderMoreRound   for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
 Define CS_BuilderClaudeFile for "CLAUDE.md"
 Define CS_BuilderAgentsMark for "<!-- Written by DFUnitTestBuilder"
 
@@ -573,13 +573,28 @@ Class cTestBuilder is a cObject
         Function_Return (Left(sRecord, RightPos("\", sRecord)) + CS_BuilderMoreRound)
     End_Function
 
+    // The lines of an Add more tests round's file (MoreRoundFile): what it is, then asEntries, "<name>|<tests>" - the
+    // number of tests that called the method when the round started. Pure.
+    Function MoreRoundLines String[] asEntries Returns String[]
+        String[] asOut
+        Integer iItem
+        Move "// The methods of the Add more tests round DFUnitTestBuilder started last, each with the number of tests that" to asOut[0]
+        Move ("// called it then. The next analysis moves a method into " + CS_BuilderMoreRecord + " once more tests call it; until then,") to asOut[1]
+        Move "// the next round gets it again." to asOut[2]
+        For iItem from 0 to (SizeOfArray(asEntries) - 1)
+            Move asEntries[iItem] to asOut[SizeOfArray(asOut)]
+        Loop
+        Function_Return asOut
+    End_Function
+
     // An Add more tests round starts: the methods it gets - the first CI_BuilderMoreTop of Analysis.aMore, as AGENTS.md
-    // lists them, but for those the record (MoreRecordFile) has - wait in MoreRoundFile. The AI tool runs in a window
-    // of its own, so what it does is seen only later: the next analysis puts them into the record when a test file
-    // changed after this (SettleMoreTestsRound), and the next round gets the next ones; a round that changed nothing
-    // leaves them waiting, and the next round gets them again. Returns how many wait; 0 without kept tests.
+    // lists them, but for those the record (MoreRecordFile) has - wait in MoreRoundFile, each with the number of tests
+    // that call it now. The AI tool runs in a window of its own, so what it does is seen only later: the next analysis
+    // puts a method into the record once more tests call it (SettleMoreTestsRound), and the next round gets the next
+    // ones; a method no test was added for waits, and the next round gets it again (2026-12-12: a round that added
+    // tests for 4 of its 10 methods had all 10 recorded). Returns how many wait; 0 without kept tests.
     Function RecordMoreTestsRound tBuilderResult Analysis Returns Integer
-        String[] asOut asDone
+        String[] asEntries asDone
         String sRecord sName
         Integer iItem iLast iAdded
         Boolean bOk
@@ -588,8 +603,6 @@ Class cTestBuilder is a cObject
             Function_Return 0
         End
         Get StubsRecordNames sRecord to asDone
-        Move "// The methods of the Add more tests round DFUnitTestBuilder started last. The next analysis moves them into" to asOut[0]
-        Move ("// " + CS_BuilderMoreRecord + " once a test file has changed since; until then, the next round gets them again.") to asOut[1]
         Move (SizeOfArray(Analysis.aMore)) to iLast
         If (iLast > CI_BuilderMoreTop) Begin
             Move CI_BuilderMoreTop to iLast
@@ -598,69 +611,120 @@ Class cTestBuilder is a cObject
         For iItem from 0 to (iLast - 1)
             Move (Lowercase(Analysis.aMore[iItem].Tested.sName)) to sName
             If (SearchArray(sName, asDone) = -1) Begin
-                Move sName to asOut[SizeOfArray(asOut)]
+                Move (sName + "|" + String(Analysis.aMore[iItem].iTests)) to asEntries[SizeOfArray(asEntries)]
                 Move sName to asDone[SizeOfArray(asDone)]
                 Increment iAdded
             End
         Loop
         If (iAdded > 0) Begin
-            Get WriteRecordLines (MoreRoundFile(Self, sRecord)) asOut to bOk
+            Get WriteRecordLines (MoreRoundFile(Self, sRecord)) (MoreRoundLines(Self, asEntries)) to bOk
         End
         Function_Return iAdded
     End_Function
 
-    // The methods of the last Add more tests round (MoreRoundFile) go into the record sRecord when a test file changed
-    // after the round started: one of asTestFiles (the analysis's test files), or a .pkg in the record's folder. The
-    // round's file is then deleted; with no change, it stays. Returns how many names went into the record.
-    Function SettleMoreTestsRound String sRecord String[] asTestFiles Returns Integer
+    // The methods of an Add more tests round - asRound, its file's lines "<name>|<tests>" (StubsRecordNames of
+    // MoreRoundFile) - that a test was added for: more tests call it now than when the round started, by aMore (this
+    // analysis's MoreTests), or it is off that list - enough tests call it now, or it is gone. Returns their names;
+    // asWait gets the lines of the others, as they were. Pure.
+    Function MoreRoundSettled String[] asRound tBuilderMoreTests[] ByRef aMore String[] ByRef asWait Returns String[]
+        String[] asSettled asNone
+        String sName
+        Integer iItem iMore iBar iStarted iNow
+        Move asNone to asWait
+        For iItem from 0 to (SizeOfArray(asRound) - 1)
+            Move (Pos("|", asRound[iItem])) to iBar
+            If (iBar > 1) Begin
+                Move (Lowercase(Trim(Left(asRound[iItem], (iBar - 1))))) to sName
+                Move (Trim(Right(asRound[iItem], (Length(asRound[iItem]) - iBar)))) to iStarted
+                Move -1 to iNow
+                For iMore from 0 to (SizeOfArray(aMore) - 1)
+                    If (Lowercase(aMore[iMore].Tested.sName) = sName) Begin
+                        Move aMore[iMore].iTests to iNow
+                        Move (SizeOfArray(aMore)) to iMore
+                    End
+                Loop
+                If (iNow = -1 or iNow > iStarted) Begin
+                    Move sName to asSettled[SizeOfArray(asSettled)]
+                End
+                Else Begin
+                    Move asRound[iItem] to asWait[SizeOfArray(asWait)]
+                End
+            End
+        Loop
+        Function_Return asSettled
+    End_Function
+
+    // The methods of the last Add more tests round (MoreRoundFile) that a test was added for (MoreRoundSettled, by
+    // aMore: this analysis's MoreTests) go into the record sRecord; the others wait in the round's file, which is
+    // deleted once none does. A round's file without the numbers of tests (written before 2026-12-12 evening)
+    // goes into the record whole once a test file changed after the round started: one of asTestFiles (the analysis's
+    // test files), or a .pkg in the record's folder. Returns how many names went into the record.
+    Function SettleMoreTestsRound String sRecord String[] asTestFiles tBuilderMoreTests[] ByRef aMore Returns Integer
         tRFSearchResult[] aFound
-        String[] asOut asDone asRound
+        String[] asOut asDone asRound asSettled asWait
         String sRound sFolder
         Integer iItem iAdded
         DateTime dtStarted
-        Boolean bChanged bOk
+        Boolean bChanged bCounts bOk
         Get MoreRoundFile sRecord to sRound
         If (vFilePathExists(sRound) = False) Begin
             Function_Return 0
         End
-        Move (rfFileDate(sRound)) to dtStarted
-        Move (Left(sRecord, RightPos("\", sRecord))) to sFolder
-        Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
-        For iItem from 0 to (SizeOfArray(aFound) - 1)
-            Move (sFolder + aFound[iItem].sFilename) to asTestFiles[SizeOfArray(asTestFiles)]
-        Loop
-        Move False to bChanged
-        For iItem from 0 to (SizeOfArray(asTestFiles) - 1)
-            If (rfFileDate(asTestFiles[iItem]) > dtStarted) Begin
-                Move True to bChanged
-                Move (SizeOfArray(asTestFiles)) to iItem
+        Get StubsRecordNames sRound to asRound
+        Move True to bCounts
+        For iItem from 0 to (SizeOfArray(asRound) - 1)
+            If (Pos("|", asRound[iItem]) = 0) Begin
+                Move False to bCounts
             End
         Loop
-        If (bChanged = False) Begin
-            Function_Return 0
+        If (bCounts) Begin
+            Get MoreRoundSettled asRound (&aMore) (&asWait) to asSettled
+        End
+        Else Begin
+            Move (rfFileDate(sRound)) to dtStarted
+            Move (Left(sRecord, RightPos("\", sRecord))) to sFolder
+            Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+            For iItem from 0 to (SizeOfArray(aFound) - 1)
+                Move (sFolder + aFound[iItem].sFilename) to asTestFiles[SizeOfArray(asTestFiles)]
+            Loop
+            Move False to bChanged
+            For iItem from 0 to (SizeOfArray(asTestFiles) - 1)
+                If (rfFileDate(asTestFiles[iItem]) > dtStarted) Begin
+                    Move True to bChanged
+                    Move (SizeOfArray(asTestFiles)) to iItem
+                End
+            Loop
+            If (bChanged = False) Begin
+                Function_Return 0
+            End
+            Move asRound to asSettled
         End
         If (vFilePathExists(sRecord)) Begin
             Move (rfReadEncodedFileAsStringArray(sRecord)) to asOut
         End
         Else Begin
-            Move "// The methods an Add more tests round of DFUnitTestBuilder has gone through, one a line. The next round gets" to asOut[0]
-            Move "// the next ones on the Need more tests list. Take a line out to give that method another round; delete the" to asOut[1]
-            Move "// file to give them all one." to asOut[2]
+            Move "// The methods an Add more tests round of DFUnitTestBuilder added tests for, one a line. The next round gets" to asOut[0]
+            Move "// the next ones on the Need more tests list. Take a line out to give that method another round, add one to" to asOut[1]
+            Move "// leave a method out of the rounds; delete the file to give them all one." to asOut[2]
         End
         Get StubsRecordNames sRecord to asDone
-        Get StubsRecordNames sRound to asRound
         Move 0 to iAdded
-        For iItem from 0 to (SizeOfArray(asRound) - 1)
-            If (SearchArray(asRound[iItem], asDone) = -1) Begin
-                Move asRound[iItem] to asOut[SizeOfArray(asOut)]
-                Move asRound[iItem] to asDone[SizeOfArray(asDone)]
+        For iItem from 0 to (SizeOfArray(asSettled) - 1)
+            If (SearchArray(asSettled[iItem], asDone) = -1) Begin
+                Move asSettled[iItem] to asOut[SizeOfArray(asOut)]
+                Move asSettled[iItem] to asDone[SizeOfArray(asDone)]
                 Increment iAdded
             End
         Loop
         If (iAdded > 0) Begin
             Get WriteRecordLines sRecord asOut to bOk
         End
-        Move (rfDeleteFile(sRound)) to bOk
+        If (SizeOfArray(asWait) = 0) Begin
+            Move (rfDeleteFile(sRound)) to bOk
+        End
+        Else If (SizeOfArray(asSettled) > 0) Begin
+            Get WriteRecordLines sRound (MoreRoundLines(Self, asWait)) to bOk
+        End
         Function_Return iAdded
     End_Function
 
@@ -940,13 +1004,14 @@ Class cTestBuilder is a cObject
         End
         Get MoreTests (&Analysis.aMethods) (&asTestWords) (&asTestFileOf) to Analysis.aMore
         // ...but for those an Add more tests round has had: the list is a guess (branches against tests by name), and
-        // a round that finds a method's branches covered leaves it where it was - the next round gets the next ones
+        // a round that adds tests for a method leaves it where it was - the next round gets the next ones
         // (2026-12-12: the same ten came back after every round)
         Get MoreRecordFile WS to sMoreRecord
         If (sMoreRecord <> "") Begin
-            // the last round's methods count as done only once it changed a test file (2026-12-12: a round that
-            // wrote nothing had its ten methods recorded all the same)
-            Get SettleMoreTestsRound sMoreRecord asTestFileOf to iItem
+            // a method of the last round counts as done only once more tests call it (2026-12-12: a round that wrote
+            // nothing had its ten methods recorded all the same, and one that wrote tests for 4 of them all 10). A
+            // method a round leaves alone comes back in the next one; its name in the record leaves it out.
+            Get SettleMoreTestsRound sMoreRecord asTestFileOf (&Analysis.aMore) to iItem
             Get StubsRecordNames sMoreRecord to asMoreDone
             Get WithoutMoreDone (&Analysis.aMore) asMoreDone to Analysis.iMoreDone
         End

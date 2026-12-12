@@ -834,7 +834,7 @@ Object oTestBuilder is a cRDCView
         If (iAnswer <> MBR_Yes) Begin
             Procedure_Return
         End
-        // the methods this round gets wait: once a test file has changed, the next analysis records them and leaves them out
+        // the methods this round gets wait: the next analysis records each once more tests call it, and leaves it out
         If (bMore and HasCompileErrors(Self) = False and piLastFailed(Self) = 0) Begin
             Get RecordMoreTestsRound of oBuilder Analysis to iRecorded
         End
