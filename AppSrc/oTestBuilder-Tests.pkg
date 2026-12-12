@@ -541,7 +541,7 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
-        // AGENTS.md lists every stub with a TODO left, not as many as 'Stubs to write:' shows
+        // AGENTS.md lists every stub with a TODO left, not as many as the box under button 2 shows
         {Published = True}
         Procedure TestBuilder_StubbedRisk
             tBuilderResult Analysis
@@ -589,6 +589,44 @@
             Send Assert (sPrompt contains "Read D:\Elsewhere\AGENTS.md") "in full, outside the workspace"
             Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (AIToolParameters(oBuilder, ('"C:\Bin\claude.exe" "' + CS_BuilderPromptMark + '"'), 'Fill "in"')) "one argument; a double quote becomes a single one"
             Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
+        End_Procedure
+
+        // How many stubs Write test stubs would write: a method with a test procedure gets none; with kept tests, nor one
+        // the record of stubs written names
+        {Published = True}
+        Procedure TestBuilder_NewStubCount
+            tBuilderResult Analysis
+            String[] asLines asNames
+            String sRoot
+            Boolean bOk
+            Move (_Root(Self) + "NewStubs\") to sRoot
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
+            Move "    Procedure Test_Total" to asLines[1]
+            Move "    End_Procedure" to asLines[2]
+            Move "End_Object" to asLines[3]
+            Send _WriteFile (sRoot + "DFUnitTests\oOrder-Tests.pkg") asLines
+            Move (sRoot + "DFUnitTests\oOrder-Tests.pkg") to Analysis.asFiles[0]
+            Move "Total" to Analysis.aRisk[0].sName
+            Move (sRoot + "AppSrc\cOrder.pkg") to Analysis.aRisk[0].sFile
+            Move "Recalc" to Analysis.aRisk[1].sName
+            Move (sRoot + "AppSrc\cOrder.pkg") to Analysis.aRisk[1].sFile
+            Set psKeptTestsFolder of oBuilder to ""
+            Send AssertIAreEqual 1 (NewStubCount(oBuilder, Analysis, 20, (sRoot + "Stubs\"))) "Recalc: Total has a test procedure"
+            Send AssertIAreEqual 0 (NewStubCount(oBuilder, Analysis, 1, (sRoot + "Stubs\"))) "the riskiest one only: it has a test"
+            Move "recalc" to asNames[0]
+            Send AssertIAreEqual 1 (NewStubCountIn(oBuilder, Analysis, 20, asNames)) "only the list given counts: Total is not in it"
+            Move "total" to asNames[1]
+            Send AssertIAreEqual 0 (NewStubCountIn(oBuilder, Analysis, 20, asNames)) "both in it"
+            Move "// The methods DFUnitTestBuilder wrote a test stub for" to asLines[0]
+            Move "recalc" to asLines[1]
+            Move "" to asLines[2]
+            Move "" to asLines[3]
+            Send _WriteFile (sRoot + "DFUnitTests\StubsWritten.txt") asLines
+            Send AssertIAreEqual 1 (NewStubCount(oBuilder, Analysis, 20, (sRoot + "Stubs\"))) "the record counts only with kept tests"
+            Set psKeptTestsFolder of oBuilder to (sRoot + "DFUnitTests\")
+            Send AssertIAreEqual 0 (NewStubCount(oBuilder, Analysis, 20, (sRoot + "Stubs\"))) "kept tests: Recalc's stub was deleted"
+            Set psKeptTestsFolder of oBuilder to ""
+            Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
         // The AI tools step 3 can start: each one's program and how it takes its first instruction; Other...'s
@@ -1531,7 +1569,7 @@
             Get Analyze of oBuilder WS to Analysis
             Get RunTestsLine of oBuilder Analysis to sLine
             Send Assert (sLine contains "1 test file in DFUnitTests, and 1 stub file in DFUnitTests\Stubs (2 stubs not filled in yet)") sLine
-            Send Assert (sLine contains "whatever 'Stubs to write:' says") "not the combo's choice"
+            Send Assert (sLine contains "whatever the box under button 2 says") "not the combo's choice"
         End_Procedure
 
         {Published = True}
