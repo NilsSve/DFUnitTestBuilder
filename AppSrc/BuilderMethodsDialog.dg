@@ -1,0 +1,247 @@
+// BuilderMethodsDialog.dg - the methods of the last analysis, one list at a time: Test first (worth a test, and no
+// test calls them, riskiest first), Need more tests (many branches, few tests) and Hard to test (in views, dialogs
+// and programs). Read only: a click on a column's header sorts by it, again the other way round.
+//
+// In a window of its own, opened with 'Show methods...', so the main view holds the steps and the report only
+// (2026-12-12). Modal: no step runs while it is open, so it never shows a list older than the analysis. The list
+// chosen stays chosen for the next time. ShowBuilderMethods fills it and pops it up.
+Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
+Use cRDCComboForm.pkg
+Use cTextEdit.pkg
+Use cRDCButton.pkg
+Use cCJGrid.pkg
+Use cCJGridColumn.pkg
+Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid
+Use cTestBuilder.pkg
+
+Object oBuilderMethodsDialog is a cRDCModalPanel
+    Set Label to "Methods"
+    Set Size to 300 640
+    Set piMinSize to 150 320
+    Set Location to 2 2
+    Set Locate_Mode to Center_On_Panel
+    Set Border_Style to Border_Thick 
+    Set Icon to "Default.ico"
+
+    // The analysis shown, the builder object that makes its lists, and how many riskiest methods get a stub
+    Property tBuilderResult pResult
+    Property Handle phoBuilder 0
+    Property Integer piTop 0
+
+    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests or CB_ListHardToTest
+    Function ListWanted Returns Integer
+        String sValue
+        Get Value of oList_cf to sValue
+        If (Left(sValue, 4) = "Need") Begin
+            Function_Return CB_ListMoreTests
+        End
+        If (Left(sValue, 4) = "Hard") Begin
+            Function_Return CB_ListHardToTest
+        End
+        Function_Return CB_ListTestFirst
+    End_Function
+
+    // The grid shows the list the List combo names
+    Procedure ShowList
+        tBuilderResult Analysis
+        tBuilderListRow[] aRows
+        If (phoBuilder(Self) <> 0) Begin
+            Get pResult to Analysis
+            Get ListRows of (phoBuilder(Self)) Analysis (ListWanted(Self)) (piTop(Self)) to aRows
+        End
+        Send LoadRows of oMethods_grd aRows
+    End_Procedure
+
+    // How many methods each list holds, and the methods in none (ListCountLines)
+    Object oCounts_edt is a cTextEdit
+        Set Size to 45 628
+        Set Location to 6 6
+        Set Read_Only_State to True
+        Set psTypeFace to "Consolas"
+        Set piFontSize to (10 * 20)
+        Set peAnchors to anTopLeftRight
+    End_Object
+
+    // Which list the grid shows (ShowList)
+    Object oList_cf is a cRDCComboForm
+        Set Size to 13 260
+        Set Location to 56 54
+        Set Label to "Show in grid:"
+        Set Label_Justification_Mode to JMode_Right
+        Set Label_Col_Offset to 2
+        Set Entry_State to False
+        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. Click a column header to sort by it."
+
+        // The choices, with how many methods each list holds - from the analysis shown, once there is one
+        Procedure Combo_Fill_List
+            tBuilderResult Analysis
+            If (phoBuilder(oBuilderMethodsDialog) = 0) Begin
+                Send Combo_Add_Item "Test first - worth a test, and no test calls them"
+                Send Combo_Add_Item "Need more tests - many branches, few tests"
+                Send Combo_Add_Item "Hard to test - in views, dialogs and programs"
+                Procedure_Return
+            End
+            Get pResult of oBuilderMethodsDialog to Analysis
+            Send Combo_Add_Item ("Test first - " + String(SizeOfArray(Analysis.aRisk)) + " worth a test, and no test calls them")
+            Send Combo_Add_Item ("Need more tests - " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests")
+            Send Combo_Add_Item ("Hard to test - " + String(Analysis.iUI) + " in views, dialogs and programs")
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send Combo_Fill_List
+            Set Value to (Combo_Value(Self, 0))
+        End_Procedure
+
+        // Not while the window is made: setting the first choice sends OnChange before the grid exists
+        Procedure OnChange
+            If (phoBuilder(oBuilderMethodsDialog) <> 0) Begin
+                Send ShowList
+            End
+        End_Procedure
+    End_Object
+
+    Object oMethods_grd is a cCJGrid
+        Set Size to 202 628
+        Set Location to 74 6
+        Set peAnchors to anAll
+        Set pbReadOnly to True
+        Set pbFocusSubItems to False
+        Set pbSelectionEnable to True
+        Set pbHeaderReorders to True
+        Set pbHeaderTogglesDirection to True
+
+        Object oRank_col is a cCJGridColumn
+            Set piWidth to 52
+            Set psCaption to "#"
+            Set peDataType to Mask_Numeric_Window
+            Set peTextAlignment to xtpAlignmentRight
+        End_Object
+        Object oFile_col is a cCJGridColumn
+            Set piWidth to 264
+            Set psCaption to "File"
+        End_Object
+        Object oLine_col is a cCJGridColumn
+            Set piWidth to 66
+            Set psCaption to "Line"
+            Set peDataType to Mask_Numeric_Window
+            Set peTextAlignment to xtpAlignmentRight
+        End_Object
+        Object oMethod_col is a cCJGridColumn
+            Set piWidth to 449
+            Set psCaption to "Method"
+        End_Object
+        Object oClass_col is a cCJGridColumn
+            Set piWidth to 185
+            Set psCaption to "Class"
+        End_Object
+        Object oDecisions_col is a cCJGridColumn
+            Set piWidth to 86
+            Set psCaption to "Decisions"
+            Set psToolTip to "The If, Else If, Case, While, For and Repeat lines in the method"
+            Set peDataType to Mask_Numeric_Window
+            Set peTextAlignment to xtpAlignmentRight
+        End_Object
+        Object oLines_col is a cCJGridColumn
+            Set piWidth to 66
+            Set psCaption to "Lines"
+            Set psToolTip to "The code lines in the method"
+            Set peDataType to Mask_Numeric_Window
+            Set peTextAlignment to xtpAlignmentRight
+        End_Object
+        Object oCallers_col is a cCJGridColumn
+            Set piWidth to 79
+            Set psCaption to "Callers"
+            Set psToolTip to "The code lines in the workspace that name the method"
+            Set peDataType to Mask_Numeric_Window
+            Set peTextAlignment to xtpAlignmentRight
+        End_Object
+        Object oNote_col is a cCJGridColumn
+            Set piWidth to 319
+            Set psCaption to "Note"
+        End_Object
+
+        Procedure LoadRows tBuilderListRow[] aRows
+            tDataSourceRow[] TheData
+            Integer iItem iRank iFile iLine iMethod iClass iDecisions iLines iCallers iNote
+
+            If (not(IsComObjectCreated(Self))) Begin
+                Procedure_Return
+            End
+            Get piColumnId of oRank_col to iRank
+            Get piColumnId of oFile_col to iFile
+            Get piColumnId of oLine_col to iLine
+            Get piColumnId of oMethod_col to iMethod
+            Get piColumnId of oClass_col to iClass
+            Get piColumnId of oDecisions_col to iDecisions
+            Get piColumnId of oLines_col to iLines
+            Get piColumnId of oCallers_col to iCallers
+            Get piColumnId of oNote_col to iNote
+            For iItem from 0 to (SizeOfArray(aRows) - 1)
+                Move aRows[iItem].iRank      to TheData[iItem].sValue[iRank]
+                Move aRows[iItem].sShown     to TheData[iItem].sValue[iFile]
+                Move aRows[iItem].iLine      to TheData[iItem].sValue[iLine]
+                Move aRows[iItem].sDecl      to TheData[iItem].sValue[iMethod]
+                Move aRows[iItem].sClass     to TheData[iItem].sValue[iClass]
+                Move aRows[iItem].iDecisions to TheData[iItem].sValue[iDecisions]
+                Move aRows[iItem].iLines     to TheData[iItem].sValue[iLines]
+                Move aRows[iItem].iCallers   to TheData[iItem].sValue[iCallers]
+                Move aRows[iItem].sNote      to TheData[iItem].sValue[iNote]
+            Loop
+            If (SizeOfArray(TheData) > 0) Begin
+                Send ReInitializeData TheData False
+                Send MoveToFirstRow
+            End
+            Else Begin
+                Send InitializeData TheData
+            End
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send BuilderDarkGrid Self
+        End_Procedure
+    End_Object
+
+    Object oClose_btn is a cRDCButton
+        Set Label to "Close"
+        Set Size to 14 50
+        Set Location to 280 584
+        Set Default_State to True
+        Set peAnchors to anBottomRight
+
+        Procedure OnClick
+            Send Close_Panel
+        End_Procedure
+    End_Object
+
+    On_Key Key_Escape Send Close_Panel
+
+    // In the dark theme the title bar is dark too - once the window exists.
+    Procedure Page Integer iPageObject
+        Forward Send Page iPageObject
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+    End_Procedure
+
+    // The window with the lists of the analysis Analysis, made by hoBuilder (its ListRows), iTop riskiest methods
+    // getting a stub - the list chosen the last time shown first - until Close or Esc.
+    Procedure ShowBuilderMethods Handle hoBuilder tBuilderResult Analysis Integer iTop
+        Integer eList
+        Get ListWanted to eList
+        Set phoBuilder to hoBuilder
+        Set pResult to Analysis
+        Set piTop to iTop
+        Set Label to ("Methods - " + Analysis.WS.sSwsFile)
+        Set Value of oCounts_edt to (StrJoinFromArray(ListCountLines(hoBuilder, Analysis, iTop), (Character(13) + Character(10))))
+        Send Combo_Delete_Data of oList_cf
+        Send Combo_Fill_List of oList_cf
+        Set Value of oList_cf to (Combo_Value(oList_cf, eList))
+        Send ShowList
+        Send Popup
+    End_Procedure
+End_Object

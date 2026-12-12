@@ -45,7 +45,7 @@ Define CS_BuilderFolder      for "DFUnitTests"
 // The instructions for an AI coding tool, beside the stubs (WriteAgentFiles); the first line of each marks it as
 // this program's, so only such a file is ever replaced.
 Define CS_BuilderAgentsFile for "AGENTS.md"
-// 'New stubs go:' (under '2. Write test stubs'): the answers to whether a workspace keeps its tests in the builder's folder (KeepTestsWanted)
+// 'New stubs go:' (for '2. Write test stubs'): the answers to whether a workspace keeps its tests in the builder's folder (KeepTestsWanted)
 Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
 Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
 Define CS_BuilderKeepNo       for "Into DFUnitTests\Stubs, copied by hand"
@@ -66,6 +66,9 @@ Define CS_BuilderPromptMark    for "{prompt}"
 Define CS_BuilderStubsFolder for "Stubs"
 // Kept tests: the methods Write test stubs has written a stub for, one a line - a stub deleted is not written again
 Define CS_BuilderStubsRecord for "StubsWritten.txt"
+// The record of the methods an Add more tests round has gone through, beside it: the next round gets the next ones
+Define CS_BuilderMoreRecord  for "MoreTestsDone.txt"
+Define CS_BuilderMoreRound   for "MoreTestsRound.txt"   // an Add more tests round's methods, until a test file changes
 Define CS_BuilderClaudeFile for "CLAUDE.md"
 Define CS_BuilderAgentsMark for "<!-- Written by DFUnitTestBuilder"
 
@@ -134,9 +137,12 @@ Struct tBuilderResult
     tRFSearchResult[] aCoverageFiles   // the *.coverage.txt files read in the Programs folder
     tCoverageMethod[] aMethods         // every method of every file read (cTestCoverage.ScanFile)
     tCoverageMethod[] aRisk            // the methods worth a test that no test calls, riskiest first
-    tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first
+    tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first -
+                                       // but for those an Add more tests round has had (CS_BuilderMoreRecord)
+    Integer           iMoreDone        // ...those left out: an Add more tests round has had them
     Integer           iTestFiles       // test files skipped
     Integer           iGenerated       // generated files skipped: COM proxy classes, DUF database updates (IsGeneratedFile)
+    Integer           iIgnored         // files git ignores skipped: not part of the code - TestBench output, scratch (GitIgnoredFiles)
     Integer           iLogic           // methods worth a test
     Integer           iLogicCalled     // ...that a test calls
     Integer           iUI              // methods in views, dialogs and programs
@@ -177,6 +183,16 @@ Struct tBuilderTestFailure
                          // CS_BuilderStubTodo), or a test skipped on purpose, with its reason as the message (bStub False)
 End_Struct
 
+// A file as it was before PromoteFilledStubs changed it (SaveFileForUndo), to put back when the moved stubs stop the
+// test program compiling (RestoreSavedFiles): its lines in their form, or bExisted False - a file it made.
+Struct tBuilderSavedFile
+    String   sPath
+    Boolean  bExisted
+    String[] asLines
+    Boolean  bBom
+    String   sBreak
+End_Struct
+
 Class cTestBuilder is a cObject
 
     Procedure Construct_Object
@@ -191,6 +207,13 @@ Class cTestBuilder is a cObject
         // Stubs subfolder and stay - never cleared, a file there never written over - and AGENTS.md says they are in the
         // test program already. "": the stubs are replaced at the next run (SaveRun, WriteStubs, AgentLines).
         Property String psKeptTestsFolder ""
+        // The last compile's error lines, each "While compiling <file>:" line kept above its errors (BuildTestProgram);
+        // empty when it compiled. psCompileMoved: the stub files put back in the Stubs folder after their move up stopped
+        // the compile - the test program compiles without them - else "".
+        Property String[] pasCompileErrors
+        Property String psCompileMoved ""
+        // What PromoteFilledStubs changed, to put back (RestoreSavedFiles)
+        Property tBuilderSavedFile[] paSavedFiles
         // How long the compile and the test run took the last time, in seconds (0: not known) - what RunShown
         // measures against - and how long they took this time
         Property Integer piExpectedBuildSeconds 0
@@ -526,6 +549,121 @@ Class cTestBuilder is a cObject
         Function_Return asNames
     End_Function
 
+    // aMore without the methods asDone names (lowercase, StubsRecordNames of CS_BuilderMoreRecord): an Add more tests
+    // round has had them. Returns how many were left out. Pure.
+    Function WithoutMoreDone tBuilderMoreTests[] ByRef aMore String[] asDone Returns Integer
+        tBuilderMoreTests[] aKept
+        Integer iItem
+        If (SizeOfArray(asDone) = 0) Begin
+            Function_Return 0
+        End
+        For iItem from 0 to (SizeOfArray(aMore) - 1)
+            If (SearchArray(Lowercase(aMore[iItem].Tested.sName), asDone) = -1) Begin
+                Move aMore[iItem] to aKept[SizeOfArray(aKept)]
+            End
+        Loop
+        Move (SizeOfArray(aMore) - SizeOfArray(aKept)) to iItem
+        Move aKept to aMore
+        Function_Return iItem
+    End_Function
+
+    // The file an Add more tests round's methods wait in (CS_BuilderMoreRound), beside the record sRecord
+    // (MoreRecordFile). Pure.
+    Function MoreRoundFile String sRecord Returns String
+        Function_Return (Left(sRecord, RightPos("\", sRecord)) + CS_BuilderMoreRound)
+    End_Function
+
+    // An Add more tests round starts: the methods it gets - the first CI_BuilderMoreTop of Analysis.aMore, as AGENTS.md
+    // lists them, but for those the record (MoreRecordFile) has - wait in MoreRoundFile. The AI tool runs in a window
+    // of its own, so what it does is seen only later: the next analysis puts them into the record when a test file
+    // changed after this (SettleMoreTestsRound), and the next round gets the next ones; a round that changed nothing
+    // leaves them waiting, and the next round gets them again. Returns how many wait; 0 without kept tests.
+    Function RecordMoreTestsRound tBuilderResult Analysis Returns Integer
+        String[] asOut asDone
+        String sRecord sName
+        Integer iItem iLast iAdded
+        Boolean bOk
+        Get MoreRecordFile Analysis.WS to sRecord
+        If (sRecord = "" or SizeOfArray(Analysis.aMore) = 0) Begin
+            Function_Return 0
+        End
+        Get StubsRecordNames sRecord to asDone
+        Move "// The methods of the Add more tests round DFUnitTestBuilder started last. The next analysis moves them into" to asOut[0]
+        Move ("// " + CS_BuilderMoreRecord + " once a test file has changed since; until then, the next round gets them again.") to asOut[1]
+        Move (SizeOfArray(Analysis.aMore)) to iLast
+        If (iLast > CI_BuilderMoreTop) Begin
+            Move CI_BuilderMoreTop to iLast
+        End
+        Move 0 to iAdded
+        For iItem from 0 to (iLast - 1)
+            Move (Lowercase(Analysis.aMore[iItem].Tested.sName)) to sName
+            If (SearchArray(sName, asDone) = -1) Begin
+                Move sName to asOut[SizeOfArray(asOut)]
+                Move sName to asDone[SizeOfArray(asDone)]
+                Increment iAdded
+            End
+        Loop
+        If (iAdded > 0) Begin
+            Get WriteRecordLines (MoreRoundFile(Self, sRecord)) asOut to bOk
+        End
+        Function_Return iAdded
+    End_Function
+
+    // The methods of the last Add more tests round (MoreRoundFile) go into the record sRecord when a test file changed
+    // after the round started: one of asTestFiles (the analysis's test files), or a .pkg in the record's folder. The
+    // round's file is then deleted; with no change, it stays. Returns how many names went into the record.
+    Function SettleMoreTestsRound String sRecord String[] asTestFiles Returns Integer
+        tRFSearchResult[] aFound
+        String[] asOut asDone asRound
+        String sRound sFolder
+        Integer iItem iAdded
+        DateTime dtStarted
+        Boolean bChanged bOk
+        Get MoreRoundFile sRecord to sRound
+        If (vFilePathExists(sRound) = False) Begin
+            Function_Return 0
+        End
+        Move (rfFileDate(sRound)) to dtStarted
+        Move (Left(sRecord, RightPos("\", sRecord))) to sFolder
+        Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move (sFolder + aFound[iItem].sFilename) to asTestFiles[SizeOfArray(asTestFiles)]
+        Loop
+        Move False to bChanged
+        For iItem from 0 to (SizeOfArray(asTestFiles) - 1)
+            If (rfFileDate(asTestFiles[iItem]) > dtStarted) Begin
+                Move True to bChanged
+                Move (SizeOfArray(asTestFiles)) to iItem
+            End
+        Loop
+        If (bChanged = False) Begin
+            Function_Return 0
+        End
+        If (vFilePathExists(sRecord)) Begin
+            Move (rfReadEncodedFileAsStringArray(sRecord)) to asOut
+        End
+        Else Begin
+            Move "// The methods an Add more tests round of DFUnitTestBuilder has gone through, one a line. The next round gets" to asOut[0]
+            Move "// the next ones on the Need more tests list. Take a line out to give that method another round; delete the" to asOut[1]
+            Move "// file to give them all one." to asOut[2]
+        End
+        Get StubsRecordNames sRecord to asDone
+        Get StubsRecordNames sRound to asRound
+        Move 0 to iAdded
+        For iItem from 0 to (SizeOfArray(asRound) - 1)
+            If (SearchArray(asRound[iItem], asDone) = -1) Begin
+                Move asRound[iItem] to asOut[SizeOfArray(asOut)]
+                Move asRound[iItem] to asDone[SizeOfArray(asDone)]
+                Increment iAdded
+            End
+        Loop
+        If (iAdded > 0) Begin
+            Get WriteRecordLines sRecord asOut to bOk
+        End
+        Move (rfDeleteFile(sRound)) to bOk
+        Function_Return iAdded
+    End_Function
+
     // asCalled (the coverage files' message names, msg_x / get_x / set_x, sorted) without the methods in asPending
     // (PendingStubNames). Pure.
     Function WithoutPending String[] asCalled String[] asPending Returns String[]
@@ -725,7 +863,8 @@ Class cTestBuilder is a cObject
     Function Analyze tBuilderWorkspace WS Returns tBuilderResult
         tBuilderResult Analysis
         tCoverageMethod[] aNone
-        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf
+        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf asMoreDone
+        String sMoreRecord
         Handle hoCoverage hoPanel
         Integer iFile iFiles iN iItem
 
@@ -736,6 +875,10 @@ Class cTestBuilder is a cObject
         Get phoCoverage to hoCoverage
         Get CalledNames of hoCoverage WS.sPrograms (&Analysis.aCoverageFiles) to asCalled
         Get SourceFiles WS to Analysis.asFiles
+        // A file git ignores is not part of the code - a test bench's output, rewritten at each run, or a scratch file:
+        // no stub for it, and none of its methods in a list (2026-12-12: TestBench's RefactoredCode.pkg got new stubs
+        // after every TestBench run)
+        Get WithoutIgnoredFiles WS.sHome (&Analysis.asFiles) to Analysis.iIgnored
         // A stub still to fill in calls its method too: that is no test of it
         Get WithoutPending asCalled (PendingStubNames(Self, Analysis.asFiles)) to asCalled
         Get phoRunPanel to hoPanel
@@ -796,6 +939,17 @@ Class cTestBuilder is a cObject
             Send ShowRunProgress of hoPanel 0 950 "Comparing the tests with the methods' branches"
         End
         Get MoreTests (&Analysis.aMethods) (&asTestWords) (&asTestFileOf) to Analysis.aMore
+        // ...but for those an Add more tests round has had: the list is a guess (branches against tests by name), and
+        // a round that finds a method's branches covered leaves it where it was - the next round gets the next ones
+        // (2026-12-12: the same ten came back after every round)
+        Get MoreRecordFile WS to sMoreRecord
+        If (sMoreRecord <> "") Begin
+            // the last round's methods count as done only once it changed a test file (2026-12-12: a round that
+            // wrote nothing had its ten methods recorded all the same)
+            Get SettleMoreTestsRound sMoreRecord asTestFileOf to iItem
+            Get StubsRecordNames sMoreRecord to asMoreDone
+            Get WithoutMoreDone (&Analysis.aMore) asMoreDone to Analysis.iMoreDone
+        End
         Function_Return Analysis
     End_Function
 
@@ -981,13 +1135,27 @@ Class cTestBuilder is a cObject
         Function_Return asOut
     End_Function
 
-    // What the window shows above its lists, in a few lines: the workspace, how much is tested, and how many methods
-    // each list holds - the lists are rows in the grid below it (ListRows), and every line of them is in the report
-    // file. iTop methods get a stub. Pure.
+    // How many methods each list holds, a line each, and the methods in none: what 'Show methods...' shows above its
+    // grid (2026-12-12 - the report box showed them before). iTop methods get a stub. Pure.
+    Function ListCountLines tBuilderResult Analysis Integer iTop Returns String[]
+        String[] asOut
+        Integer iUntested
+        Get TopCount Analysis iTop to iTop
+        Move (Analysis.iLogic - Analysis.iLogicCalled) to iUntested
+        Move ("Test first:       " + String(iUntested) + " worth a test, and no test calls them" + If((iTop > 0), (" - the " + String(iTop) + " riskiest get a stub"), "")) to asOut[SizeOfArray(asOut)]
+        Move ("Need more tests:  " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests - more If, Case and loop branches than tests that call them by name" + ;
+            If((Analysis.iMoreDone > 0), (" (and " + String(Analysis.iMoreDone) + " more that an Add more tests round has had - " + CS_BuilderMoreRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
+        Move ("Hard to test:     " + String(Analysis.iUI) + " in views, dialogs and programs, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("In no list:       " + String(Analysis.iTrivial) + " with no decision and at most two lines. Files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files skipped: " + String(Analysis.iTestFiles) + If((Analysis.iGenerated > 0), (", generated files skipped: " + String(Analysis.iGenerated)), "") + If((Analysis.iIgnored > 0), (", files git ignores skipped: " + String(Analysis.iIgnored)), "")) to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // What the report box shows of the analysis, in a few lines: the workspace, how much is tested, and what to do -
+    // the lists and their counts are in 'Show methods...' (ListRows, ListCountLines), and every line of them is in the
+    // report file. iTop methods get a stub. Pure.
     Function OverviewLines tBuilderResult Analysis Integer iTop Returns String[]
         String[] asOut
         String sRun
-        Integer iUntested
 
         Get TopCount Analysis iTop to iTop
         Move ("Test coverage of " + Analysis.WS.sName + "   (" + Analysis.WS.sSwsFile + ")") to asOut[0]
@@ -1005,13 +1173,7 @@ Class cTestBuilder is a cObject
             Move ("'4. Run tests' writes a coverage file into " + Analysis.WS.sPrograms + " when the test program records one - the report says how.") to asOut[SizeOfArray(asOut)]
         End
         Move "" to asOut[SizeOfArray(asOut)]
-        Move (Analysis.iLogic - Analysis.iLogicCalled) to iUntested
-        Move ("  Test first:       " + String(iUntested) + " worth a test, and no test calls them" + If((iTop > 0), (" - the " + String(iTop) + " riskiest get a stub"), "")) to asOut[SizeOfArray(asOut)]
-        Move ("  Need more tests:  " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests - more If, Case and loop branches than tests that call them by name") to asOut[SizeOfArray(asOut)]
-        Move ("  Hard to test:     " + String(Analysis.iUI) + " in views, dialogs and programs, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
-        Move ("  In no list:       " + String(Analysis.iTrivial) + " with no decision and at most two lines. Files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files skipped: " + String(Analysis.iTestFiles) + If((Analysis.iGenerated > 0), (", generated files skipped: " + String(Analysis.iGenerated)), "")) to asOut[SizeOfArray(asOut)]
-        Move "" to asOut[SizeOfArray(asOut)]
-        Move "The grid below shows one of these lists at a time: pick which in the box above it, and click a column's header to sort by it. It is only for looking - it changes nothing that is written." to asOut[SizeOfArray(asOut)]
+        Move "'Show methods...' shows the methods in three lists - those worth a test that no test calls, riskiest first; those that need more tests; those hard to test - with how many each holds. It is only for looking - it changes nothing that is written." to asOut[SizeOfArray(asOut)]
         Move ("'2. Write test stubs' writes new stubs for the riskiest methods that have no test. Choose how many in the box under button 2. The three lists are saved to " + CS_BuilderReportFile + " too.") to asOut[SizeOfArray(asOut)]
         Get RunTestsLine Analysis to sRun
         If (sRun <> "") Begin
@@ -1224,6 +1386,15 @@ Class cTestBuilder is a cObject
     Function WriteLines String sFile String[] asLines Returns Boolean
         Boolean bOk
         Get rfWriteEncodedFileFromStringArray (&asLines) sFile C_NewLine False to bOk
+        Function_Return bOk
+    End_Function
+
+    // A record's lines (CS_BuilderStubsRecord, CS_BuilderMoreRecord) into sFile, ending in a line break as a text file
+    // a git diff reads does - WriteLines leaves the last line without one, as the Studio writes its source files.
+    // False when not written.
+    Function WriteRecordLines String sFile String[] asLines Returns Boolean
+        Boolean bOk
+        Get rfWriteEncodedFileFromStringArrayEx (&asLines) sFile C_NewLine False True to bOk
         Function_Return bOk
     End_Function
 
@@ -1448,7 +1619,7 @@ Class cTestBuilder is a cObject
                     Move asRecord[iItem] to asOut[SizeOfArray(asOut)]
                 End
             Loop
-            Get WriteLines sRecord asOut to bOk
+            Get WriteRecordLines sRecord asOut to bOk
         End
         Function_Return iWritten
     End_Function
@@ -1510,6 +1681,22 @@ Class cTestBuilder is a cObject
     // Pure.
     Function KeptTestsFolder String sHome Returns String
         Function_Return (StubFolder(Self, sHome))
+    End_Function
+
+    // The record of the methods Add more tests rounds have had (CS_BuilderMoreRecord): in the kept tests' folder - the
+    // one psKeptTestsFolder names while stubs are written, else DFUnitTests when the workspace keeps its tests there
+    // (KeepsTests), as WriteAgentFiles finds it. psKeptTestsFolder is set only for a moment, so it alone is not enough
+    // (2026-12-12: the record was never read or written). "" without kept tests.
+    Function MoreRecordFile tBuilderWorkspace WS Returns String
+        String sFolder
+        Get psKeptTestsFolder to sFolder
+        If (sFolder = "" and KeepsTests(Self, WS)) Begin
+            Get KeptTestsFolder WS.sHome to sFolder
+        End
+        If (sFolder = "") Begin
+            Function_Return ""
+        End
+        Function_Return (vFolderFormat(sFolder) + CS_BuilderMoreRecord)
     End_Function
 
     // The kept tests' folder as the workspace file names it among its source folders: from the home folder. Pure.
@@ -1752,10 +1939,10 @@ Class cTestBuilder is a cObject
     Function AddKeptUsesToRoot String sRoot String sFolder String sProgram String[] ByRef asLog Returns Integer
         tRFSearchResult[] aFound
         UChar[] ucDep
-        String[] asFixtures asOld asNew asSources asOut
+        String[] asFixtures asOld asNew asSources asOut asNotes asCode
         String sBreak sDep
         Integer iItem iSource
-        Boolean bBom bOk bIn
+        Boolean bBom bOk bIn bNote
 
         Move (Left(sProgram, (Length(sProgram) - 4)) + ".x64.dep") to sDep
         If (vFilePathExists(sDep) = 0) Begin
@@ -1765,7 +1952,8 @@ Class cTestBuilder is a cObject
         Get ReadBytes sDep to ucDep
         Move (rfFileSearch((vFolderFormat(sFolder) + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
         For iItem from 0 to (SizeOfArray(aFound) - 1)
-            Get UsedSources (rfReadEncodedFileAsStringArray(vFolderFormat(sFolder) + aFound[iItem].sFilename)) to asSources
+            Move (rfReadEncodedFileAsStringArray(vFolderFormat(sFolder) + aFound[iItem].sFilename)) to asCode
+            Get UsedSources asCode to asSources
             Move True to bIn
             For iSource from 0 to (SizeOfArray(asSources) - 1)
                 If (bIn and DepHasFile(Self, ucDep, asSources[iSource]) = False) Begin
@@ -1776,10 +1964,21 @@ Class cTestBuilder is a cObject
                 Move aFound[iItem].sFilename to asFixtures[SizeOfArray(asFixtures)]
             End
             Else Begin
-                Move aFound[iItem].sFilename to asOut[SizeOfArray(asOut)]
+                // every test in it skipped on purpose, with why: a note, never to get a Use line - not one to add
+                Get OnlyDeliberateSkips asCode to bNote
+                If (bNote) Begin
+                    Move aFound[iItem].sFilename to asNotes[SizeOfArray(asNotes)]
+                End
+                Else Begin
+                    Move aFound[iItem].sFilename to asOut[SizeOfArray(asOut)]
+                End
             End
         Loop
         Move (SortArray(asFixtures)) to asFixtures
+        If (SizeOfArray(asNotes) > 0) Begin
+            Move (String(SizeOfArray(asNotes)) + If((SizeOfArray(asNotes) = 1), " test file holds", " test files hold") + " only tests skipped on purpose, each saying why its method is not unit tested (" + ;
+                StrJoinFromArray(asNotes, ", ") + "): kept as notes, with no Use line. Delete one that is not worth keeping.") to asLog[SizeOfArray(asLog)]
+        End
         If (SizeOfArray(asOut) > 0) Begin
             Move (String(SizeOfArray(asOut)) + " test file(s) in " + sFolder + " test a package the test program does not have yet, so they got no Use line: that package can need what only the real program has (its globals, its views). Add a file's Use line to " + sRoot + " once its test is filled in and the package compiles in the test program:") to asLog[SizeOfArray(asLog)]
             For iItem from 0 to (SizeOfArray(asOut) - 1)
@@ -1809,14 +2008,62 @@ Class cTestBuilder is a cObject
 
     // ---- Moving and merging test files ------------------------------------------------------------------------
 
+    // Whether the bytes ucData are well-formed UTF-8 - plain ASCII is too. A file in the Windows or OEM code page
+    // with any letter past ASCII (an e acute as the one byte 233) is not: the byte after such a letter is no
+    // continuation byte. Each byte is read into an Integer first: a UChar of 128 or more reads as negative in an
+    // expression. Pure.
+    Function IsWellFormedUtf8 UChar[] ucData Returns Boolean
+        Integer iItem iSize iByte iFollow iNext
+        Move (SizeOfArray(ucData)) to iSize
+        Move 0 to iItem
+        While (iItem < iSize)
+            Move ucData[iItem] to iByte
+            If (iByte < 0) Begin
+                Move (iByte + 256) to iByte
+            End
+            If (iByte < 128) Begin
+                Move 0 to iFollow
+            End
+            Else If (iByte >= 194 and iByte <= 223) Begin
+                Move 1 to iFollow
+            End
+            Else If (iByte >= 224 and iByte <= 239) Begin
+                Move 2 to iFollow
+            End
+            Else If (iByte >= 240 and iByte <= 244) Begin
+                Move 3 to iFollow
+            End
+            Else Begin
+                Function_Return False
+            End
+            If ((iItem + iFollow) >= iSize) Begin
+                Function_Return False
+            End
+            While (iFollow > 0)
+                Increment iItem
+                Move ucData[iItem] to iNext
+                If (iNext < 0) Begin
+                    Move (iNext + 256) to iNext
+                End
+                If (iNext < 128 or iNext > 191) Begin
+                    Function_Return False
+                End
+                Decrement iFollow
+            Loop
+            Increment iItem
+        Loop
+        Function_Return True
+    End_Function
+
     // The lines of the text file sFile, for a change that keeps its form: bBom gets whether it starts with the UTF-8
-    // BOM, sBreak its line end (CR LF, or LF). sBreak is "" when the file is not there, or is in neither UTF-8 nor
-    // plain ASCII: such a file is not to be changed (WriteTextKeepingForm).
+    // BOM, sBreak its line end (CR LF, or LF). sBreak is "" when the file is not there, or is not UTF-8 (with or
+    // without a BOM) - a file in the Windows or OEM code page: such a file is not to be changed (WriteTextKeepingForm).
+    // A file without a BOM counts as UTF-8 when its bytes are well-formed UTF-8 (2026-12-12: a test file with one
+    // e acute in a comment, UTF-8 without a BOM, was refused, so a filled-in stub could not be merged into it).
     Function TextLinesKeepingForm String sFile Boolean ByRef bBom String ByRef sBreak Returns String[]
         UChar[] ucData
         String[] asLines
         String sText
-        Integer iItem
 
         Move False to bBom
         Move "" to sBreak
@@ -1825,12 +2072,8 @@ Class cTestBuilder is a cObject
         End
         Get ReadBytes sFile to ucData
         Move (SizeOfArray(ucData) >= 3 and ucData[0] = 239 and ucData[1] = 187 and ucData[2] = 191) to bBom
-        If (bBom = False) Begin
-            For iItem from 0 to (SizeOfArray(ucData) - 1)
-                If (ucData[iItem] > 127) Begin
-                    Function_Return asLines
-                End
-            Loop
+        If (bBom = False and IsWellFormedUtf8(Self, ucData) = False) Begin
+            Function_Return asLines
         End
         Move (rfUtf8BytesToString(rfStripUtf8Bom(ucData))) to sText
         Move (If((sText contains (Character(13) + Character(10))), (Character(13) + Character(10)), Character(10))) to sBreak
@@ -1904,6 +2147,61 @@ Class cTestBuilder is a cObject
             End
         Loop
     End_Procedure
+
+    // Whether every test in a test file's lines asCode is skipped on purpose: each Test_ procedure has a Send Skip that
+    // is not a stub's TODO (CS_BuilderStubTodo), and there is at least one. Such a file is a note of why its methods
+    // are not unit tested - their package cannot go into the test program. Pure.
+    Function OnlyDeliberateSkips String[] asCode Returns Boolean
+        Integer iItem iTests iSkipped
+        Boolean bInTest bSkip
+        String sLow
+        Move 0 to iTests
+        Move 0 to iSkipped
+        Move False to bInTest
+        Move False to bSkip
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Move (Lowercase(Trim(Replaces(Character(9), asCode[iItem], " ")))) to sLow
+            If (Left(ProcedureName(Self, asCode[iItem]), 5) = "test_") Begin
+                Increment iTests
+                Move True to bInTest
+                Move False to bSkip
+            End
+            Else If (bInTest and Left(sLow, 10) = "send skip " and (asCode[iItem] contains CS_BuilderStubTodo) = False) Begin
+                Move True to bSkip
+            End
+            Else If (bInTest and Left(sLow, 13) = "end_procedure") Begin
+                If (bSkip) Begin
+                    Increment iSkipped
+                End
+                Move False to bInTest
+            End
+        Loop
+        Function_Return (iTests > 0 and iSkipped = iTests)
+    End_Function
+
+    // The lines asExtra put into the run's result lines asLines just above the known bugs' heading (ResultLines),
+    // which ends them - else after the last line. Pure.
+    Function LinesBeforeKnownBugs String[] asLines String[] asExtra Returns String[]
+        String[] asOut
+        Integer iItem iAt
+        Move -1 to iAt
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (iAt = -1 and Left(asLines[iItem], 16) = "    Known bugs -") Begin
+                Move iItem to iAt
+            End
+        Loop
+        If (iAt = -1) Begin
+            Function_Return (AppendArray(asLines, asExtra))
+        End
+        For iItem from 0 to (iAt - 1)
+            Move asLines[iItem] to asOut[SizeOfArray(asOut)]
+        Loop
+        Move (AppendArray(asOut, asExtra)) to asOut
+        For iItem from iAt to (SizeOfArray(asLines) - 1)
+            Move asLines[iItem] to asOut[SizeOfArray(asOut)]
+        Loop
+        Function_Return asOut
+    End_Function
 
     // The name a filled-in stub file sStub keeps among the tests: its fixture's name, without the "More" and the
     // number Write test stubs gave it beside a file of the same name - oX-MoreTests2.pkg is oX-Tests.pkg. Pure.
@@ -2133,33 +2431,92 @@ Class cTestBuilder is a cObject
         Function_Return ""
     End_Function
 
+    // The file sFile as it is now added to what RestoreSavedFiles puts back - once: the first copy is the one before
+    // any change. A file not there is noted as made, to delete. False when it is there but cannot be read in its form
+    // (TextLinesKeepingForm: not UTF-8): it cannot be put back, so it is not changed.
+    Function SaveFileForUndo String sFile Returns Boolean
+        tBuilderSavedFile[] aSaved
+        tBuilderSavedFile Saved
+        Integer iItem
+        Get paSavedFiles to aSaved
+        For iItem from 0 to (SizeOfArray(aSaved) - 1)
+            If (Lowercase(aSaved[iItem].sPath) = Lowercase(sFile)) Begin
+                Function_Return True
+            End
+        Loop
+        Move sFile to Saved.sPath
+        Move (vFilePathExists(sFile) <> 0) to Saved.bExisted
+        If (Saved.bExisted) Begin
+            Get TextLinesKeepingForm sFile (&Saved.bBom) (&Saved.sBreak) to Saved.asLines
+            If (Saved.sBreak = "") Begin
+                Function_Return False
+            End
+        End
+        Move Saved to aSaved[SizeOfArray(aSaved)]
+        Set paSavedFiles to aSaved
+        Function_Return True
+    End_Function
+
+    // The files PromoteFilledStubs changed put back as they were (SaveFileForUndo), the last changed first: a file it
+    // made is deleted. Then nothing is saved. False when one could not be written.
+    Function RestoreSavedFiles Returns Boolean
+        tBuilderSavedFile[] aSaved aNone
+        Integer iItem
+        Boolean bOk bAll
+        Get paSavedFiles to aSaved
+        Move True to bAll
+        Move (SizeOfArray(aSaved) - 1) to iItem
+        While (iItem >= 0)
+            If (aSaved[iItem].bExisted) Begin
+                Get WriteTextKeepingForm aSaved[iItem].sPath aSaved[iItem].asLines aSaved[iItem].bBom aSaved[iItem].sBreak to bOk
+            End
+            Else Begin
+                Move (rfDeleteFile(aSaved[iItem].sPath)) to bOk
+            End
+            If (bOk = False) Begin
+                Move False to bAll
+            End
+            Decrement iItem
+        Loop
+        Set paSavedFiles to aNone
+        Function_Return bAll
+    End_Function
+
     // The filled-in stubs of the kept tests - a file in the Stubs folder (NewStubsFolder) with no TODO left in a
     // test (PendingStubNames) - moved up into the tests' folder (KeptTestsFolder) under their fixture's name
     // (PromotedName): merged into the workspace's test file of that name when it has one (MergedTestLines). The root
     // fixture sRoot's Use line of a stub changes to match, or goes after a merge. A stub file with no test left in it
     // - each one deleted as not worth a test - is deleted. asLog says what was done. Returns how many stub files went.
+    // Each file is saved first (SaveFileForUndo): when the moved stubs stop the test program compiling - a stub that
+    // compiled in its place thanks to a Use of a file before it, merged into a file Used earlier - RestoreSavedFiles
+    // puts it all back. A file that cannot be saved is not changed.
     Function PromoteFilledStubs tBuilderResult Analysis String sRoot String[] ByRef asLog Returns Integer
+        tBuilderSavedFile[] aNoSaved
         tRFSearchResult[] aFound
         String[] asStub asTarget asMerged asRoot asOne asMoved
-        String sStubs sKept sStub sStubName sName sTarget sError sBreak sRootBreak sMovedBreak
+        String sStubs sKept sStub sStubName sName sTarget sError sBreak sRootBreak sMovedBreak sStubBreak
         Integer iItem iLine iDone iObject iEnd
-        Boolean bBom bRootBom bMovedBom bOk bHasTest
+        Boolean bBom bRootBom bMovedBom bOk bHasTest bStubBom
 
         Get NewStubsFolder Analysis.WS.sHome to sStubs
         Get KeptTestsFolder Analysis.WS.sHome to sKept
         Move 0 to iDone
+        Set paSavedFiles to aNoSaved
         Move (rfFileSearch((sStubs + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
         If (SizeOfArray(aFound) = 0) Begin
             Function_Return 0
         End
         Get TextLinesKeepingForm sRoot (&bRootBom) (&sRootBreak) to asRoot
+        Move (SaveFileForUndo(Self, sRoot)) to bOk
         For iItem from 0 to (SizeOfArray(aFound) - 1)
             Move aFound[iItem].sFilename to sStubName
             Move (sStubs + sStubName) to sStub
             Move (ResizeArray(asOne, 0)) to asOne
             Move sStub to asOne[0]
             If (SizeOfArray(PendingStubNames(Self, asOne)) = 0) Begin
-                Move (rfReadEncodedFileAsStringArray(sStub)) to asStub
+                // read as the test file is: UTF-8 with or without a BOM - the BOM rule would read a UTF-8 file
+                // without one in the OEM code page, and merge its letters past ASCII in garbled
+                Get TextLinesKeepingForm sStub (&bStubBom) (&sStubBreak) to asStub
                 Move False to bHasTest
                 For iLine from 0 to (SizeOfArray(asStub) - 1)
                     If (Left(ProcedureName(Self, asStub[iLine]), 5) = "test_") Begin
@@ -2168,7 +2525,10 @@ Class cTestBuilder is a cObject
                 Loop
                 Get PromotedName sStubName to sName
                 Get ExistingTestFile Analysis sName to sTarget
-                If (bHasTest = False) Begin
+                If (SaveFileForUndo(Self, sStub) = False) Begin
+                    Move ("  " + sStubName + " is filled in, but is not in UTF-8, so it was not moved: move it by hand.") to asLog[SizeOfArray(asLog)]
+                End
+                Else If (bHasTest = False) Begin
                     Move (rfDeleteFile(sStub)) to bOk
                     If (bOk) Begin
                         Move (RootUseChanged(Self, asRoot, sStubName, "")) to asRoot
@@ -2186,6 +2546,7 @@ Class cTestBuilder is a cObject
                         Move ("  " + sStubName + " is filled in, but could not be merged into " + sTarget + " (not in UTF-8, or no test fixture object found): merge it by hand.") to asLog[SizeOfArray(asLog)]
                     End
                     Else Begin
+                        Move (SaveFileForUndo(Self, sTarget)) to bOk
                         Get WriteTextKeepingForm sTarget asMerged bBom sBreak to bOk
                         If (bOk) Begin
                             Move (rfDeleteFile(sStub)) to bOk
@@ -2199,6 +2560,7 @@ Class cTestBuilder is a cObject
                     End
                 End
                 Else Begin
+                    Move (SaveFileForUndo(Self, (sKept + sName))) to bOk
                     Move (rfRenameFile(sStub, (sKept + sName))) to sError
                     If (sError = "") Begin
                         // its fixture object named after its file, as Write test stubs names them
@@ -3745,6 +4107,18 @@ Class cTestBuilder is a cObject
         Function_Return (aFailures[iItem].sBug = "" and aFailures[iItem].bStub = False and aFailures[iItem].bSkipped = False)
     End_Function
 
+    // How many of aFailures are ones to check (IsToCheck): not a known bug, not a stub, not a test skipped on purpose.
+    // What '3. Check failing tests' and AGENTS.md's Failing tests are for. Pure.
+    Function ToCheckCount tBuilderTestFailure[] aFailures Returns Integer
+        Integer iItem iCount
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (IsToCheck(Self, aFailures, iItem)) Begin
+                Increment iCount
+            End
+        Loop
+        Function_Return iCount
+    End_Function
+
     // How many of aFailures are known bugs (sBug). Pure.
     Function KnownBugCount tBuilderTestFailure[] aFailures Returns Integer
         Integer iItem iKnown
@@ -3762,7 +4136,7 @@ Class cTestBuilder is a cObject
     // where it is (its file shown from sHome, and line) - and the stubs together in one line at the end. Empty when
     // no test ran. Pure.
     Function ResultLines Integer iTests tBuilderTestFailure[] aFailures String sHome Returns String[]
-        String[] asOut asApart
+        String[] asOut asApart asBugs
         String sWhere sName
         Integer iItem iFailed iKnown iStubs iSkipped iSkippedStubs iOnPurpose
 
@@ -3809,8 +4183,9 @@ Class cTestBuilder is a cObject
                 If (aFailures[iItem].sFile <> "") Begin
                     Move ("  (" + ShownPath(phoCoverage(Self), aFailures[iItem].sFile, sHome) + ", line " + String(aFailures[iItem].iLine) + ")") to sWhere
                 End
+                // a known bug: apart, at the end, under a line that says what one is
                 If (aFailures[iItem].sBug <> "") Begin
-                    Move ("    KNOWN BUG  " + sName + If((aFailures[iItem].sMessage <> ""), (": " + aFailures[iItem].sMessage), "") + sWhere + " - shows a bug: " + aFailures[iItem].sBug) to asOut[SizeOfArray(asOut)]
+                    Move ("      " + sName + sWhere + " - " + aFailures[iItem].sBug + If((aFailures[iItem].sMessage <> ""), (" (it fails with: " + aFailures[iItem].sMessage + ")"), "")) to asBugs[SizeOfArray(asBugs)]
                 End
                 Else Begin
                     Move ("    FAILED  " + sName + If((aFailures[iItem].sMessage <> ""), (": " + aFailures[iItem].sMessage), "") + sWhere) to asOut[SizeOfArray(asOut)]
@@ -3826,6 +4201,11 @@ Class cTestBuilder is a cObject
         End
         If (iOnPurpose > 0) Begin
             Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test skipped on purpose - its reason is in the results file", " tests skipped on purpose - the reason for each is in the results file") + ".") to asOut[SizeOfArray(asOut)]
+        End
+        If (SizeOfArray(asBugs) > 0) Begin
+            Move ("    Known bugs - " + If((SizeOfArray(asBugs) = 1), "a test that fails on purpose: it shows", "tests that fail on purpose: each shows") + ;
+                " a bug in the code under test, and is marked // Shows a bug: in its test file. Fix the code, and the test passes - no step here changes the code:") to asOut[SizeOfArray(asOut)]
+            Move (AppendArray(asOut, asBugs)) to asOut
         End
         Function_Return asOut
     End_Function
@@ -3896,6 +4276,43 @@ Class cTestBuilder is a cObject
         Function_Return aFailures
     End_Function
 
+    // AGENTS.md's section on the last compile's errors (pasCompileErrors), first: the test program does not compile -
+    // or, with psCompileMoved, it did not once the filled-in stubs named there moved up, and they were put back.
+    // Empty when the last compile had no errors.
+    Function CompileErrorLines Returns String[]
+        String[] asOut asErrors
+        Integer iItem
+        Get pasCompileErrors to asErrors
+        If (SizeOfArray(asErrors) = 0) Begin
+            Function_Return asOut
+        End
+        If (psCompileMoved(Self) = "") Begin
+            Move "## The test program does not compile - fix this first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "No test runs until it compiles. The last compile gave these errors - each `While compiling` line names the" to asOut[SizeOfArray(asOut)]
+            Move "file of the errors under it, and each error its line there:" to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move "## Filled-in stubs that stop the test program compiling once moved up - fix this first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("'4. Run tests' moved these filled-in stub files up into the test files of their names, and then the test program did not compile, so they are back in the Stubs folder: " + psCompileMoved(Self) + ".") to asOut[SizeOfArray(asOut)]
+            Move "The test program compiles without the move. The errors, once moved - each `While compiling` line names the file:" to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "```" to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (SizeOfArray(asErrors) - 1)
+            Move (Trim(asErrors[iItem])) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "```" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Fix the test file, never the code under test. A symbol or class `MUST BE DEFINED`, or undefined: the test file" to asOut[SizeOfArray(asOut)]
+        Move "lacks a `Use` line for the package that declares it - add it at the top of that test file. One error can bring" to asOut[SizeOfArray(asOut)]
+        Move "many after it: fix the first one, and compile again (the command under Compile and run) until it compiles. Then" to asOut[SizeOfArray(asOut)]
+        Move "run the tests." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
     // The DataFlex mistakes AI coding tools make again and again, seen in their runs (2026-12-12): AgentLines puts
     // them in AGENTS.md after the rules. Pure.
     Function AgentPitfallLines Returns String[]
@@ -3907,6 +4324,9 @@ Class cTestBuilder is a cObject
         Move "- A loop ends with `Loop`: `For iItem from 0 to (iCount - 1)` ... `Loop`, `While (...)` ... `Loop`, `Repeat` ... `Until (...)`." to asOut[SizeOfArray(asOut)]
         Move "  There is no `Next`. One block left open gives a screen of errors far below it (`End_Object without Object`," to asOut[SizeOfArray(asOut)]
         Move "  `Classes cannot be nested`, the Published meta-tag): fix the first error, and compile again." to asOut[SizeOfArray(asOut)]
+        Move "- A test file Uses every package it needs itself - the class it builds on, the data dictionary, the table -" to asOut[SizeOfArray(asOut)]
+        Move "  and never counts on another test file having Used it first: '4. Run tests' moves a filled-in stub file into" to asOut[SizeOfArray(asOut)]
+        Move "  the test file of its name, which the test program may Use before that other one (error 4345, MUST BE DEFINED)." to asOut[SizeOfArray(asOut)]
         Move "- A function is called inside an expression only after it is declared, above it in the file (error 4367," to asOut[SizeOfArray(asOut)]
         Move "  Function Not Found). Inside a class or object, call it with `Get` - `Get MyFunction to iValue` - or as" to asOut[SizeOfArray(asOut)]
         Move "  `(MyFunction(Self))`." to asOut[SizeOfArray(asOut)]
@@ -3985,9 +4405,12 @@ Class cTestBuilder is a cObject
         End
         Move "" to asOut[SizeOfArray(asOut)]
 
+        // The last compile's errors: before anything else - no test runs until it compiles
+        Move (AppendArray(asOut, CompileErrorLines(Self))) to asOut
+
         // The last run's failed tests: those to check first, then the known bugs - left failing on purpose
         Get KnownBugCount aFailures to iKnown
-        If ((SizeOfArray(aFailures) - iKnown - UnfilledStubCount(Self, aFailures)) > 0) Begin
+        If (ToCheckCount(Self, aFailures) > 0) Begin
             Move "## Failing tests - check these first" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move "The last run of the test program had these failing tests. For each one, find out whether the test or the code" to asOut[SizeOfArray(asOut)]
@@ -4050,9 +4473,12 @@ Class cTestBuilder is a cObject
             Move "add more tests, for each method:" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move "1. Read the method, its callers, and the tests that call it now, until you know which ways through it they take." to asOut[SizeOfArray(asOut)]
-            Move "2. Add a test for each way no test takes yet: each branch, the edge values (zero, empty, the limit and one past" to asOut[SizeOfArray(asOut)]
-            Move "   it), the error paths. One case per test procedure, with its own name and its own `{ Published = True }`," to asOut[SizeOfArray(asOut)]
-            Move "   beside the tests it has now - in the test file named, or the one that tests its class." to asOut[SizeOfArray(asOut)]
+            Move "   List the method's own `If`, `Else If`, `Case` and loop lines, and which of them no test reaches yet." to asOut[SizeOfArray(asOut)]
+            Move "2. Add a test for each way no test takes yet: each branch on that list first, then the edge values (zero, empty," to asOut[SizeOfArray(asOut)]
+            Move "   the limit and one past it), the error paths. One case per test procedure, with its own name and its own" to asOut[SizeOfArray(asOut)]
+            Move "   `{ Published = True }`, beside the tests it has now - in the test file named, or the one that tests its class." to asOut[SizeOfArray(asOut)]
+            Move "   One empty-input test is not enough for a method with many branches: it tries the easiest way only. Write as" to asOut[SizeOfArray(asOut)]
+            Move "   many tests as the method has branches no test takes - a method listed here has dozens." to asOut[SizeOfArray(asOut)]
             Move "3. Do not add a test that only repeats one there is. A way that cannot be reached from a test: leave it, and say so." to asOut[SizeOfArray(asOut)]
             Move "4. Compile and run the tests after each method. A new test that fails because the code is wrong stays failing," to asOut[SizeOfArray(asOut)]
             Move "   marked `// Shows a bug:` - rule 5 of How to fill in a stub. Never change the code under test." to asOut[SizeOfArray(asOut)]
@@ -4164,8 +4590,13 @@ Class cTestBuilder is a cObject
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
-            Move (".\" + sExe + " " + RunArguments(Self, sProgram, (RecordsCoverage(Self, sProgram))) + GroupArguments(Self, pasAlsoRunGroups(Self))) to asOut[SizeOfArray(asOut)]
+            Move ("Start-Process .\" + sExe + " -ArgumentList '" + RunArguments(Self, sProgram, (RecordsCoverage(Self, sProgram))) + GroupArguments(Self, pasAlsoRunGroups(Self)) + "' -Wait") to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            // 2026-12-12: an AI tool ran it plainly in PowerShell, read the last run's results as its own, and left runs going
+            Move ("Keep the `Start-Process ... -Wait`: " + sExe + " is a Windows program, not a console one, so a plain `.\" + sExe + " ...` in PowerShell") to asOut[SizeOfArray(asOut)]
+            Move "returns at once while the tests still run - the results file you then read is the last run's, and runs pile up." to asOut[SizeOfArray(asOut)]
+            Move ("In a Bash shell, `./" + sExe + " ...` waits as it is. Read the results file only once the command has returned.") to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Get OnRequestTestGroups Analysis sProgram to asGroups
             If (SizeOfArray(asGroups) > 0) Begin
@@ -4336,6 +4767,15 @@ Class cTestBuilder is a cObject
         Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and check the failing tests it lists first, as it says: fix a test that is wrong, and mark one that shows a bug in the code under test. Then fill in any DFUnit test stubs it lists, riskiest first, compiling and running the tests as it says. Do not change the code under test.")
     End_Function
 
+    // The first prompt when the test program does not compile (pasCompileErrors): fix that first, as AGENTS.md in
+    // sFolder says, then fill in any stubs it lists. No double quote in it. Pure.
+    Function CompilePrompt String sFolder String sHome Returns String
+        String sShown
+        Move (vFolderFormat(sFolder)) to sFolder
+        Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fix the compile errors it lists first, in the test files - not the code under test - compiling until the test program compiles, as it says. Then run the tests, and fill in any DFUnit test stubs it lists, riskiest first. Do not change the code under test.")
+    End_Function
+
     // The first prompt when every test passes and some tested methods decide more than their tests try: add tests
     // for those, as AGENTS.md in sFolder says. No double quote in it. Pure.
     Function MorePrompt String sFolder String sHome Returns String
@@ -4478,7 +4918,8 @@ Class cTestBuilder is a cObject
         For iItem from 0 to (SizeOfArray(asOutput) - 1)
             If (Trim(asOutput[iItem]) <> "") Begin
                 Move ("    " + Trim(asOutput[iItem])) to asAll[SizeOfArray(asAll)]
-                If (Lowercase(asOutput[iItem]) contains "error") Begin
+                // an error, and the "While compiling <file>:" line that names the file of the errors under it
+                If (Lowercase(asOutput[iItem]) contains "error" or Left(Lowercase(Trim(asOutput[iItem])), 15) = "while compiling") Begin
                     Move ("    " + Trim(asOutput[iItem])) to asErrors[SizeOfArray(asErrors)]
                 End
             End
@@ -4566,6 +5007,72 @@ Class cTestBuilder is a cObject
         Function_Return iChildExit
     End_Function
 
+    // The files of asFiles (full paths) that git ignores in the repository of sHome, lowercase - asked of git itself
+    // (git check-ignore), so every .gitignore rule counts, in any folder. Empty outside a git repository, without
+    // git on this computer, or when it fails: then no file is left out.
+    Function GitIgnoredFiles String sHome String[] asFiles Returns String[]
+        String[] asPaths asOutput asOut asNone
+        String sTemp sComSpec sInput sOutput sParams sLine
+        Integer iItem iGitExit
+        Boolean bOk bVoid
+
+        If (SizeOfArray(asFiles) = 0 or InGitRepository(Self, sHome) = False) Begin
+            Function_Return asNone
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-ignore-in.txt") to sInput
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-ignore-out.txt") to sOutput
+        // --no-index: a file .gitignore names counts even when it was committed before the rule (DfRefactor's
+        // LegacyCode.pkg, the Test Bench's input). git reads them with forward slashes and LF line ends - a CR would be part of the name - and writes back
+        // each ignored one as it was given
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            Move (Replaces("\", asFiles[iItem], "/")) to asPaths[iItem]
+        Loop
+        // without a BOM: git would take it as part of the first name
+        Get WriteTextKeepingForm sInput asPaths False (Character(10)) to bOk
+        If (bOk = False) Begin
+            Function_Return asNone
+        End
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c "git -C "' + vFolderFormat(sHome) + '." check-ignore --no-index --stdin < "' + sInput + '" > "' + sOutput + '" 2>nul"') to sParams
+        // exit code 0: some are ignored, 1: none, anything else: git failed or is not there
+        Move (RunShown(Self, Trim(sComSpec), sParams, sHome, 30, 0)) to iGitExit
+        If (iGitExit = 0) Begin
+            Move (rfReadToolOutputLines(sOutput)) to asOutput
+            For iItem from 0 to (SizeOfArray(asOutput) - 1)
+                Move (Trim(asOutput[iItem])) to sLine
+                If (sLine <> "") Begin
+                    Move (Lowercase(Replaces("/", sLine, "\"))) to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+        End
+        Move (rfDeleteFile(sInput)) to bVoid
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Function_Return asOut
+    End_Function
+
+    // asFiles without the files git ignores (GitIgnoredFiles). Returns how many were left out.
+    Function WithoutIgnoredFiles String sHome String[] ByRef asFiles Returns Integer
+        String[] asIgnored asKept
+        Integer iItem
+        Get GitIgnoredFiles sHome asFiles to asIgnored
+        If (SizeOfArray(asIgnored) = 0) Begin
+            Function_Return 0
+        End
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            If (SearchArray(Lowercase(asFiles[iItem]), asIgnored) = -1) Begin
+                Move asFiles[iItem] to asKept[SizeOfArray(asKept)]
+            End
+        Loop
+        Move (SizeOfArray(asFiles) - SizeOfArray(asKept)) to iItem
+        Move asKept to asFiles
+        Function_Return iItem
+    End_Function
+
     // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
     // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
     // compiler's error lines.
@@ -4590,6 +5097,7 @@ Class cTestBuilder is a cObject
         Move ('/c ""' + sDfCli + '" ' + BuildArguments(Self, Analysis, sProgram) + ' > "' + sOutput + '" 2>&1"') to sParams
         Move (RunShown(Self, Trim(sComSpec), sParams, Analysis.WS.sHome, CI_BuilderBuildSeconds, piExpectedBuildSeconds(Self))) to iToolExit
         Set piBuildSeconds to (piRunSeconds(Self))
+        Set pasCompileErrors to asShown
         If (iToolExit = 0) Begin
             Function_Return True
         End
@@ -4603,6 +5111,7 @@ Class cTestBuilder is a cObject
             For iItem from 0 to (SizeOfArray(asShown) - 1)
                 Move asShown[iItem] to asLog[SizeOfArray(asLog)]
             Loop
+            Set pasCompileErrors to asShown
         End
         Function_Return False
     End_Function

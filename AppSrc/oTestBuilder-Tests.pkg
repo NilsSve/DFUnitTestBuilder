@@ -425,7 +425,7 @@
             Send Assert (sAll contains ('"C:\DF\Bin64\df-cli.exe" build-file "' + sRoot + 'UnitTests\UnitTests.src" --workspace "' + sRoot + 'Shop26.sws"')) "the compile command"
             Send AssertFalse (sAll contains "--cfg") "no .cfg there, so none named"
             Send Assert (sAll contains ('--output-dir "' + sRoot + 'Programs"')) "into the Programs folder - no \ before the closing quote"
-            Send Assert (sAll contains ".\UnitTests64.exe -c -o UnitTests.results.xml --coverage UnitTests.coverage.txt") "the run command, from the current folder"
+            Send Assert (sAll contains "Start-Process .\UnitTests64.exe -ArgumentList '-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt' -Wait") "the run command, from the current folder, waiting for it"
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
             Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
             Send Assert (sAll contains "must send `UnExpectError` itself") "DFUnit keeps an expected error until the test ends it"
@@ -433,6 +433,7 @@
             Send AssertFalse (sAll contains "## Failing tests") "no run yet: nothing to check"
             Send Assert (sAll contains "## DataFlex mistakes to avoid") "the mistakes AI tools make again and again"
             Send Assert (sAll contains "There is no `Next`") "a loop ends with Loop"
+            Send Assert (sAll contains "never counts on another test file having Used it first") "each test file Uses its own packages"
             Send Assert (sAll contains "Never hand the code under test a file or folder that does not exist") "a missing file can show an error box"
             Send Assert (sAll contains "byte order mark") "a file's BOM is kept, not made plain ASCII"
             Send AssertFalse (sAll contains "Keep the files' CRLF line ends and plain ASCII") "the old rule 7"
@@ -481,7 +482,7 @@
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains ("Copy each file you fill in into the test program's folder, `" + sRoot + "Tests\`")) "where to copy them"
             Send Assert (sAll contains "compile the test program in the DataFlex Studio") "no df-cli: the Studio"
-            Send Assert (sAll contains "MyTests64.exe -c -o MyTests.results.xml --coverage MyTests.coverage.txt") "the program's own name"
+            Send Assert (sAll contains "MyTests64.exe -ArgumentList '-c -o MyTests.results.xml --coverage MyTests.coverage.txt' -Wait") "the program's own name"
             Send AssertFalse (sAll contains "records no coverage") "a program not there is one this program writes, with coverage"
 
             // a test program that records no coverage: no --coverage, and a word why
@@ -489,7 +490,7 @@
             Send _WriteFile (sRoot + "Tests\MyTests.src") asProgram
             Get AgentLines of oBuilder Analysis 20 (sRoot + "DFUnitTestBuilder\") (sRoot + "Tests\MyTests.src") "" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
-            Send Assert (sAll contains ("MyTests64.exe -c -o MyTests.results.xml" + Character(10))) "the run command without --coverage"
+            Send Assert (sAll contains "MyTests64.exe -ArgumentList '-c -o MyTests.results.xml' -Wait") "the run command without --coverage"
             Send AssertFalse (sAll contains "--coverage MyTests.coverage.txt") "...nowhere"
             Send Assert (sAll contains "The test program records no coverage") "and why"
             Move (rfRemoveFolderTree(sRoot)) to bOk
@@ -848,6 +849,8 @@
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "Test coverage of Shop") "the title"
             Send Assert (sAll contains "No coverage file yet") "no coverage file in the sample"
+            Send AssertFalse (sAll contains "Test first:") "the lists' counts are in Show methods, not the report"
+            Move (StrJoinFromArray(ListCountLines(oBuilder, Analysis, 1), Character(10))) to sAll
             Send Assert (sAll contains "Test first:       2 worth a test") "how many the first list holds"
             Send Assert (sAll contains "the 1 riskiest get a stub") "as many as Stubs for says"
             Send Assert (SizeOfArray(asLines) < 15) "short: the lists are in the grid"
@@ -950,6 +953,7 @@
             Get TestFailures of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="T1: not run in the unit tests - it opens a dialog"/></testcase></testsuites>' (&iTests) to aFailures
             Send AssertIAreEqual 0 (UnfilledStubCount(oBuilder, aFailures)) "not a stub"
             Send AssertFalse (IsToCheck(oBuilder, aFailures, 0)) "nothing to check: it did not fail"
+            Send AssertIAreEqual 0 (ToCheckCount(oBuilder, aFailures)) "no failing test to check: not Check failing tests"
         End_Procedure
 
         {Published = True}
@@ -1007,11 +1011,14 @@
             Send AssertFalse (IsToCheck(oBuilder, aFailures, 2)) "nor a stub"
 
             Get ResultLines of oBuilder 4 aFailures (_Root(Self) + "Locate\") to asLines
-            Send AssertIAreEqual 4 (SizeOfArray(asLines)) "the count, the failure, the known bug, the stubs in one line"
-            Send AssertSAreEqual "Tests run: 4, passed: 1, failed: 3 (1 known bug, 1 stub not filled in yet)." asLines[0]
-            Send AssertSAreEqual "    FAILED  Shop / oOther_Tests / Test Tax: expected 25  (Tests\oOrder-Tests.pkg, line 13)" asLines[1] "where it is, from the workspace"
-            Send AssertSAreEqual "    KNOWN BUG  Shop / oOrder_Tests / Test Limit Is Allowed: 999,999 refused  (Tests\oOrder-Tests.pkg, line 9) - shows a bug: the limit refuses its own maximum" asLines[2]
-            Send AssertSAreEqual "    + 1 stub not filled in yet: it fails until the TODOs are filled in - step 3." asLines[3]
+            Send AssertIAreEqual 5 (SizeOfArray(asLines)) "the count, the failure, the stubs in one line, then the known bugs under what they are"
+            If (SizeOfArray(asLines) = 5) Begin
+                Send AssertSAreEqual "Tests run: 4, passed: 1, failed: 3 (1 known bug, 1 stub not filled in yet)." asLines[0]
+                Send AssertSAreEqual "    FAILED  Shop / oOther_Tests / Test Tax: expected 25  (Tests\oOrder-Tests.pkg, line 13)" asLines[1] "where it is, from the workspace"
+                Send AssertSAreEqual "    + 1 stub not filled in yet: it fails until the TODOs are filled in - step 3." asLines[2]
+                Send Assert (asLines[3] contains "Known bugs - a test that fails on purpose: it shows a bug in the code under test") "what a known bug is"
+                Send AssertSAreEqual "      Shop / oOrder_Tests / Test Limit Is Allowed  (Tests\oOrder-Tests.pkg, line 9) - the limit refuses its own maximum (it fails with: 999,999 refused)" asLines[4]
+            End
 
             Send Assert (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "Read UnitTests\AGENTS.md and check the failing tests it lists first") "the prompt to check them"
             Send AssertFalse (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains '"') "one argument on a command line"
@@ -1670,6 +1677,217 @@
             Move (rfReadEncodedFileAsStringArray(sRoot + "AppSrc\oUnit_Tests.pkg")) to asRead
             Send AssertSAreEqual "    Use oTax-Tests.pkg" asRead[2] "the root fixture's Use line renamed"
             Send AssertSAreEqual "    Use oShip-Tests.pkg" asRead[3] "the waiting stub's as it was"
+
+            // ...and all put back, as when the moved stubs stop the test program compiling
+            Get RestoreSavedFiles of oBuilder to bOk
+            Send Assert bOk "put back"
+            Send Assert (vFilePathExists(sKept + "Stubs\oOrder-MoreTests.pkg")) "the merged stub back in Stubs"
+            Move (rfReadEncodedFileAsStringArray(sKept + "oOrder-Tests.pkg")) to asRead
+            Send AssertFalse (StrJoinFromArray(asRead, " ") contains "Procedure Test_Recalc") "the test file as it was"
+            Send Assert (vFilePathExists(sKept + "Stubs\oTax-MoreTests.pkg")) "the moved stub back in Stubs"
+            Send AssertFalse (vFilePathExists(sKept + "oTax-Tests.pkg")) "the file it was moved to gone"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "AppSrc\oUnit_Tests.pkg")) to asRead
+            Send AssertSAreEqual "    Use oTax-MoreTests.pkg" asRead[2] "the root fixture as it was"
+            Send AssertIAreEqual 0 (SizeOfArray(paSavedFiles(oBuilder))) "nothing saved any more"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // An Add more tests round's methods wait until a test file changes after it started; then the next analysis
+        // records them and leaves them out, so the next round gets the next ones. A round that changed nothing leaves
+        // them waiting. Written in a kept-tests folder of the test's own, and that folder set back after
+        {Published = True}
+        Procedure TestBuilder_MoreTestsRecord
+            tBuilderResult Analysis
+            tBuilderMoreTests[] aMore
+            String[] asDone asTestFiles asLine
+            String sKeptBefore sFolder sRecord sTestFile
+            Integer iAdded iLeft iItem
+            Boolean bOk
+
+            For iItem from 0 to 11
+                Move ("Method" + String(iItem)) to Analysis.aMore[iItem].Tested.sName
+            Loop
+            Move (_Root(Self) + "MoreRecord\") to sFolder
+            Move (sFolder + CS_BuilderMoreRecord) to sRecord
+            Move (_Root(Self) + "MoreRecordTests\") to sTestFile
+            Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+            Move (rfDirectoryCreateEx(sTestFile, False)) to bOk
+            Move (sTestFile + "oX-Tests.pkg") to sTestFile
+            Move sTestFile to asTestFiles[0]
+            Move "// a test file" to asLine[0]
+            Move (rfDeleteFile(sRecord)) to bOk
+            Move (rfDeleteFile(MoreRoundFile(oBuilder, sRecord))) to bOk
+            Get WriteLines of oBuilder sTestFile asLine to bOk
+            Sleep 1
+            Get psKeptTestsFolder of oBuilder to sKeptBefore
+            Set psKeptTestsFolder of oBuilder to sFolder
+            Get RecordMoreTestsRound of oBuilder Analysis to iAdded
+            Send AssertIAreEqual CI_BuilderMoreTop iAdded "the ones AGENTS.md lists wait"
+            Send Assert (vFilePathExists(sRecord) = False) "not recorded yet: the round has changed nothing"
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles to iAdded
+            Send AssertIAreEqual 0 iAdded "no test file changed since: still waiting"
+            Send Assert (vFilePathExists(MoreRoundFile(oBuilder, sRecord))) "the round's methods still wait"
+            Sleep 1
+            Get WriteLines of oBuilder sTestFile asLine to bOk
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles to iAdded
+            Send AssertIAreEqual CI_BuilderMoreTop iAdded "a test file changed: recorded"
+            Send Assert (vFilePathExists(MoreRoundFile(oBuilder, sRecord)) = False) "the round settled"
+            Get RecordMoreTestsRound of oBuilder Analysis to iAdded
+            Send AssertIAreEqual 0 iAdded "the same list again: its first ten are recorded, so none wait"
+            Move (rfDeleteFile(MoreRoundFile(oBuilder, sRecord))) to bOk
+            Get StubsRecordNames of oBuilder sRecord to asDone
+            Send AssertSAreEqual (sFolder + CS_BuilderMoreRecord) (MoreRecordFile(oBuilder, Analysis.WS)) "in the kept tests' folder"
+            Set psKeptTestsFolder of oBuilder to ""
+            Send AssertSAreEqual "" (MoreRecordFile(oBuilder, Analysis.WS)) "no kept tests: no record"
+            Set psKeptTestsFolder of oBuilder to sKeptBefore
+
+            Send AssertIAreEqual CI_BuilderMoreTop (SizeOfArray(asDone)) "the comment lines are no names"
+            Move Analysis.aMore to aMore
+            Get WithoutMoreDone of oBuilder (&aMore) asDone to iLeft
+            Send AssertIAreEqual CI_BuilderMoreTop iLeft "left out"
+            Send AssertIAreEqual 2 (SizeOfArray(aMore)) "the next ones"
+            If (SizeOfArray(aMore) = 2) Begin
+                Send AssertSAreEqual "Method10" aMore[0].Tested.sName "in their order"
+            End
+        End_Procedure
+
+        // A test file that only notes why its methods are not tested gets no Use-line advice; the lines that go with
+        // the counts go above the known bugs, which end the results
+        {Published = True}
+        Procedure TestBuilder_SkipNotesAndKnownBugsLast
+            String[] asCode asLines asExtra asOut
+
+            Move "Object oX_Tests is a cTestFixture" to asCode[0]
+            Move "    Procedure Test_Run" to asCode[1]
+            Move '        Send Skip "Run: not run in the unit tests - it pops a modal dialog"' to asCode[2]
+            Move "        Procedure_Return" to asCode[3]
+            Move "    End_Procedure" to asCode[4]
+            Move "End_Object" to asCode[5]
+            Send Assert (OnlyDeliberateSkips(oBuilder, asCode)) "every test skipped on purpose"
+            Move ('        Send Skip "Run: ' + CS_BuilderStubTodo + '"') to asCode[2]
+            Send AssertFalse (OnlyDeliberateSkips(oBuilder, asCode)) "a stub's TODO is no skip on purpose"
+            Move "        Send Assert True" to asCode[2]
+            Send AssertFalse (OnlyDeliberateSkips(oBuilder, asCode)) "a real test"
+            Move (ResizeArray(asCode, 0)) to asCode
+            Send AssertFalse (OnlyDeliberateSkips(oBuilder, asCode)) "no test at all"
+
+            Move "Tests run: 3, passed: 2, failed: 1 (1 known bug)." to asLines[0]
+            Move "    Known bugs - a test that fails on purpose: ..." to asLines[1]
+            Move "      Shop / oX_Tests / Test Limit - why" to asLines[2]
+            Move "    + Also run: test group database - 1 test, 1 known bug." to asExtra[0]
+            Get LinesBeforeKnownBugs of oBuilder asLines asExtra to asOut
+            Send AssertIAreEqual 4 (SizeOfArray(asOut))
+            If (SizeOfArray(asOut) = 4) Begin
+                Send AssertSAreEqual asExtra[0] asOut[1] "above the known bugs"
+                Send AssertSAreEqual asLines[2] asOut[3] "the known bugs last"
+            End
+            Move (ResizeArray(asLines, 1)) to asLines
+            Get LinesBeforeKnownBugs of oBuilder asLines asExtra to asOut
+            Send AssertIAreEqual 2 (SizeOfArray(asOut)) "no known bugs: at the end"
+        End_Procedure
+
+        // A file without a BOM: UTF-8 when its bytes are well-formed UTF-8 (an e acute as C3 A9), refused when in a
+        // code page (an e acute as the one byte E9) - so a filled-in stub can be merged into a UTF-8 test file
+        {Published = True}
+        Procedure TestBuilder_Utf8WithoutBom
+            UChar[] ucUtf8 ucAnsi ucCut
+            String[] asLines
+            String sFile sBreak
+            Boolean bBom bOk
+
+            // "// " + e acute + CR LF + "x", in UTF-8 and in the Windows code page; and a cut-off two-byte letter
+            Move 47 to ucUtf8[0]
+            Move 47 to ucUtf8[1]
+            Move 32 to ucUtf8[2]
+            Move 195 to ucUtf8[3]
+            Move 169 to ucUtf8[4]
+            Move 13 to ucUtf8[5]
+            Move 10 to ucUtf8[6]
+            Move 120 to ucUtf8[7]
+            Move 47 to ucAnsi[0]
+            Move 47 to ucAnsi[1]
+            Move 32 to ucAnsi[2]
+            Move 233 to ucAnsi[3]
+            Move 13 to ucAnsi[4]
+            Move 10 to ucAnsi[5]
+            Move 120 to ucAnsi[6]
+            Move 120 to ucCut[0]
+            Move 195 to ucCut[1]
+            Send Assert (IsWellFormedUtf8(oBuilder, ucUtf8)) "UTF-8"
+            Send AssertFalse (IsWellFormedUtf8(oBuilder, ucAnsi)) "a code page"
+            Send AssertFalse (IsWellFormedUtf8(oBuilder, ucCut)) "a letter cut off at the end"
+
+            Move (_Root(Self) + "Utf8\NoBom.pkg") to sFile
+            Move (rfDirectoryCreateEx((_Root(Self) + "Utf8\"), False)) to bOk
+            Get WriteBytes of oBuilder sFile ucUtf8 to bOk
+            Get TextLinesKeepingForm of oBuilder sFile (&bBom) (&sBreak) to asLines
+            Send AssertSAreEqual (Character(13) + Character(10)) sBreak "read: CR LF"
+            Send AssertFalse bBom "no BOM"
+            Send AssertIAreEqual 2 (SizeOfArray(asLines))
+            If (SizeOfArray(asLines) = 2) Begin
+                Send AssertSAreEqual ("// " + Character(233)) asLines[0] "the letter as it is"
+            End
+            Get WriteBytes of oBuilder sFile ucAnsi to bOk
+            Get TextLinesKeepingForm of oBuilder sFile (&bBom) (&sBreak) to asLines
+            Send AssertSAreEqual "" sBreak "a code-page file is not changed"
+        End_Procedure
+
+        // A file git ignores is no part of the code: left out of the analysis - asked of git, in this program's own
+        // repository (its Programs\*.exe are ignored), when it runs from a git checkout
+        {Published = True}
+        Procedure TestBuilder_GitIgnoredFiles
+            String[] asFiles asNone
+            String sPrograms sHome
+            Integer iLeft
+
+            Get psProgramPath of (phoWorkspace(ghoApplication)) to sPrograms
+            Move (vFolderFormat(sPrograms)) to sPrograms
+            Move (Left(sPrograms, RightPos("\", Left(sPrograms, (Length(sPrograms) - 1))))) to sHome
+            Send AssertIAreEqual 0 (SizeOfArray(GitIgnoredFiles(oBuilder, _Root(Self), asNone))) "nothing asked, nothing ignored"
+            If (InGitRepository(oBuilder, sHome)) Begin
+                Move (sPrograms + "UnitTests64.exe") to asFiles[0]
+                Move (sHome + "AppSrc\cTestBuilder.pkg") to asFiles[1]
+                Get WithoutIgnoredFiles of oBuilder sHome (&asFiles) to iLeft
+                Send AssertIAreEqual 1 iLeft "the exe: git ignores it"
+                If (SizeOfArray(asFiles) = 1) Begin
+                    Send AssertSAreEqual (sHome + "AppSrc\cTestBuilder.pkg") asFiles[0] "the source file stays"
+                End
+            End
+        End_Procedure
+
+        // The last compile's errors: the file each is in kept (While compiling), and AGENTS.md's section on them
+        {Published = True}
+        Procedure TestBuilder_CompileErrors
+            String[] asLines asShown asNone
+            String sRoot sAll
+            Boolean bOk
+
+            Move (_Root(Self) + "Compile\") to sRoot
+            Move "Building UnitTests (26.0.0+windows-64)..." to asLines[0]
+            Move "    While compiling oApp-Tests.pkg:" to asLines[1]
+            Move "        (3401,1) Error 4345: Type check error U_CHEADD, MUST BE DEFINED" to asLines[2]
+            Move "    Failed" to asLines[3]
+            Send _WriteFile (sRoot + "build.txt") asLines
+            Get ToolOutputShown of oBuilder (sRoot + "build.txt") to asShown
+            Send AssertIAreEqual 2 (SizeOfArray(asShown)) "the file, and its error"
+            If (SizeOfArray(asShown) = 2) Begin
+                Send AssertSAreEqual "    While compiling oApp-Tests.pkg:" asShown[0] "the file the errors under it are in"
+            End
+
+            Set pasCompileErrors of oBuilder to asShown
+            Set psCompileMoved of oBuilder to ""
+            Move (StrJoinFromArray(CompileErrorLines(oBuilder), Character(10))) to sAll
+            Send Assert (sAll contains "## The test program does not compile - fix this first") "the heading"
+            Send Assert (sAll contains "(3401,1) Error 4345") "the error"
+            Send Assert (sAll contains "never the code under test") "what to fix"
+            Set psCompileMoved of oBuilder to "oApp-MoreTests.pkg"
+            Move (StrJoinFromArray(CompileErrorLines(oBuilder), Character(10))) to sAll
+            Send Assert (sAll contains "## Filled-in stubs that stop the test program compiling once moved up") "the moved stubs' heading"
+            Send Assert (sAll contains "they are back in the Stubs folder: oApp-MoreTests.pkg.") "which ones"
+            Set pasCompileErrors of oBuilder to asNone
+            Set psCompileMoved of oBuilder to ""
+            Send AssertIAreEqual 0 (SizeOfArray(CompileErrorLines(oBuilder))) "it compiled: no section"
+            Send Assert (CompilePrompt(oBuilder, (sRoot + "UnitTests"), sRoot) contains "fix the compile errors it lists first") "the prompt"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 

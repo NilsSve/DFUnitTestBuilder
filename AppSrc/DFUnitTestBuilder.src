@@ -40,6 +40,7 @@ Use oEditContextMenu.pkg
 Use BuilderRunPanel.pkg
 // The window that shows what Write test stubs wrote - one to resize (oTestBuilder.vw)
 Use BuilderResultDialog.dg
+Use BuilderMethodsDialog.dg          // the lists of methods, opened with Show methods...
 // The box that asks for a line of text - Fill in stubs: Other...'s command line (oTestBuilder.vw)
 Use FTInputBox.dg
 

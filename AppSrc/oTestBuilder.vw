@@ -5,8 +5,8 @@
 // do now; until the first analysis the report shows how it works. Step 2 is Set up test program for a workspace
 // without one, else Write test stubs.
 //
-// Analyze reads the workspace and shows an overview below, and under it one list of methods at a time in a grid -
-// the List combo picks it; nothing is written. Write test stubs writes the whole report
+// Analyze reads the workspace and shows an overview below; 'Show methods...' opens its lists of methods, one at a
+// time, in a window of their own (BuilderMethodsDialog.dg); nothing is written. Write test stubs writes the whole report
 // and the stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin
 // first - and changes no source file; the folder shows under the buttons, and Open shows it in Explorer. The combo says how many of the
 // riskiest methods are named first in the report and get a stub. Set up test program gives a workspace without a
@@ -18,18 +18,17 @@ Use cRDCForm.pkg
 Use cRDCButton.pkg
 Use cRDCComboForm.pkg
 Use cTextEdit.pkg
-Use cCJGrid.pkg
-Use cCJGridColumn.pkg
 Use cvFileDialogs.pkg               // vSelect_File (vWin32fh)
 Use BuilderTheme.pkg                // BuilderDarkView, FTInfoBox
 Use cTestBuilder.pkg
+Use Windows.pkg
 
 Define CS_BuilderSettings  for "Settings"
 Define CS_BuilderWorkspace for "Workspace"
 
 Activate_View Activate_oTestBuilder for oTestBuilder
 Object oTestBuilder is a cRDCView
-    Set Size to 330 655
+    Set Size to 300 649
     Set Location to 2 2
     Set Label to "Test Builder"
     Set Border_Style to Border_Thick
@@ -103,31 +102,7 @@ Object oTestBuilder is a cRDCView
         Function_Return (pbHasTestProgram(Self) and piLastFailed(Self) = 0 and piPendingStubs(Self) = 0 and psStubsWritten(Self) = "" and SizeOfArray(Analysis.aMore) > 0)
     End_Function
 
-    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests or CB_ListHardToTest
-    Function ListWanted Returns Integer
-        String sValue
-        Get Value of oList_cf to sValue
-        If (Left(sValue, 4) = "Need") Begin
-            Function_Return CB_ListMoreTests
-        End
-        If (Left(sValue, 4) = "Hard") Begin
-            Function_Return CB_ListHardToTest
-        End
-        Function_Return CB_ListTestFirst
-    End_Function
-
-    // The grid shows the list the List combo names, from the last analysis
-    Procedure ShowList
-        tBuilderResult Analysis
-        tBuilderListRow[] aRows
-        If (psAnalyzed(Self) <> "") Begin
-            Get pResult to Analysis
-            Get ListRows of oBuilder Analysis (ListWanted(Self)) (TopWanted(Self)) to aRows
-        End
-        Send LoadRows of oMethods_grd aRows
-    End_Procedure
-
-    // The overview above the grid - after the last Run tests' results - and the list in the grid
+    // The overview in the report box - after the last Run tests' results
     Procedure ShowReport
         tBuilderResult Analysis
         String[] asLines asTests
@@ -139,7 +114,6 @@ Object oTestBuilder is a cRDCView
             Move (AppendArray(asTests, asLines)) to asLines
         End
         Set Value of oReport_edt to (StrJoinFromArray(asLines, (Character(13) + Character(10))))
-        Send ShowList
     End_Procedure
 
     // The workspace in the field, analyzed; False when there is none or it could not be read (the report says why).
@@ -175,10 +149,11 @@ Object oTestBuilder is a cRDCView
             Set pasTestResults to asNone
             Set piLastFailed to -1
             Set piKnownBugs to 0
+            Set pasCompileErrors of oBuilder to asNone
+            Set psCompileMoved of oBuilder to ""
         End
         Set pResult to Analysis
         Set psAnalyzed to sSws
-        Send RefreshListChoices
         // Run tests needs a test program to compile: Set up test program writes one
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
@@ -666,6 +641,11 @@ Object oTestBuilder is a cRDCView
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
     End_Procedure
 
+    // Whether the last compile of the test program had errors (pasCompileErrors): '3. Fix compile errors' then.
+    Function HasCompileErrors Returns Boolean
+        Function_Return (SizeOfArray(pasCompileErrors(oBuilder)) > 0)
+    End_Function
+
     // The AI tool chosen under the box under '3. Fill in stubs' as a sentence names it: "Claude Code" - "the AI tool" for Other...
     Function AIToolShown Returns String
         If (psFillInTool(Self) = CS_BuilderAIToolOther) Begin
@@ -721,7 +701,7 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         String[] asFolders asLog
         String sSws sFolder sPrompt sCommand sTool sCRLF sComSpec sGit sProgram sTestFolder sTitle sAsk sReads sAsks sStarts
-        Integer iAnswer
+        Integer iAnswer iRecorded
         Boolean bOk bMore
 
         Move (Character(13) + Character(10)) to sCRLF
@@ -781,7 +761,13 @@ Object oTestBuilder is a cRDCView
             Procedure_Return
         End
 
-        If (piLastFailed(Self) > 0) Begin
+        If (HasCompileErrors(Self)) Begin
+            Get CompilePrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
+            Move "Fix compile errors" to sTitle
+            Move (AIToolSubject(Self) + " can fix the test files that stop the test program compiling - not the code under test.") to sAsk
+            Move " - the compile errors are listed there first - and does what it says." to sReads
+        End
+        Else If (piLastFailed(Self) > 0) Begin
             Get CheckPrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
             Move "Check failing tests" to sTitle
             Move (AIToolSubject(Self) + " can check the failing tests for you: fix a test that is wrong, and mark one that shows a bug in the code under test.") to sAsk
@@ -826,6 +812,10 @@ Object oTestBuilder is a cRDCView
         Else Begin
             Move (" How much it asks you first, before a change or a command, depends on " + If((sTool = CS_BuilderAIToolOther), "the tool", sTool) + " and its settings - you answer in that window.") to sAsks
         End
+        // Copilot's own choice, 'auto', picked a small fast model every time (2026-12-12): it wrote one easy test per method
+        If (sTool = CS_BuilderAIToolCopilot) Begin
+            Move (sAsks + " Copilot chooses its model itself unless told ('auto'), and may pick a small, fast one that writes thinner tests: type /model in its window to choose a stronger one, or /config model to make it the default.") to sAsks
+        End
         If (sCommand contains CS_BuilderPromptMark) Begin
             Move ("It opens in a new window, in " + Analysis.WS.sHome + ", and starts with this instruction:") to sStarts
         End
@@ -844,6 +834,10 @@ Object oTestBuilder is a cRDCView
         If (iAnswer <> MBR_Yes) Begin
             Procedure_Return
         End
+        // the methods this round gets wait: once a test file has changed, the next analysis records them and leaves them out
+        If (bMore and HasCompileErrors(Self) = False and piLastFailed(Self) = 0) Begin
+            Get RecordMoreTestsRound of oBuilder Analysis to iRecorded
+        End
         Get_Environment "ComSpec" to sComSpec
         If (Trim(sComSpec) = "") Begin
             Move "cmd.exe" to sComSpec
@@ -857,10 +851,11 @@ Object oTestBuilder is a cRDCView
     Procedure RunTests
         tBuilderResult Analysis
         tBuilderTestFailure[] aFailures
-        String[] asLog asResults asWaiting asGroups asAlso asFixtures
-        String sSws sProgram sResults sExe sRoot
-        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iItem
-        Boolean bOk bKept
+        tBuilderSavedFile[] aSaved
+        String[] asLog asResults asWaiting asGroups asAlso asFixtures asMoveErrors asExtra
+        String sSws sProgram sResults sExe sRoot sStubs sMoved
+        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iItem
+        Boolean bOk bKept bRestored
 
         Get Value of oWorkspace_fm to sSws
         If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
@@ -903,6 +898,34 @@ Object oTestBuilder is a cRDCView
         Set phoRunPanel of oBuilder to oBuilderRunPanel
         Send ShowRunStep of oBuilderRunPanel "Run tests" ("Compiling the test program, " + sExe + " (df-cli)...") ""
         Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
+        Set psCompileMoved of oBuilder to ""
+        // The filled-in stubs moved up stop it compiling - one compiled in its place thanks to a Use of a test file
+        // before it, and the test file it went into is Used earlier: all put back, and compiled again without them
+        Get paSavedFiles of oBuilder to aSaved
+        If (bOk = False and iPromoted > 0 and SizeOfArray(aSaved) > 0) Begin
+            Get pasCompileErrors of oBuilder to asMoveErrors
+            Get NewStubsFolder of oBuilder Analysis.WS.sHome to sStubs
+            Move "" to sMoved
+            For iItem from 0 to (SizeOfArray(aSaved) - 1)
+                If (aSaved[iItem].bExisted and Lowercase(Left(aSaved[iItem].sPath, Length(sStubs))) = Lowercase(sStubs)) Begin
+                    Move (sMoved + If((sMoved = ""), "", ", ") + Mid(aSaved[iItem].sPath, Length(aSaved[iItem].sPath), (Length(sStubs) + 1))) to sMoved
+                End
+            Loop
+            Get RestoreSavedFiles of oBuilder to bRestored
+            If (bRestored) Begin
+                Move ("    ! The filled-in stub files moved up above stopped the test program compiling, so they are back in " + sStubs + ", and the root fixture as it was: " + sMoved + ;
+                    ". Each one probably counts on a Use line of another test file - give it its own: '3. Fix compile errors' asks the AI tool to, and the next '4. Run tests' moves it again.") to asLog[SizeOfArray(asLog)]
+                Send ShowRunStep of oBuilderRunPanel "Run tests" ("Compiling the test program again, without the moved stubs (df-cli)...") ""
+                Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
+                If (bOk) Begin
+                    Set pasCompileErrors of oBuilder to asMoveErrors
+                    Set psCompileMoved of oBuilder to sMoved
+                End
+            End
+            Else Begin
+                Move ("    ! The filled-in stub files moved up above stopped the test program compiling, and could not all be put back: " + sMoved + ". Fix the test files the errors name.") to asLog[SizeOfArray(asLog)]
+            End
+        End
         If (bOk) Begin
             Send WriteInteger of ghoApplication CS_BuilderSettings ("BuildSeconds " + sProgram) (piBuildSeconds(oBuilder))
             Send ShowRunStep of oBuilderRunPanel "Run tests" ("Running the tests of " + sExe + "...") ;
@@ -918,11 +941,13 @@ Object oTestBuilder is a cRDCView
                 If (SizeOfArray(asResults) = 0) Begin
                     Move "The test program ran, but has no tests yet." to asLog[SizeOfArray(asLog)]
                 End
+                // These lines go with the counts, above the known bugs - their list ends the results (LinesBeforeKnownBugs)
+                Move (ResizeArray(asExtra, 0)) to asExtra
                 // A test group that runs only when asked for, and was not: its tests are in none of the numbers above
                 Get pasOnRequestGroups to asGroups
                 If (SizeOfArray(asResults) > 0 and SizeOfArray(asGroups) > 0 and SizeOfArray(pasAlsoRunGroups(oBuilder)) < SizeOfArray(asGroups)) Begin
                     Move ("    + Not run: " + If((SizeOfArray(pasAlsoRunGroups(oBuilder)) = 0), "the test groups that run only when asked for (" + StrJoinFromArray(asGroups, ", ") + ")", "some of the test groups that run only when asked for") + ;
-                        ". Choose them under '4. Run tests' to run their tests too.") to asResults[SizeOfArray(asResults)]
+                        ". Choose them under '4. Run tests' to run their tests too.") to asExtra[SizeOfArray(asExtra)]
                 End
                 // ...and the ones that ran, as the box under '4. Run tests' asked: how many of the tests above are theirs - none means the
                 // group did not run (an older test program, say)
@@ -933,10 +958,14 @@ Object oTestBuilder is a cRDCView
                         Get TestCountOfFixtures of oBuilder (rfReadEncodedFileAsString(sResults)) asFixtures to iGroupTests
                         Move 0 to iGroupStubs
                         Move 0 to iGroupFailed
+                        Move 0 to iGroupBugs
                         For iItem from 0 to (SizeOfArray(aFailures) - 1)
                             If (SearchArray(FixtureOfPath(oBuilder, aFailures[iItem].sFixture), asFixtures) <> -1) Begin
                                 If (aFailures[iItem].bStub) Begin
                                     Increment iGroupStubs
+                                End
+                                Else If (aFailures[iItem].sBug <> "") Begin
+                                    Increment iGroupBugs
                                 End
                                 Else If (aFailures[iItem].bSkipped = False) Begin
                                     Increment iGroupFailed
@@ -944,12 +973,13 @@ Object oTestBuilder is a cRDCView
                             End
                         Loop
                         If (iGroupTests = 0) Begin
-                            Move ("    ! Also run: test group " + asAlso[iGroup] + " - but none of its tests ran. Is the test program compiled with DFUnit 0.1.5 or later?") to asResults[SizeOfArray(asResults)]
+                            Move ("    ! Also run: test group " + asAlso[iGroup] + " - but none of its tests ran. Is the test program compiled with DFUnit 0.1.5 or later?") to asExtra[SizeOfArray(asExtra)]
                         End
                         Else Begin
                             Move ("    + Also run: test group " + asAlso[iGroup] + " - " + String(iGroupTests) + If((iGroupTests = 1), " test", " tests") + ;
                                 If((iGroupStubs > 0), (", " + String(iGroupStubs) + " of them stubs not filled in yet"), "") + ;
-                                If((iGroupFailed > 0), (", " + String(iGroupFailed) + " failed"), "") + ".") to asResults[SizeOfArray(asResults)]
+                                If((iGroupFailed > 0), (", " + String(iGroupFailed) + " failed"), "") + ;
+                                If((iGroupBugs > 0), (", " + String(iGroupBugs) + If((iGroupBugs = 1), " known bug", " known bugs")), "") + ".") to asExtra[SizeOfArray(asExtra)]
                         End
                     Loop
                 End
@@ -960,8 +990,9 @@ Object oTestBuilder is a cRDCView
                 If (SizeOfArray(asWaiting) > 0) Begin
                     Move ("    ! " + String(SizeOfArray(asWaiting)) + If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + " in " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + ;
                         If((SizeOfArray(asWaiting) = 1), " is", " are") + " not in the test program, so " + If((SizeOfArray(asWaiting) = 1), "it", "they") + " did not run. Copy those you want into " + ;
-                        Left(sProgram, RightPos("\", sProgram)) + " and Use each in " + CS_BuilderTestRoot + ".") to asResults[SizeOfArray(asResults)]
+                        Left(sProgram, RightPos("\", sProgram)) + " and Use each in " + CS_BuilderTestRoot + ".") to asExtra[SizeOfArray(asExtra)]
                 End
+                Get LinesBeforeKnownBugs of oBuilder asResults asExtra to asResults
             End
         End
         Set phoRunPanel of oBuilder to 0
@@ -977,7 +1008,7 @@ Object oTestBuilder is a cRDCView
         Else Begin
             // Only those to check: a known bug fails on purpose, and so does a stub not filled in yet
             Get KnownBugCount of oBuilder aFailures to iKnown
-            Set piLastFailed to (SizeOfArray(aFailures) - iKnown - UnfilledStubCount(oBuilder, aFailures))
+            Set piLastFailed to (ToCheckCount(oBuilder, aFailures))
             Set piKnownBugs to iKnown
         End
         Move (AppendArray(asResults, asLog)) to asResults
@@ -1121,22 +1152,30 @@ Object oTestBuilder is a cRDCView
         If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
             Function_Return False
         End
-        Function_Return (piLastFailed(Self) > 0 or IsMoreTestsStep(Self) or piPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
+        Function_Return (HasCompileErrors(Self) or piLastFailed(Self) > 0 or IsMoreTestsStep(Self) or piPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
     End_Function
 
     // What the Next line says of step 2 once the tests pass: click it, or - when it has nothing new to write for the
     // choice under it, and a larger choice would - choose more; "" when every method worth a test has a test or a stub.
+    // The choice is a sliding window - the riskiest methods no test calls, counted again after each test run - so when
+    // some of them have a test or a stub already and others are new, the new ones moved up as tests came to call the
+    // ones filled in: it says so, as stubs appearing for a choice whose stubs were all written looks wrong (2026-12-12).
     Function Step2Advice Returns String
         tBuilderResult Analysis
-        Integer iTop
+        Integer iTop iNew
         Get pResult to Analysis
         If (SizeOfArray(Analysis.aRisk) = 0) Begin
             Function_Return ""
         End
-        If (Step2HasWork(Self)) Begin
-            Function_Return "To test more methods, click 2. Write test stubs - for the next riskiest ones."
-        End
         Get TopCount of oBuilder Analysis (TopWanted(Self)) to iTop
+        If (Step2HasWork(Self)) Begin
+            Get piNewStubs to iNew
+            If (iNew > 0 and iNew < iTop) Begin
+                Function_Return ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub: 1 more method is", (" test stubs: " + String(iNew) + " more methods are")) + " now among the " + String(iTop) + ;
+                    " riskiest that no test calls - tests call the ones filled in now, so the next riskiest moved up.")
+            End
+            Function_Return "Click 2. Write test stubs - for the riskiest methods that no test calls yet."
+        End
         If (iTop < SizeOfArray(Analysis.aRisk)) Begin
             Function_Return ("Each of the " + String(iTop) + " riskiest methods has a test or a stub already: to write more stubs, choose a larger number under button 2.")
         End
@@ -1146,7 +1185,7 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
-        String sDone
+        String sDone sBugs sMoreDone
         Integer iPending iFailed
 
         Get pResult to Analysis
@@ -1164,6 +1203,12 @@ Object oTestBuilder is a cRDCView
         If (psStubsWritten(Self) <> "") Begin
             Function_Return "copy the stubs you want from the Stubs folder in 'Files go to' into the test program's folder, and Use each file in its root fixture. Then 3. Fill in."
         End
+        If (HasCompileErrors(Self)) Begin
+            If (psCompileMoved(oBuilder) <> "") Begin
+                Function_Return ("filled-in stubs stopped the test program compiling once moved up, so they are back in the Stubs folder - click 3. Fix compile errors: " + AIToolShown(Self) + " gives them the Use lines they need. Then 4. Run tests.")
+            End
+            Function_Return ("the test program does not compile - click 3. Fix compile errors: " + AIToolShown(Self) + " fixes the test files the errors name. Or fix them by hand - the report says where. Then 4. Run tests.")
+        End
         If (iFailed > 0) Begin
             Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: " + AIToolShown(Self) + " fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
         End
@@ -1179,26 +1224,38 @@ Object oTestBuilder is a cRDCView
         If (iFailed = -2) Begin
             Function_Return "the tests did not run - the report says why. Fix it, and click 4. Run tests again."
         End
+        // The known bugs: a word on what they are, last - no step here helps with them, the code under test needs fixing
+        Move "" to sBugs
         If (piKnownBugs(Self) > 0) Begin
-            Move (String(piKnownBugs(Self)) + If((piKnownBugs(Self) = 1), " known bug fails", " known bugs fail") + " - the tests marked // Shows a bug: - until the code is fixed; every other test passes.") to sDone
+            Move (" " + If((piKnownBugs(Self) = 1), "1 test fails on purpose: it shows", (String(piKnownBugs(Self)) + " tests fail on purpose: each shows")) + ;
+                " a bug in the code under test (the report lists " + If((piKnownBugs(Self) = 1), "it", "them") + ", with why). " + ;
+                If((piKnownBugs(Self) = 1), "It passes", "They pass") + " once the code is fixed.") to sBugs
+            Move "Every other test passes." to sDone
         End
         Else Begin
-            Move "every test passes." to sDone
+            Move "Every test passes." to sDone
+        End
+        // One step at a time: new stubs first - a method no test calls at all - then more tests for the tested ones
+        If (Step2HasWork(Self)) Begin
+            Function_Return (Step2Advice(Self) + " " + sDone + sBugs)
         End
         If (IsMoreTestsStep(Self)) Begin
-            Move (sDone + " Click 3. Add more tests: " + AIToolShown(Self) + " adds tests to the tested methods with many branches and few tests.") to sDone
-            If (Step2Advice(Self) <> "") Begin
-                Move (sDone + " " + Step2Advice(Self)) to sDone
-            End
-            Function_Return sDone
+            // step 2 has nothing to do here (Step2HasWork is False): say why, or "no new stubs" under it looks like a contradiction
+            Function_Return ("Click 3. Add more tests: " + AIToolShown(Self) + " adds tests to the tested methods with many branches and few tests. " + sDone + ;
+                " No new stubs to write: each of the riskiest methods that no test calls already has a test or a stub." + sBugs)
         End
         If (Step2Advice(Self) <> "") Begin
-            Function_Return (sDone + " " + Step2Advice(Self))
+            Function_Return (sDone + " " + Step2Advice(Self) + sBugs)
+        End
+        // The Need more tests list used up: every method on it has had an Add more tests round
+        If (Analysis.iMoreDone > 0) Begin
+            Move (" Each method on the Need more tests list has had a round of 3. Add more tests. To give them another, delete " + ;
+                MoreRecordFile(oBuilder, Analysis.WS) + ".") to sMoreDone
         End
         If (SizeOfArray(Analysis.aRisk) > 0) Begin
-            Function_Return (sDone + " Every method worth a test has a test or a stub.")
+            Function_Return (sDone + " Every method worth a test has a test or a stub." + sMoreDone + sBugs)
         End
-        Function_Return (sDone + " Every method worth a test has one.")
+        Function_Return (sDone + " Every method worth a test has one." + sMoreDone + sBugs)
     End_Function
 
     // Each step's option shows under its button only when it matters, so a first look shows the workspace and the
@@ -1215,11 +1272,11 @@ Object oTestBuilder is a cRDCView
         Set Visible_State of oAlsoRun_cf to (bAnalyzed and SizeOfArray(pasOnRequestGroups(Self)) > 0)
         Set Visible_State of oOutput_fm to bAnalyzed
         Set Visible_State of oOpen_btn to bAnalyzed
-        Set Visible_State of oList_cf to bAnalyzed
     End_Procedure
 
     // Step 2's label, and the Next line, from what is known now.
     Procedure UpdateSteps
+        String sNext
         // Which one is known only after an analysis: until then the step both have. It names how many stubs it writes,
         // when that is known and it has some to write.
         If (pbHasTestProgram(Self) = False and psAnalyzed(Self) <> "") Begin
@@ -1231,17 +1288,26 @@ Object oTestBuilder is a cRDCView
         Else Begin
             Set Label of oStep2_btn to "2. Write test stubs"
         End
-        If (piLastFailed(Self) > 0) Begin
-            Set Label of oFillIn_btn to "3. Check failing tests..."
+        If (HasCompileErrors(Self)) Begin
+            Set Label of oFillIn_btn to "3. Fix compile errors..."
+        End
+        Else If (piLastFailed(Self) > 0) Begin
+            Set Label of oFillIn_btn to ("3. Check " + String(piLastFailed(Self)) + If((piLastFailed(Self) = 1), " failing test...", " failing tests..."))
         End
         Else If (IsMoreTestsStep(Self)) Begin
             Set Label of oFillIn_btn to "3. Add more tests..."
+        End
+        // how many stubs still have a TODO, when known (-1: just set up, not counted yet)
+        Else If (piPendingStubs(Self) > 0) Begin
+            Set Label of oFillIn_btn to ("3. Fill in " + String(piPendingStubs(Self)) + If((piPendingStubs(Self) = 1), " stub...", " stubs..."))
         End
         Else Begin
             Set Label of oFillIn_btn to "3. Fill in stubs..."
         End
         Send UpdateOptions
-        Set Label of oNext_tb to ("Next: " + NextStep(Self))
+        // the Instructions caption above it says what it is: the text starts with a capital
+        Move (NextStep(Self)) to sNext
+        Set Label of oNext_tb to (" " + Uppercase(Left(sNext, 1)) + Right(sNext, (Length(sNext) - 1)))
     End_Procedure
 
     // Shown in the report until the first analysis: the four steps.
@@ -1357,19 +1423,10 @@ Object oTestBuilder is a cRDCView
         Set pbFillingTop to False
     End_Procedure
 
-    // The List: choices made again from the last analysis, with how many each list holds; the choice made stays.
-    Procedure RefreshListChoices
-        Integer eList
-        Get ListWanted to eList
-        Send Combo_Delete_Data of oList_cf
-        Send Combo_Fill_List of oList_cf
-        Set Value of oList_cf to (Combo_Value(oList_cf, eList))
-    End_Procedure
-
     // ---- The controls ---------------------------------------------------------------------------------------------
 
     Object oWorkspace_fm is a cRDCForm
-        Set Size to 13 495
+        Set Size to 13 421
         Set Location to 10 70
         Set Label to "Workspace:"
         Set Label_Justification_Mode to JMode_Right
@@ -1380,7 +1437,7 @@ Object oTestBuilder is a cRDCView
 
     Object oBrowse_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 10 569
+        Set Location to 10 495
         Set Label to "Browse..."
         Set psToolTip to "Choose the workspace's .sws file"
         Set peAnchors to anTopRight
@@ -1400,11 +1457,127 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
+    Object oStudio_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 10 569
+        Set Label to "Open in Studio"
+        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
+        Set peAnchors to anTopRight
+
+        Procedure OnClick
+            Send OpenInStudio
+        End_Procedure
+    End_Object
+
+    Object oInstructions_tb is a TextBox
+        Set Location to 27 10
+        Set Size to 9 39
+        Set Label to "Instructions:"
+    End_Object
+
+    // What to do now (NextStep), kept current by UpdateSteps
+    // The Next line stands apart: a band of its own (BuilderBandColor, set after the theme in End_Construct_Object),
+    // bold and a size larger - by lightness and size, so not by colour alone. A long Next text wraps onto a second line
+    // only with Auto_Size_State False and Justification_Mode JMode_Left - without it, it ran off the right edge
+    // (2026-12-12).
+    Object oNext_tb is a TextBox
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Size to 37 544
+        Set Location to 38 10
+        Set FontPointHeight to 10
+        Set FontWeight to fw_Bold
+        Set peAnchors to anTopLeftRight  
+        Set Label to "Next:"
+    End_Object
+
+    Object oAnalyze_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 88 70
+        Set Label to "1. Analyze"
+        Set psToolTip to "Read the workspace and show which methods to unit test first - nothing is written"
+        Set Default_State to True
+
+        Procedure OnClick
+            Boolean bOk
+            Get AnalyzeWorkspace to bOk
+        End_Procedure
+    End_Object
+
+    // Step 2: Set up test program, or - once the workspace has one - Write test stubs (Step2, UpdateSteps)
+    Object oStep2_btn is a cRDCButton
+        Set Size to 13 140
+        Set Location to 88 144
+        Set Label to "2. Write test stubs"
+        Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into DFUnitTests\Stubs"
+
+        // Disabled when it has nothing new to write: the Next line says what to choose instead (Step2Advice)
+        Function IsEnabled Returns Boolean
+            Function_Return (Step2HasWork(oTestBuilder))
+        End_Function
+
+        Procedure OnClick
+            Send Step2
+        End_Procedure
+    End_Object
+
+    Object oFillIn_btn is a cRDCButton
+        Set Size to 13 112
+        Set Location to 88 288
+        Set Label to "3. Fill in stubs..."
+        Set psToolTip to "Start the AI coding tool chosen under this button in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - the prompt goes on the clipboard too, for any other AI tool. It checks failing tests when a test fails, and adds more tests when every test passes"
+
+        // Disabled when there is nothing for the AI tool to do: no stub to fill in, no test failing, no test to add
+        Function IsEnabled Returns Boolean
+            Function_Return (Step3HasWork(oTestBuilder))
+        End_Function
+
+        Procedure OnClick
+            Send FillInWithAI
+        End_Procedure
+    End_Object
+
+    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
+    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
+    Object oRunTests_btn is a cRDCButton
+        Set Size to 13 100
+        Set Location to 88 404
+        Set Label to "4. Run tests"
+        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - '2. Set up test program' writes one"
+
+        Function IsEnabled Returns Boolean
+            Function_Return (pbHasTestProgram(oTestBuilder))
+        End_Function
+
+        Procedure OnClick
+            Send RunTests
+        End_Procedure
+    End_Object
+
+    // The lists of methods of the last analysis, in a window of their own
+    Object oMethods_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 88 569
+        Set Label to "Show methods..."
+        Set peAnchors to anTopRight
+        Set psToolTip to "Show the methods of the last analysis, one list at a time: those that most need a test, those that need more tests, and those hard to test. Only for looking - nothing is written"
+
+        Function IsEnabled Returns Boolean
+            tBuilderResult Analysis
+            Get pResult of oTestBuilder to Analysis
+            Function_Return (psAnalyzed(oTestBuilder) <> "" and Analysis.WS.sError = "")
+        End_Function
+
+        Procedure OnClick
+            Send ShowBuilderMethods of oBuilderMethodsDialog oBuilder (pResult(oTestBuilder)) (TopWanted(oTestBuilder))
+        End_Procedure
+    End_Object
+
     Object oTop_cf is a cRDCComboForm
         Set Size to 13 140
-        Set Location to 43 144
+        Set Location to 103 144
         Set Entry_State to False
-        Set psToolTip to "Under 2: how many of the riskiest methods it writes stubs for, and how many new stubs that is - a method with a test or a stub already gets none. A stub is an empty unit test for one method, for the AI tool or you to fill in. How many stubs the next '2. Write test stubs' writes, for the riskiest methods that have no test - a method that already has a stub waiting gets no second one. It does not change what '4. Run tests' runs: that is every test in the test program. Views, dialogs and programs get no stubs - DFUnit cannot test them well. Saved per workspace."
+        Set psToolTip to "Under 2: how many of the riskiest methods it writes stubs for, and how many new stubs that is - a method with a test or a stub already gets none. The riskiest methods that no test calls yet, counted again after each test run: as tests come to call the ones filled in, the next riskiest move up, and new stubs appear. A stub is an empty unit test for one method, for the AI tool or you to fill in. How many stubs the next '2. Write test stubs' writes, for the riskiest methods that have no test - a method that already has a stub waiting gets no second one. It does not change what '4. Run tests' runs: that is every test in the test program. Views, dialogs and programs get no stubs - DFUnit cannot test them well. Saved per workspace."
 
         // Before an analysis: the usual choices. After one (RefreshTopChoices): only the numbers below the methods
         // worth a test it found, and All with their number.
@@ -1456,103 +1629,11 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
-    // Where Write test stubs puts the stubs of the analysed workspace: the answer KeepTestsWanted saves, to see and to
-    // change. Changing it changes nothing that was written: the kept folder, its stubs, the workspace file's path and
-    // the Use lines stay.
-    Object oKeepTests_cf is a cRDCComboForm
-        Set Size to 13 220
-        Set Location to 59 144
-        Set Label to "New stubs go:"
-        Set Label_Justification_Mode to JMode_Right
-        Set Label_Col_Offset to 2
-        Set Entry_State to False
-        Set psToolTip to "Under 2, for a workspace that has tests: what happens to new stubs. 'Into DFUnitTests\Stubs, kept with the tests': they stay in DFUnitTests\Stubs and the test program runs them; once filled in, '4. Run tests' moves them to DFUnitTests. 'Into DFUnitTests\Stubs, copied by hand': they are replaced at each run, and you copy the ones you want. Saved per workspace."
-
-        Procedure Combo_Fill_List
-            Send Combo_Add_Item CS_BuilderKeepAsk
-            Send Combo_Add_Item CS_BuilderKeepYes
-            Send Combo_Add_Item CS_BuilderKeepNo
-        End_Procedure
-
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send Combo_Fill_List
-            Set Value to CS_BuilderKeepAsk
-        End_Procedure
-
-        // A choice is saved for the analysed workspace at once
-        Procedure OnChange
-            String sKey sValue
-            Get KeepTestsKey of oTestBuilder to sKey
-            If (sKey <> "") Begin
-                Get Value to sValue
-                Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((sValue = CS_BuilderKeepYes), 1, If((sValue = CS_BuilderKeepNo), 2, 0)))
-                Send RefreshNoStubNames of oTestBuilder
-                Send RefreshTopChoices of oTestBuilder
-                Send RefreshNewStubs of oTestBuilder
-                Send UpdateSteps of oTestBuilder
-            End
-        End_Procedure
-    End_Object
-
-    Object oOutput_fm is a cRDCForm
-        Set Size to 13 495
-        Set Location to 74 70
-        Set Label to "Files go to:"
-        Set Label_Justification_Mode to JMode_Right
-        Set Label_Col_Offset to 2
-        Set Enabled_State to False
-        Set psToolTip to "Where '2. Write test stubs' writes: the report, AGENTS.md, the stubs in its Stubs folder - and, when the workspace keeps its tests there, every test file"
-        Set peAnchors to anTopLeftRight
-    End_Object
-
-    // Which test groups that run only when asked for (DFUnit 0.1.5 pbTestGroupOnRequest - DFRefactor's database
-    // tests) '4. Run tests' runs too. Saved per workspace.
-    Object oAlsoRun_cf is a cRDCComboForm
-        Set Size to 13 129
-        Set Location to 43 404
-        Set Entry_State to False
-        Set psToolTip to "Under 4, shown only when the workspace has them: test groups that DFUnit runs only when asked for (pbTestGroupOnRequest in a fixture class) - DFRefactor's database tests, say. '4. Run tests' runs every other test; choose a group here and it runs that group's tests too (--include-group). Only groups found in the test program's folders are offered, and only with DFUnit 0.1.5 or later. Saved per workspace."
-
-        Procedure Combo_Fill_List
-            String[] asGroups
-            Integer iItem
-            Send Combo_Add_Item CS_BuilderAlsoRunNothing
-            Get pasOnRequestGroups of oTestBuilder to asGroups
-            For iItem from 0 to (SizeOfArray(asGroups) - 1)
-                Send Combo_Add_Item (CS_BuilderAlsoRunGroup + asGroups[iItem])
-            Loop
-            If (SizeOfArray(asGroups) > 1) Begin
-                Send Combo_Add_Item CS_BuilderAlsoRunAll
-            End
-        End_Procedure
-
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send Combo_Fill_List
-            Set Value to CS_BuilderAlsoRunNothing
-        End_Procedure
-
-        // A choice is saved for the analysed workspace at once, and the builder runs those groups from now on
-        Procedure OnChange
-            String sKey sValue
-            If (pbFillingAlsoRun(oTestBuilder)) Begin
-                Procedure_Return
-            End
-            Get Value to sValue
-            Set pasAlsoRunGroups of oBuilder to (AlsoRunGroups(oTestBuilder, sValue))
-            Get AlsoRunKey of oTestBuilder to sKey
-            If (sKey <> "") Begin
-                Send WriteString of ghoApplication CS_BuilderSettings sKey sValue
-            End
-        End_Procedure
-    End_Object
-
     // The AI coding tool '3. Fill in' starts: a command-line one (AIToolNames), or Other... - its command line typed
     // (AskOwnCommand). Saved for every workspace.
     Object oFillInTool_cf is a cRDCComboForm
         Set Size to 13 112
-        Set Location to 43 288
+        Set Location to 103 288
         Set Entry_State to False
         Set psToolTip to "Under 3: the AI coding tool '3. Fill in stubs' starts in a console window, with the instruction to read AGENTS.md: Claude Code, OpenAI's Codex CLI, Google's Gemini CLI or GitHub's Copilot CLI - it must be installed - or Other..., and type the command line that starts another one. Saved for every workspace."
 
@@ -1603,12 +1684,76 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
+    // Which test groups that run only when asked for (DFUnit 0.1.5 pbTestGroupOnRequest - DFRefactor's database
+    // tests) '4. Run tests' runs too. Saved per workspace.
+    Object oAlsoRun_cf is a cRDCComboForm
+        Set Size to 13 129
+        Set Location to 103 404
+        Set Entry_State to False
+        Set psToolTip to "Under 4, shown only when the workspace has them: test groups that DFUnit runs only when asked for (pbTestGroupOnRequest in a fixture class) - DFRefactor's database tests, say. '4. Run tests' runs every other test; choose a group here and it runs that group's tests too (--include-group). Only groups found in the test program's folders are offered, and only with DFUnit 0.1.5 or later. Saved per workspace."
+
+        Procedure Combo_Fill_List
+            String[] asGroups
+            Integer iItem
+            Send Combo_Add_Item CS_BuilderAlsoRunNothing
+            Get pasOnRequestGroups of oTestBuilder to asGroups
+            For iItem from 0 to (SizeOfArray(asGroups) - 1)
+                Send Combo_Add_Item (CS_BuilderAlsoRunGroup + asGroups[iItem])
+            Loop
+            If (SizeOfArray(asGroups) > 1) Begin
+                Send Combo_Add_Item CS_BuilderAlsoRunAll
+            End
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send Combo_Fill_List
+            Set Value to CS_BuilderAlsoRunNothing
+        End_Procedure
+
+        // A choice is saved for the analysed workspace at once, and the builder runs those groups from now on
+        Procedure OnChange
+            String sKey sValue
+            If (pbFillingAlsoRun(oTestBuilder)) Begin
+                Procedure_Return
+            End
+            Get Value to sValue
+            Set pasAlsoRunGroups of oBuilder to (AlsoRunGroups(oTestBuilder, sValue))
+            Get AlsoRunKey of oTestBuilder to sKey
+            If (sKey <> "") Begin
+                Send WriteString of ghoApplication CS_BuilderSettings sKey sValue
+            End
+        End_Procedure
+    End_Object
+
+    // The overview (OverviewLines), after the last Run tests' results; until the first analysis, how it works
+    Object oReport_edt is a cTextEdit
+        Set Size to 119 629
+        Set Location to 135 10
+        Set Read_Only_State to True
+        Set psTypeFace to "Consolas"
+        Set piFontSize to (10 * 20)
+        Set peAnchors to anAll
+        Set Label to "Output Info:"
+    End_Object
+
+    Object oOutput_fm is a cRDCForm
+        Set Size to 13 495
+        Set Location to 259 70
+        Set Label to "Files go to:"
+        Set Label_Justification_Mode to JMode_Right
+        Set Label_Col_Offset to 2
+        Set Enabled_State to False
+        Set psToolTip to "Where '2. Write test stubs' writes: the report, AGENTS.md, the stubs in its Stubs folder - and, when the workspace keeps its tests there, every test file"
+        Set peAnchors to anBottomLeftRight
+    End_Object
+
     Object oOpen_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 74 569
+        Set Location to 259 569
         Set Label to "Show in Explorer"
         Set psToolTip to "Open this folder in Windows Explorer"
-        Set peAnchors to anTopRight
+        Set peAnchors to anBottomRight
 
         Procedure OnClick
             String sFolder
@@ -1625,239 +1770,43 @@ Object oTestBuilder is a cRDCView
         End_Procedure
     End_Object
 
-    Object oAnalyze_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 28 70
-        Set Label to "1. Analyze"
-        Set psToolTip to "Read the workspace and show which methods to unit test first - nothing is written"
-        Set Default_State to True
-
-        Procedure OnClick
-            Boolean bOk
-            Get AnalyzeWorkspace to bOk
-        End_Procedure
-    End_Object
-
-    // Step 2: Set up test program, or - once the workspace has one - Write test stubs (Step2, UpdateSteps)
-    Object oStep2_btn is a cRDCButton
-        Set Size to 13 140
-        Set Location to 28 144
-        Set Label to "2. Write test stubs"
-        Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into DFUnitTests\Stubs"
-
-        // Disabled when it has nothing new to write: the Next line says what to choose instead (Step2Advice)
-        Function IsEnabled Returns Boolean
-            Function_Return (Step2HasWork(oTestBuilder))
-        End_Function
-
-        Procedure OnClick
-            Send Step2
-        End_Procedure
-    End_Object
-
-    Object oFillIn_btn is a cRDCButton
-        Set Size to 13 112
-        Set Location to 28 288
-        Set Label to "3. Fill in stubs..."
-        Set psToolTip to "Start the AI coding tool chosen under this button in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - the prompt goes on the clipboard too, for any other AI tool. It checks failing tests when a test fails, and adds more tests when every test passes"
-
-        // Disabled when there is nothing for the AI tool to do: no stub to fill in, no test failing, no test to add
-        Function IsEnabled Returns Boolean
-            Function_Return (Step3HasWork(oTestBuilder))
-        End_Function
-
-        Procedure OnClick
-            Send FillInWithAI
-        End_Procedure
-    End_Object
-
-    // Enabled once the workspace has a test program (pbHasTestProgram: AnalyzeWorkspace, SetUpTestProgram). Asked
-    // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
-    Object oRunTests_btn is a cRDCButton
-        Set Size to 13 100
-        Set Location to 28 404
-        Set Label to "4. Run tests"
-        Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - '2. Set up test program' writes one"
-
-        Function IsEnabled Returns Boolean
-            Function_Return (pbHasTestProgram(oTestBuilder))
-        End_Function
-
-        Procedure OnClick
-            Send RunTests
-        End_Procedure
-    End_Object
-
-    Object oStudio_btn is a cRDCButton
-        Set Size to 13 70
-        Set Location to 28 569
-        Set Label to "Open in Studio"
-        Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
-        Set peAnchors to anTopRight
-
-        Procedure OnClick
-            Send OpenInStudio
-        End_Procedure
-    End_Object
-
-    // What to do now (NextStep), kept current by UpdateSteps
-    Object oNext_tb is a TextBox
-        Set Auto_Size_State to False
-        Set Size to 16 629
-        Set Location to 90 10
-        Set Label to "Next: choose the workspace's .sws file, and click '1. Analyze'."
-        Set FontWeight to fw_Bold
-        Set peAnchors to anTopLeftRight
-    End_Object
-
-    // The overview (OverviewLines), after the last Run tests' results; until the first analysis, how it works
-    Object oReport_edt is a cTextEdit
-        Set Size to 88 629
-        Set Location to 108 10
-        Set Read_Only_State to True
-        Set Typeface to "Consolas"
-        Set FontPointHeight to 9
-        Set peAnchors to anTopLeftRight
-    End_Object
-
-    // Which list the grid shows (ShowList)
-    Object oList_cf is a cRDCComboForm
-        Set Size to 13 300
-        Set Location to 199 70
-        Set Label to "List:"
+    // Where Write test stubs puts the stubs of the analysed workspace: the answer KeepTestsWanted saves, to see and to
+    // change. Changing it changes nothing that was written: the kept folder, its stubs, the workspace file's path and
+    // the Use lines stay.
+    Object oKeepTests_cf is a cRDCComboForm
+        Set Size to 13 220
+        Set Location to 275 70
+        Set peAnchors to anBottomLeft
+        Set Label to "New stubs go:"
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
         Set Entry_State to False
-        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. Click a column header to sort by it."
+        Set psToolTip to "For '2. Write test stubs', in a workspace that has tests: what happens to new stubs. 'Into DFUnitTests\Stubs, kept with the tests': they stay in DFUnitTests\Stubs and the test program runs them; once filled in, '4. Run tests' moves them to DFUnitTests. 'Into DFUnitTests\Stubs, copied by hand': they are replaced at each run, and you copy the ones you want. Saved per workspace."
 
         Procedure Combo_Fill_List
-            tBuilderResult Analysis
-            If (psAnalyzed(oTestBuilder) = "") Begin
-                Send Combo_Add_Item "Test first - worth a test, and no test calls them"
-                Send Combo_Add_Item "Need more tests - many branches, few tests"
-                Send Combo_Add_Item "Hard to test - in views, dialogs and programs"
-                Procedure_Return
-            End
-            Get pResult of oTestBuilder to Analysis
-            Send Combo_Add_Item ("Test first - " + String(SizeOfArray(Analysis.aRisk)) + " worth a test, and no test calls them")
-            Send Combo_Add_Item ("Need more tests - " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests")
-            Send Combo_Add_Item ("Hard to test - " + String(Analysis.iUI) + " in views, dialogs and programs")
+            Send Combo_Add_Item CS_BuilderKeepAsk
+            Send Combo_Add_Item CS_BuilderKeepYes
+            Send Combo_Add_Item CS_BuilderKeepNo
         End_Procedure
 
         Procedure End_Construct_Object
             Forward Send End_Construct_Object
             Send Combo_Fill_List
-            Set Value to (Combo_Value(Self, 0))
+            Set Value to CS_BuilderKeepAsk
         End_Procedure
 
+        // A choice is saved for the analysed workspace at once
         Procedure OnChange
-            If (psAnalyzed(oTestBuilder) <> "") Begin
-                Send ShowList
+            String sKey sValue
+            Get KeepTestsKey of oTestBuilder to sKey
+            If (sKey <> "") Begin
+                Get Value to sValue
+                Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((sValue = CS_BuilderKeepYes), 1, If((sValue = CS_BuilderKeepNo), 2, 0)))
+                Send RefreshNoStubNames of oTestBuilder
+                Send RefreshTopChoices of oTestBuilder
+                Send RefreshNewStubs of oTestBuilder
+                Send UpdateSteps of oTestBuilder
             End
-        End_Procedure
-    End_Object
-
-    // One list of methods at a time (ShowList): read only; a click on a column's header sorts by it, again the
-    // other way round
-    Object oMethods_grd is a cCJGrid
-        Set Size to 112 629
-        Set Location to 215 10
-        Set peAnchors to anAll
-        Set pbReadOnly to True
-        Set pbFocusSubItems to False
-        Set pbSelectionEnable to True
-        Set pbHeaderReorders to True
-        Set pbHeaderTogglesDirection to True
-
-        Object oRank_col is a cCJGridColumn
-            Set piWidth to 52
-            Set psCaption to "#"
-            Set peDataType to Mask_Numeric_Window
-            Set peTextAlignment to xtpAlignmentRight
-        End_Object
-        Object oFile_col is a cCJGridColumn
-            Set piWidth to 264
-            Set psCaption to "File"
-        End_Object
-        Object oLine_col is a cCJGridColumn
-            Set piWidth to 66
-            Set psCaption to "Line"
-            Set peDataType to Mask_Numeric_Window
-            Set peTextAlignment to xtpAlignmentRight
-        End_Object
-        Object oMethod_col is a cCJGridColumn
-            Set piWidth to 449
-            Set psCaption to "Method"
-        End_Object
-        Object oClass_col is a cCJGridColumn
-            Set piWidth to 185
-            Set psCaption to "Class"
-        End_Object
-        Object oDecisions_col is a cCJGridColumn
-            Set piWidth to 86
-            Set psCaption to "Decisions"
-            Set psToolTip to "The If, Else If, Case, While, For and Repeat lines in the method"
-            Set peDataType to Mask_Numeric_Window
-            Set peTextAlignment to xtpAlignmentRight
-        End_Object
-        Object oLines_col is a cCJGridColumn
-            Set piWidth to 66
-            Set psCaption to "Lines"
-            Set psToolTip to "The code lines in the method"
-            Set peDataType to Mask_Numeric_Window
-            Set peTextAlignment to xtpAlignmentRight
-        End_Object
-        Object oCallers_col is a cCJGridColumn
-            Set piWidth to 79
-            Set psCaption to "Callers"
-            Set psToolTip to "The code lines in the workspace that name the method"
-            Set peDataType to Mask_Numeric_Window
-            Set peTextAlignment to xtpAlignmentRight
-        End_Object
-        Object oNote_col is a cCJGridColumn
-            Set piWidth to 319
-            Set psCaption to "Note"
-        End_Object
-
-        Procedure LoadRows tBuilderListRow[] aRows
-            tDataSourceRow[] TheData
-            Integer iItem iRank iFile iLine iMethod iClass iDecisions iLines iCallers iNote
-
-            If (not(IsComObjectCreated(Self))) Begin
-                Procedure_Return
-            End
-            Get piColumnId of oRank_col to iRank
-            Get piColumnId of oFile_col to iFile
-            Get piColumnId of oLine_col to iLine
-            Get piColumnId of oMethod_col to iMethod
-            Get piColumnId of oClass_col to iClass
-            Get piColumnId of oDecisions_col to iDecisions
-            Get piColumnId of oLines_col to iLines
-            Get piColumnId of oCallers_col to iCallers
-            Get piColumnId of oNote_col to iNote
-            For iItem from 0 to (SizeOfArray(aRows) - 1)
-                Move aRows[iItem].iRank      to TheData[iItem].sValue[iRank]
-                Move aRows[iItem].sShown     to TheData[iItem].sValue[iFile]
-                Move aRows[iItem].iLine      to TheData[iItem].sValue[iLine]
-                Move aRows[iItem].sDecl      to TheData[iItem].sValue[iMethod]
-                Move aRows[iItem].sClass     to TheData[iItem].sValue[iClass]
-                Move aRows[iItem].iDecisions to TheData[iItem].sValue[iDecisions]
-                Move aRows[iItem].iLines     to TheData[iItem].sValue[iLines]
-                Move aRows[iItem].iCallers   to TheData[iItem].sValue[iCallers]
-                Move aRows[iItem].sNote      to TheData[iItem].sValue[iNote]
-            Loop
-            If (SizeOfArray(TheData) > 0) Begin
-                Send ReInitializeData TheData False
-                Send MoveToFirstRow
-            End
-            Else Begin
-                Send InitializeData TheData
-            End
-        End_Procedure
-
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send BuilderDarkGrid Self
         End_Procedure
     End_Object
 
@@ -1870,6 +1819,8 @@ Object oTestBuilder is a cRDCView
         // Before the first analysis only the workspace and the four steps show
         Send UpdateOptions
         Send BuilderDarkView Self
+        Set Color of oNext_tb to (BuilderBandColor())
+        Set Label of oNext_tb to " Choose the workspace's .sws file, and click '1. Analyze'."
     End_Procedure
 
 End_Object

@@ -14,14 +14,15 @@ Object oBuilderResultDialog is a cRDCModalPanel
     Set piMinSize to 120 240
     Set Location to 2 2
     Set Locate_Mode to Center_On_Panel
-    Set Border_Style to Border_Thick
+    Set Border_Style to Border_Thick 
+    Set Icon to "default.ico"
 
     Object oResult_edt is a cTextEdit
-        Set Size to 192 448
+        Set Size to 192 428
         Set Location to 6 6
         Set Read_Only_State to True
-        Set Typeface to "Consolas"
-        Set FontPointHeight to 9
+        Set psTypeFace to "Consolas"
+        Set piFontSize to (10 * 20)
         Set peAnchors to anAll
     End_Object
 

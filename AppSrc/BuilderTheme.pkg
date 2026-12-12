@@ -73,6 +73,20 @@ Function BuilderIsDark Global Returns Boolean
     Function_Return (giFTThemeMode = CI_FTThemeDark)
 End_Function
 
+// The ground of a band that sets a line apart from the page - the Next line under the steps: a little lighter than the
+// dark theme's view ground, a pale blue-grey in the light one. It stands out by lightness, not by hue.
+Function BuilderBandColor Global Returns Integer
+    Integer iColor iRed iGreen iBlue
+    If (BuilderIsDark() = False) Begin
+        Function_Return (RGB(222, 230, 240))
+    End
+    Move (FTViewBg()) to iColor
+    Move ((iColor iand 255) + 30) to iRed
+    Move (((iColor / 256) iand 255) + 30) to iGreen
+    Move (((iColor / 65536) iand 255) + 30) to iBlue
+    Function_Return (RGB((iRed min 255), (iGreen min 255), (iBlue min 255)))
+End_Function
+
 Function BuilderThemeName Global Integer iMode Returns String
     If (iMode = CI_FTThemeDark) ;
         Function_Return "Dark"
