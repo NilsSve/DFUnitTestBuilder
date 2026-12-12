@@ -431,6 +431,20 @@
             Send Assert (sAll contains "must send `UnExpectError` itself") "DFUnit keeps an expected error until the test ends it"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
             Send AssertFalse (sAll contains "## Failing tests") "no run yet: nothing to check"
+            Send Assert (sAll contains "## DataFlex mistakes to avoid") "the mistakes AI tools make again and again"
+            Send Assert (sAll contains "There is no `Next`") "a loop ends with Loop"
+            Send Assert (sAll contains "byte order mark") "a file's BOM is kept, not made plain ASCII"
+            Send AssertFalse (sAll contains "Keep the files' CRLF line ends and plain ASCII") "the old rule 7"
+
+            // a workspace that keeps its tests in DFUnitTests: the kept tests' instructions, whoever writes AGENTS.md
+            Move (sRoot + "DFUnitTests\Stubs\") to Analysis.WS.asSourceFolders[SizeOfArray(Analysis.WS.asSourceFolders)]
+            Set psKeptTestsFolder of oBuilder to ""
+            Move (rfDirectoryCreateEx((sRoot + "DFUnitTests\Stubs"), False)) to bOk
+            Get WriteAgentFiles of oBuilder Analysis 20 (sRoot + "DFUnitTests\Stubs") (sRoot + "UnitTests\UnitTests.src") (&asProgram) to bOk
+            Send Assert bOk "written"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "DFUnitTests\Stubs\" + CS_BuilderAgentsFile), Character(10))) to sAll
+            Send AssertFalse (sAll contains "which its next run replaces") "not the copy-by-hand instructions"
+            Send AssertSAreEqual "" (psKeptTestsFolder(oBuilder)) "left as it was"
 
             // the last run's failures: one to check, one known bug
             Move "Shop26 / oOrder_Tests" to aFailures[0].sFixture

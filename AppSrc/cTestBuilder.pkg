@@ -3884,6 +3884,35 @@ Class cTestBuilder is a cObject
         Function_Return aFailures
     End_Function
 
+    // The DataFlex mistakes AI coding tools make again and again, seen in their runs (2026-12-12): AgentLines puts
+    // them in AGENTS.md after the rules. Pure.
+    Function AgentPitfallLines Returns String[]
+        String[] asOut
+        Move "## DataFlex mistakes to avoid" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "An AI coding tool makes these again and again - each one costs a compile or a run:" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "- A loop ends with `Loop`: `For iItem from 0 to (iCount - 1)` ... `Loop`, `While (...)` ... `Loop`, `Repeat` ... `Until (...)`." to asOut[SizeOfArray(asOut)]
+        Move "  There is no `Next`. One block left open gives a screen of errors far below it (`End_Object without Object`," to asOut[SizeOfArray(asOut)]
+        Move "  `Classes cannot be nested`, the Published meta-tag): fix the first error, and compile again." to asOut[SizeOfArray(asOut)]
+        Move "- A function is called inside an expression only after it is declared, above it in the file (error 4367," to asOut[SizeOfArray(asOut)]
+        Move "  Function Not Found). Inside a class or object, call it with `Get` - `Get MyFunction to iValue` - or as" to asOut[SizeOfArray(asOut)]
+        Move "  `(MyFunction(Self))`." to asOut[SizeOfArray(asOut)]
+        Move "- `Field Table.Column` cannot go inside parentheses: `(Field_Current_Value(hoDD, Field Customer.Name))` does not" to asOut[SizeOfArray(asOut)]
+        Move "  compile. Use the command form - `Get Field_Current_Value of hoDD Field Customer.Name to sName` - then the variable." to asOut[SizeOfArray(asOut)]
+        Move "- Do not give a helper the name of a built-in function (`LineCount`, `Length`, `Pos`, `Replace`...): every" to asOut[SizeOfArray(asOut)]
+        Move "  expression that calls the built-in then fails to compile. Give helpers a name of their own - start it with `_`." to asOut[SizeOfArray(asOut)]
+        Move '- A string has no backslash escapes: `"\n"` is a backslash and an n. A line break is `(Character(13) + Character(10))`.' to asOut[SizeOfArray(asOut)]
+        Move ("  A double quote goes inside single quotes: `" + "'say " + '"hi"' + "'`.") to asOut[SizeOfArray(asOut)]
+        Move "- Error 98, `Invalid message`, means the object has no such method. The test program's application object is" to asOut[SizeOfArray(asOut)]
+        Move "  not the real program's: code under test that asks `ghoApplication` for something of the real program fails" to asOut[SizeOfArray(asOut)]
+        Move "  this way. Test it on a stand-in object that has the method, or leave the stub and say why." to asOut[SizeOfArray(asOut)]
+        Move "- A test that needs records creates them in `Setup` and finds them by its own values - never by a record" to asOut[SizeOfArray(asOut)]
+        Move "  number or ID seen in the live data: the copy it runs on may not have it." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
     // AGENTS.md for the stubs in sFolder: what an AI coding tool needs to fill them in - the riskiest methods (the
     // iTop first of Analysis.aRisk), how to fill in a stub, and how to compile and run the test program sProgram ("" when
     // the workspace has none) with sDfCli ("" when this computer has no df-cli). sWritten is the date. The first
@@ -4044,7 +4073,8 @@ Class cTestBuilder is a cObject
         Move "5. Never change the code under test to make a test pass. A test that shows a bug stays failing: put" to asOut[SizeOfArray(asOut)]
         Move "   `// Shows a bug: <why, in one line>` right above its `{ Published = True }`, and report it." to asOut[SizeOfArray(asOut)]
         Move "6. Delete the stubs not worth a test (`Construct_Object`, `End_Construct_Object`, events the runtime sends)." to asOut[SizeOfArray(asOut)]
-        Move "7. Keep the files' CRLF line ends and plain ASCII text. Never change a file under `DfPkg\`: it is a package." to asOut[SizeOfArray(asOut)]
+        Move "7. Keep each file's line ends (CRLF) and encoding as they are - a UTF-8 byte order mark at its start included;" to asOut[SizeOfArray(asOut)]
+        Move "   write a new file with CRLF line ends and plain ASCII text. Never change a file under `DfPkg\`: it is a package." to asOut[SizeOfArray(asOut)]
         Move "8. A failed assert does not end the test procedure: guard what follows it (an array index, a handle), and put" to asOut[SizeOfArray(asOut)]
         Move "   changed data back before the asserts. A test that sends `ExpectError` must send `UnExpectError` itself." to asOut[SizeOfArray(asOut)]
         // -f is RDC DFUnit's: Data Access's runs every fixture whatever it is given
@@ -4067,6 +4097,7 @@ Class cTestBuilder is a cObject
         Move "    in the test, never paged." to asOut[SizeOfArray(asOut)]
         Move "13. Always run the test program with `-c`: without it, it opens its window and waits." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
+        Move (AppendArray(asOut, AgentPitfallLines(Self))) to asOut
 
         If (psKeptTestsFolder(Self) <> "") Begin
             Move "## Into the test program" to asOut[SizeOfArray(asOut)]
@@ -4218,12 +4249,18 @@ Class cTestBuilder is a cObject
     Function WriteAgentFiles tBuilderResult Analysis Integer iTop String sFolder String sProgram String[] ByRef asLog Returns Boolean
         tBuilderTestFailure[] aFailures
         tCoverageMethod[] aRisk
-        String sWritten
+        String sWritten sKeptBefore
         Integer iTests
         Boolean bAgents bClaude
         DateTime dtNow
 
         Move (vFolderFormat(sFolder)) to sFolder
+        // A workspace that keeps its tests in DFUnitTests (KeepsTests) gets the kept tests' instructions whoever
+        // writes this - not only Write test stubs, which sets psKeptTestsFolder: Fill in writes it too
+        Move (psKeptTestsFolder(Self)) to sKeptBefore
+        If (sKeptBefore = "" and KeepsTests(Self, Analysis.WS)) Begin
+            Set psKeptTestsFolder to (KeptTestsFolder(Self, Analysis.WS.sHome))
+        End
         Get StubbedRisk Analysis sFolder (&iTop) to aRisk
         Move aRisk to Analysis.aRisk
         Move (CurrentDateTime()) to dtNow
@@ -4246,6 +4283,7 @@ Class cTestBuilder is a cObject
         If (bAgents) Begin
             Move ("  " + Pad((CS_BuilderAgentsFile + If(bClaude, (", " + CS_BuilderClaudeFile), "")), 40) + "how an AI coding tool fills in the stubs") to asLog[SizeOfArray(asLog)]
         End
+        Set psKeptTestsFolder to sKeptBefore
         Function_Return (bAgents or bClaude)
     End_Function
 
