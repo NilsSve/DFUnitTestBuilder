@@ -19,7 +19,8 @@
 //
 // Beside the stubs, WriteAgentFiles writes AGENTS.md (and a CLAUDE.md that brings it in): how an AI coding tool fills
 // them in - the riskiest methods, the rules, and the commands that compile and run this workspace's test program.
-// FillPrompt is the first prompt to give that tool; ClaudeCodeFile finds Claude Code, to start it with that prompt.
+// FillPrompt is the first prompt to give that tool; AIToolNames are the command-line AI tools step 3 can start with
+// it, AIToolCommandLine finds the chosen one's program, and AIToolParameters starts it in a console window.
 
 Use VDFBase.pkg
 Use vWin32fh.pkg             // vFolderFormat, vFilePathExists
@@ -48,6 +49,18 @@ Define CS_BuilderAgentsFile for "AGENTS.md"
 Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
 Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
 Define CS_BuilderKeepNo       for "Into DFUnitTests\Stubs, copied by hand"
+// The choices of the window's 'Also run:': test groups that run only when asked for, run too or not
+Define CS_BuilderAlsoRunNothing for "Nothing more"
+Define CS_BuilderAlsoRunGroup   for "Group: "
+Define CS_BuilderAlsoRunAll     for "All of these groups"
+// The AI coding tools step 3 can start (AIToolNames), and the one whose command line the user types
+Define CS_BuilderAIToolClaude  for "Claude Code"
+Define CS_BuilderAIToolCodex   for "Codex CLI"
+Define CS_BuilderAIToolGemini  for "Gemini CLI"
+Define CS_BuilderAIToolCopilot for "Copilot CLI"
+Define CS_BuilderAIToolOther   for "Other..."
+// Where an AI tool's command line takes the first instruction
+Define CS_BuilderPromptMark    for "{prompt}"
 
 // The subfolder of CS_BuilderFolder new stubs are written to (NewStubsFolder)
 Define CS_BuilderStubsFolder for "Stubs"
@@ -182,6 +195,9 @@ Class cTestBuilder is a cObject
         Property Integer piBuildSeconds 0
         Property Integer piTestSeconds 0
         Property Integer piRunSeconds 0
+        // The test groups that run only when asked for (pbTestGroupOnRequest) that '4. Run tests' runs too
+        // (--include-group); empty = none of them. Lowercase.
+        Property String[] pasAlsoRunGroups
     End_Procedure
 
     Procedure End_Construct_Object
@@ -914,7 +930,7 @@ Class cTestBuilder is a cObject
             End
             Move ("NEED MORE TESTS - many branches, few tests: the " + String(iLast) + " with the most branches per test") to asOut[SizeOfArray(asOut)]
             Move "  A test calls each of them, but it has more If, Case and loop branches than tests that call it by name. Counted," to asOut[SizeOfArray(asOut)]
-            Move "  not measured: which branches a test takes is not known. 3. Add more tests asks Claude Code for them." to asOut[SizeOfArray(asOut)]
+            Move "  not measured: which branches a test takes is not known. 3. Add more tests asks an AI coding tool for them." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             For iItem from 0 to (iLast - 1)
                 Get ShownPath of hoCoverage Analysis.aMore[iItem].Tested.sFile Analysis.WS.sHome to sShown
@@ -2969,6 +2985,25 @@ Class cTestBuilder is a cObject
         Function_Return False
     End_Function
 
+    // True when the workspace's DFUnit (DFUnitFolder) has test groups - RDC DFUnit 0.1.5 and later: psTestGroup,
+    // pbTestGroupOnRequest, and --group / --include-group / --exclude-group on the command line.
+    Function DFUnitHasGroups tBuilderResult Analysis Returns Boolean
+        String[] asRunner
+        String sFolder
+        Integer iItem
+        Get DFUnitFolder Analysis to sFolder
+        If (sFolder = "" or vFilePathExists(sFolder + "DFUnit\Fixturing\FixtureRunner.pkg") = False) Begin
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sFolder + "DFUnit\Fixturing\FixtureRunner.pkg")) to asRunner
+        For iItem from 0 to (SizeOfArray(asRunner) - 1)
+            If (Lowercase(asRunner[iItem]) contains "pasincludegroups") Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
     // What a DFUnit of the kind iKind cannot do that this program uses, in plain words; "" when it can do it all
     // (or is not known). Pure.
     Function DFUnitKindNote Integer iKind Returns String
@@ -3230,6 +3265,179 @@ Class cTestBuilder is a cObject
         Function_Return ("-c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt")
     End_Function
 
+    // The argument that runs the tests of the groups asGroups too, groups that run only when asked for: " --include-group
+    // a;b", or "" without groups. Pure.
+    Function GroupArguments String[] asGroups Returns String
+        If (SizeOfArray(asGroups) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (" --include-group " + StrJoinFromArray(asGroups, ";"))
+    End_Function
+
+    // The DFUnit test groups that run only when asked for, in the lines asCode, lowercase, each once, sorted: when a
+    // line sets pbTestGroupOnRequest to True, the names its lines set psTestGroup to. (A fixture class does both in
+    // its Construct_Object - DFRefactor's cDatabaseTestFixture: "database".) A line commented out does not count.
+    // Pure.
+    Function OnRequestGroupsIn String[] asCode Returns String[]
+        String[] asGroups asNames asNone
+        String sLine sName
+        Integer iItem iEnd
+        Boolean bOnRequest
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Move (Trim(Replaces(Character(9), asCode[iItem], " "))) to sLine
+            If (Pos("//", sLine) > 0) Begin
+                Move (Trim(Left(sLine, (Pos("//", sLine) - 1)))) to sLine
+            End
+            While (sLine contains "  ")
+                Move (Replaces("  ", sLine, " ")) to sLine
+            Loop
+            If (Lowercase(sLine) = "set pbtestgrouponrequest to true") Begin
+                Move True to bOnRequest
+            End
+            Else If (Lowercase(Left(sLine, 20)) = "set pstestgroup to " + '"' or Lowercase(Left(sLine, 20)) = "set pstestgroup to '") Begin
+                Move (Mid(sLine, (Length(sLine) - 20), 21)) to sName
+                Move (Pos(Mid(sLine, 1, 20), sName)) to iEnd
+                If (iEnd > 1) Begin
+                    Move (Lowercase(Trim(Left(sName, (iEnd - 1))))) to sName
+                    If (sName <> "" and SearchArray(sName, asNames) = -1) Begin
+                        Move sName to asNames[SizeOfArray(asNames)]
+                    End
+                End
+            End
+        Loop
+        If (bOnRequest = False) Begin
+            Function_Return asNone
+        End
+        Move (SortArray(asNames)) to asGroups
+        Function_Return asGroups
+    End_Function
+
+    // The test groups that run only when asked for (OnRequestGroupsIn) in the .pkg files of the test program
+    // sProgram's folder, the kept tests' folder and its Stubs folder (KeptTestsFolder, NewStubsFolder) - where a test
+    // fixture class is. Lowercase, each once, sorted. None when the workspace's DFUnit has no test groups
+    // (DFUnitHasGroups).
+    Function OnRequestTestGroups tBuilderResult Analysis String sProgram Returns String[]
+        tRFSearchResult[] aFiles
+        String[] asFolders asGroups asFound asNone
+        Integer iFolder iFile iGroup
+        If (Analysis.WS.sHome = "" or DFUnitHasGroups(Self, Analysis) = False) Begin
+            Function_Return asNone
+        End
+        Get TestFixtureFolders Analysis sProgram to asFolders
+        For iFolder from 0 to (SizeOfArray(asFolders) - 1)
+            Move (rfFileSearch(asFolders[iFolder] + "*.pkg", DIRMODE_FILES_ONLY, False)) to aFiles
+            For iFile from 0 to (SizeOfArray(aFiles) - 1)
+                Get OnRequestGroupsIn (rfReadEncodedFileAsStringArray(asFolders[iFolder] + aFiles[iFile].sFilename)) to asFound
+                For iGroup from 0 to (SizeOfArray(asFound) - 1)
+                    If (SearchArray(asFound[iGroup], asGroups) = -1) Begin
+                        Move asFound[iGroup] to asGroups[SizeOfArray(asGroups)]
+                    End
+                Loop
+            Loop
+        Loop
+        Function_Return (SortArray(asGroups))
+    End_Function
+
+    // Where a test fixture class and its fixtures are: the test program sProgram's folder, the kept tests' folder
+    // and its Stubs folder (KeptTestsFolder, NewStubsFolder), each once. Pure.
+    Function TestFixtureFolders tBuilderResult Analysis String sProgram Returns String[]
+        String[] asTry asFolders
+        Integer iItem
+        If (sProgram <> "") Begin
+            Move (Left(sProgram, RightPos("\", sProgram))) to asTry[SizeOfArray(asTry)]
+        End
+        Move (KeptTestsFolder(Self, Analysis.WS.sHome)) to asTry[SizeOfArray(asTry)]
+        Move (NewStubsFolder(Self, Analysis.WS.sHome)) to asTry[SizeOfArray(asTry)]
+        For iItem from 0 to (SizeOfArray(asTry) - 1)
+            If (SearchArray(Lowercase(asTry[iItem]), asFolders) = -1) Begin
+                Move (Lowercase(asTry[iItem])) to asFolders[SizeOfArray(asFolders)]
+            End
+        Loop
+        Function_Return asFolders
+    End_Function
+
+    // A line of code without its comment, tabs and doubled spaces, lowercase - to compare. Pure.
+    Function PlainCodeLine String sLine Returns String
+        Move (Trim(Replaces(Character(9), sLine, " "))) to sLine
+        If (Pos("//", sLine) > 0) Begin
+            Move (Trim(Left(sLine, (Pos("//", sLine) - 1)))) to sLine
+        End
+        While (sLine contains "  ")
+            Move (Replaces("  ", sLine, " ")) to sLine
+        Loop
+        Function_Return (Lowercase(sLine))
+    End_Function
+
+    // The classes the lines asCode declare ("Class cX is a cY"), lowercase. Pure.
+    Function ClassesDeclaredIn String[] asCode Returns String[]
+        String[] asClasses
+        String sLine
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Get PlainCodeLine asCode[iItem] to sLine
+            If (Left(sLine, 6) = "class " and Pos(" is a ", sLine) > 7) Begin
+                Move (Trim(Mid(sLine, (Pos(" is a ", sLine) - 7), 7))) to asClasses[SizeOfArray(asClasses)]
+            End
+        Loop
+        Function_Return asClasses
+    End_Function
+
+    // The objects the lines asCode declare of one of the classes asClasses ("Object oX is a cY"), lowercase. Pure.
+    Function ObjectsOfClassesIn String[] asCode String[] asClasses Returns String[]
+        String[] asObjects
+        String sLine sClass
+        Integer iItem iIsA
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Get PlainCodeLine asCode[iItem] to sLine
+            Move (Pos(" is a ", sLine)) to iIsA
+            If (Left(sLine, 7) = "object " and iIsA > 8) Begin
+                Move (Trim(Mid(sLine, (Length(sLine) - iIsA - 5), (iIsA + 6)))) to sClass
+                If (Pos(" ", sClass) > 0) Begin
+                    Move (Left(sClass, (Pos(" ", sClass) - 1))) to sClass
+                End
+                If (SearchArray(sClass, asClasses) <> -1) Begin
+                    Move (Trim(Mid(sLine, (iIsA - 8), 8))) to asObjects[SizeOfArray(asObjects)]
+                End
+            End
+        Loop
+        Function_Return asObjects
+    End_Function
+
+    // The fixtures of the test group sGroup that runs only when asked for, lowercase: the objects declared in the
+    // .pkg files of TestFixtureFolders of a class whose file puts it in that group (OnRequestGroupsIn) - DFRefactor's
+    // cDatabaseTestFixture. (A fixture nested inside one of them is in the group too, but is not found here.)
+    Function GroupFixtureNames tBuilderResult Analysis String sProgram String sGroup Returns String[]
+        tRFSearchResult[] aFiles
+        String[] asFolders asPaths asCode asClasses asFound asFixtures
+        Integer iFolder iFile iItem
+        Get TestFixtureFolders Analysis sProgram to asFolders
+        For iFolder from 0 to (SizeOfArray(asFolders) - 1)
+            Move (rfFileSearch(asFolders[iFolder] + "*.pkg", DIRMODE_FILES_ONLY, False)) to aFiles
+            For iFile from 0 to (SizeOfArray(aFiles) - 1)
+                Move (asFolders[iFolder] + aFiles[iFile].sFilename) to asPaths[SizeOfArray(asPaths)]
+            Loop
+        Loop
+        For iFile from 0 to (SizeOfArray(asPaths) - 1)
+            Move (rfReadEncodedFileAsStringArray(asPaths[iFile])) to asCode
+            If (SearchArray(Lowercase(sGroup), OnRequestGroupsIn(Self, asCode)) <> -1) Begin
+                Get ClassesDeclaredIn asCode to asFound
+                For iItem from 0 to (SizeOfArray(asFound) - 1)
+                    Move asFound[iItem] to asClasses[SizeOfArray(asClasses)]
+                Loop
+            End
+        Loop
+        If (SizeOfArray(asClasses) = 0) Begin
+            Function_Return asFixtures
+        End
+        For iFile from 0 to (SizeOfArray(asPaths) - 1)
+            Get ObjectsOfClassesIn (rfReadEncodedFileAsStringArray(asPaths[iFile])) asClasses to asFound
+            For iItem from 0 to (SizeOfArray(asFound) - 1)
+                Move asFound[iItem] to asFixtures[SizeOfArray(asFixtures)]
+            Loop
+        Loop
+        Function_Return asFixtures
+    End_Function
+
     // Whether one of the lines asCode is "Define DFUNIT_ENABLE_COVERAGE for 1" - the line that makes a DFUnit test
     // program record the methods its tests call. Case and spacing do not matter; a line commented out does not
     // count. Pure.
@@ -3348,6 +3556,30 @@ Class cTestBuilder is a cObject
             End
         Loop
         Function_Return aFailures
+    End_Function
+
+    // The fixture object a results file's fixture path ends with ("oShop_Tests / oOrder_Tests"), lowercase. Pure.
+    Function FixtureOfPath String sFixturePath Returns String
+        Function_Return (Lowercase(Trim(Right(sFixturePath, (Length(sFixturePath) - RightPos("/", sFixturePath))))))
+    End_Function
+
+    // How many tests of a DFUnit results file's text sXml (JUnit XML) ran in one of the fixtures asFixtures (lowercase
+    // object names, FixtureOfPath). Pure.
+    Function TestCountOfFixtures String sXml String[] asFixtures Returns Integer
+        String[] asCases
+        String sCase
+        Integer iCase iEnd iCount
+        Move (StrSplitToArray(Replaces("<testcase ", sXml, (Character(1) + "<testcase ")), Character(1))) to asCases
+        For iCase from 0 to (SizeOfArray(asCases) - 1)
+            Move asCases[iCase] to sCase
+            Move (Pos(">", sCase)) to iEnd
+            If (iEnd > 0 and Left(sCase, 10) = "<testcase ") Begin
+                If (SearchArray(FixtureOfPath(Self, XmlAttribute(Self, Left(sCase, iEnd), "classname")), asFixtures) <> -1) Begin
+                    Increment iCount
+                End
+            End
+        Loop
+        Function_Return iCount
     End_Function
 
     // The failed tests' procedures found in the test files of asFiles - a file with "test" in its path - by the
@@ -3601,7 +3833,7 @@ Class cTestBuilder is a cObject
     // line marks the file as this program's (CS_BuilderAgentsMark): only such a file is replaced. Pure, but for
     // whether the test program's .cfg is there (--cfg).
     Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Integer iDFUnitKind Returns String[]
-        String[] asOut
+        String[] asOut asGroups
         String sHome sShown sClass sProgramFolder sExe sBase sWhere
         Handle hoCoverage
         Integer iItem iKnown iNumber
@@ -3630,7 +3862,7 @@ Class cTestBuilder is a cObject
         Move ("# Filling in the DFUnit test stubs of " + Analysis.WS.sName) to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "Instructions for an AI coding tool asked to fill in the test stubs in this folder. Claude Code reads them" to asOut[SizeOfArray(asOut)]
-        Move "through `CLAUDE.md` beside this file; Codex, Copilot and Cursor read `AGENTS.md` itself." to asOut[SizeOfArray(asOut)]
+        Move "through `CLAUDE.md` beside this file; Codex, Copilot, Cursor and others read `AGENTS.md` itself." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "DFUnitTestBuilder (https://github.com/NilsSve/DFUnitTestBuilder) wrote a DFUnit test stub for each of the" to asOut[SizeOfArray(asOut)]
         If (DFUnitHasSkip(Self, Analysis)) Begin
@@ -3829,9 +4061,15 @@ Class cTestBuilder is a cObject
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
-            Move (".\" + sExe + " " + RunArguments(Self, sProgram, (RecordsCoverage(Self, sProgram)))) to asOut[SizeOfArray(asOut)]
+            Move (".\" + sExe + " " + RunArguments(Self, sProgram, (RecordsCoverage(Self, sProgram))) + GroupArguments(Self, pasAlsoRunGroups(Self))) to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
+            Get OnRequestTestGroups Analysis sProgram to asGroups
+            If (SizeOfArray(asGroups) > 0) Begin
+                Move ("Test groups that run only when asked for: `" + StrJoinFromArray(asGroups, ", ") + "`. A stub in one of them runs only with `--include-group " + StrJoinFromArray(asGroups, ";") + "` added to the line above;") to asOut[SizeOfArray(asOut)]
+                Move "without it, its tests are not run at all - neither passed nor failed." to asOut[SizeOfArray(asOut)]
+                Move "" to asOut[SizeOfArray(asOut)]
+            End
             If (RecordsCoverage(Self, sProgram) = False) Begin
                 Move "The test program records no coverage - it has no `Define DFUNIT_ENABLE_COVERAGE for 1` before `Use DFUnit.pkg` -" to asOut[SizeOfArray(asOut)]
                 Move "so do not add `--coverage`: the program would end at once with exit code -1 and write no results. Do not add" to asOut[SizeOfArray(asOut)]
@@ -3997,38 +4235,104 @@ Class cTestBuilder is a cObject
         Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and add tests for the methods it lists under Methods that need more tests, as it says: a test for each way through a method that no test takes yet, beside its tests now, compiling and running the tests after each method. Do not write or fill in stubs, and do not change the code under test.")
     End_Function
 
-    // Claude Code's program, claude.exe (or claude.cmd from npm), found on the PATH or where its installer puts it
-    // (%USERPROFILE%\.local\bin); "" when this computer does not have it.
-    Function ClaudeCodeFile Returns String
-        String sPath sProfile sFolder
-        String[] asFolders
-        Integer iItem
+    // The AI coding tools step 3 can start in a console window, with its first instruction: the command-line ones,
+    // then Other... - any tool, its command line typed by the user. Pure.
+    Function AIToolNames Returns String[]
+        String[] asNames
+        Move CS_BuilderAIToolClaude to asNames[0]
+        Move CS_BuilderAIToolCodex to asNames[1]
+        Move CS_BuilderAIToolGemini to asNames[2]
+        Move CS_BuilderAIToolCopilot to asNames[3]
+        Move CS_BuilderAIToolOther to asNames[4]
+        Function_Return asNames
+    End_Function
 
+    // The program an AI tool of AIToolNames starts with - claude, codex, gemini, copilot - and how it is given its
+    // first instruction (CS_BuilderPromptMark) and then stays open for the user's answers, as each tool's own
+    // documentation says: Gemini CLI and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
+    // is. "" for Other... and an unknown name. Pure.
+    Function AIToolProgram String sTool Returns String
+        Case Begin
+            Case (sTool = CS_BuilderAIToolClaude)
+                Function_Return "claude"
+            Case (sTool = CS_BuilderAIToolCodex)
+                Function_Return "codex"
+            Case (sTool = CS_BuilderAIToolGemini)
+                Function_Return "gemini"
+            Case (sTool = CS_BuilderAIToolCopilot)
+                Function_Return "copilot"
+        Case End
+        Function_Return ""
+    End_Function
+
+    Function AIToolArguments String sTool Returns String
+        If (sTool = CS_BuilderAIToolGemini or sTool = CS_BuilderAIToolCopilot) Begin
+            Function_Return ('-i "' + CS_BuilderPromptMark + '"')
+        End
+        If (AIToolProgram(Self, sTool) <> "") Begin
+            Function_Return ('"' + CS_BuilderPromptMark + '"')
+        End
+        Function_Return ""
+    End_Function
+
+    // An AI tool's program file, sProgram + .exe, .cmd or .bat (npm installs a .cmd), found on the PATH, where npm puts
+    // it (%APPDATA%\npm) or where Claude Code's installer does (%USERPROFILE%\.local\bin); "" when this computer does
+    // not have it.
+    Function AIToolFile String sProgram Returns String
+        String sPath sProfile sAppData sFolder
+        String[] asFolders asExtensions
+        Integer iItem iExtension
+
+        If (sProgram = "") Begin
+            Function_Return ""
+        End
         Get_Environment "PATH" to sPath
         Move (StrSplitToArray(sPath, ";")) to asFolders
+        Get_Environment "APPDATA" to sAppData
+        If (Trim(sAppData) <> "") Begin
+            Move (vFolderFormat(Trim(sAppData)) + "npm") to asFolders[SizeOfArray(asFolders)]
+        End
         Get_Environment "USERPROFILE" to sProfile
         If (Trim(sProfile) <> "") Begin
             Move (vFolderFormat(Trim(sProfile)) + ".local\bin") to asFolders[SizeOfArray(asFolders)]
         End
+        Move ".exe" to asExtensions[0]
+        Move ".cmd" to asExtensions[1]
+        Move ".bat" to asExtensions[2]
         For iItem from 0 to (SizeOfArray(asFolders) - 1)
             Move (Trim(Replaces('"', asFolders[iItem], ""))) to sFolder
             If (sFolder <> "") Begin
                 Move (vFolderFormat(sFolder)) to sFolder
-                If (vFilePathExists(sFolder + "claude.exe")) Begin
-                    Function_Return (sFolder + "claude.exe")
-                End
-                If (vFilePathExists(sFolder + "claude.cmd")) Begin
-                    Function_Return (sFolder + "claude.cmd")
-                End
+                For iExtension from 0 to (SizeOfArray(asExtensions) - 1)
+                    If (vFilePathExists(sFolder + sProgram + asExtensions[iExtension])) Begin
+                        Function_Return (sFolder + sProgram + asExtensions[iExtension])
+                    End
+                Loop
             End
         Loop
         Function_Return ""
     End_Function
 
-    // The parameters for cmd.exe that start Claude Code (sClaude) with the first prompt sPrompt, in a console
-    // window that stays open after it ends (/k): its last words stay readable. Pure.
-    Function ClaudeCodeParameters String sClaude String sPrompt Returns String
-        Function_Return ('/k ""' + sClaude + '" "' + Replaces('"', sPrompt, "'") + '""')
+    // The command line that starts the AI tool sTool, CS_BuilderPromptMark where its first instruction goes: its
+    // program found (AIToolFile), in quotes, and its arguments; for Other... the user's own command line sOwn. ""
+    // when the tool is not on this computer.
+    Function AIToolCommandLine String sTool String sOwn Returns String
+        String sFile
+        If (sTool = CS_BuilderAIToolOther) Begin
+            Function_Return (Trim(sOwn))
+        End
+        Get AIToolFile (AIToolProgram(Self, sTool)) to sFile
+        If (sFile = "") Begin
+            Function_Return ""
+        End
+        Function_Return ('"' + sFile + '" ' + AIToolArguments(Self, sTool))
+    End_Function
+
+    // The parameters for cmd.exe that run the command line sCommand (AIToolCommandLine) with the first instruction
+    // sPrompt in place of CS_BuilderPromptMark - one argument: a double quote in it becomes a single one - in a
+    // console window that stays open after it ends (/k): its last words stay readable. Pure.
+    Function AIToolParameters String sCommand String sPrompt Returns String
+        Function_Return ('/k "' + Replaces(CS_BuilderPromptMark, sCommand, Replaces('"', sPrompt, "'")) + '"')
     End_Function
 
     // True when sFolder is in a git repository: it, or a folder above it, has .git (a folder, or a file in a
@@ -4220,7 +4524,7 @@ Class cTestBuilder is a cObject
         Else If (bCoverage = False) Begin
             Move ("The tests run without coverage: " + sProgram + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'. Add it and compile the test program, and the run also writes which methods the tests called.") to asLog[SizeOfArray(asLog)]
         End
-        Move (RunShown(Self, sExe, RunArguments(Self, sProgram, bCoverage), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
+        Move (RunShown(Self, sExe, (RunArguments(Self, sProgram, bCoverage) + GroupArguments(Self, pasAlsoRunGroups(Self))), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
         Set piTestSeconds to (piRunSeconds(Self))
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
             Move ("The tests were still running after " + String(CI_BuilderTestSeconds) + " seconds, and were ended. A test may be waiting for an answer in a message box: run the tests in the Studio ('Open in Studio') to see it.") to asLog[SizeOfArray(asLog)]

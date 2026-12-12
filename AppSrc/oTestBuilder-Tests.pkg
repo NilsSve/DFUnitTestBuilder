@@ -587,8 +587,33 @@
             Send AssertFalse (sPrompt contains '"') "no double quote: it is one argument on a command line"
             Get FillPrompt of oBuilder "D:\Elsewhere\" "C:\WS" to sPrompt
             Send Assert (sPrompt contains "Read D:\Elsewhere\AGENTS.md") "in full, outside the workspace"
-            Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (ClaudeCodeParameters(oBuilder, "C:\Bin\claude.exe", 'Fill "in"')) "one argument; a double quote becomes a single one"
+            Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (AIToolParameters(oBuilder, ('"C:\Bin\claude.exe" "' + CS_BuilderPromptMark + '"'), 'Fill "in"')) "one argument; a double quote becomes a single one"
             Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
+        End_Procedure
+
+        // The AI tools step 3 can start: each one's program and how it takes its first instruction; Other...'s
+        // command line as typed; and the cmd.exe parameters with the instruction in place
+        {Published = True}
+        Procedure TestBuilder_AITools
+            String[] asNames
+            Get AIToolNames of oBuilder to asNames
+            Send AssertIAreEqual 5 (SizeOfArray(asNames)) "four tools, and Other..."
+            Send AssertSAreEqual CS_BuilderAIToolClaude asNames[0] "Claude Code first: the one before there was a choice"
+            Send AssertSAreEqual CS_BuilderAIToolOther asNames[4] "Other... last"
+            Send AssertSAreEqual "claude" (AIToolProgram(oBuilder, CS_BuilderAIToolClaude))
+            Send AssertSAreEqual "codex" (AIToolProgram(oBuilder, CS_BuilderAIToolCodex))
+            Send AssertSAreEqual "gemini" (AIToolProgram(oBuilder, CS_BuilderAIToolGemini))
+            Send AssertSAreEqual "copilot" (AIToolProgram(oBuilder, CS_BuilderAIToolCopilot))
+            Send AssertSAreEqual "" (AIToolProgram(oBuilder, CS_BuilderAIToolOther)) "Other... has no program of its own"
+            Send AssertSAreEqual ('"' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCodex)) "Codex takes the instruction as is"
+            Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolGemini)) "Gemini CLI needs -i to stay open"
+            Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCopilot)) "Copilot CLI too"
+            Send AssertSAreEqual "" (AIToolArguments(oBuilder, "Nobody's tool"))
+            Send AssertSAreEqual 'mytool -x "{prompt}"' (AIToolCommandLine(oBuilder, CS_BuilderAIToolOther, '  mytool -x "{prompt}" ')) "Other...: the command line as typed, trimmed"
+            Send AssertSAreEqual "" (AIToolFile(oBuilder, "")) "no program: none found"
+            Send AssertSAreEqual "" (AIToolFile(oBuilder, "NoSuchAIToolOnAnyComputer")) "not on this computer"
+            Send AssertSAreEqual '/k "mytool -i "Read it""' (AIToolParameters(oBuilder, 'mytool -i "{prompt}"', "Read it")) "the instruction where {prompt} is"
+            Send AssertSAreEqual '/k "aider --read AGENTS.md"' (AIToolParameters(oBuilder, "aider --read AGENTS.md", "Read it")) "no {prompt}: started without it"
         End_Procedure
 
         {Published = True}
@@ -1105,6 +1130,126 @@
             Send AssertSAreEqual (sRoot + "AppSrc\") (DFUnitFolder(oBuilder, Analysis)) "a source folder first"
             Send AssertIAreEqual CI_DFUnitKindOriginal (DFUnitKind(oBuilder, Analysis)) "no cDFUnitTestApplication"
             Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // --include-group for the groups that run only when asked for: none, one, several
+        {Published = True}
+        Procedure TestBuilder_GroupArguments
+            String[] asGroups
+            Send AssertSAreEqual "" (GroupArguments(oBuilder, asGroups)) "no group: nothing added"
+            Move "database" to asGroups[0]
+            Send AssertSAreEqual " --include-group database" (GroupArguments(oBuilder, asGroups))
+            Move "slow" to asGroups[1]
+            Send AssertSAreEqual " --include-group database;slow" (GroupArguments(oBuilder, asGroups)) "';'-separated"
+        End_Procedure
+
+        // A group counts only in a file that also sets pbTestGroupOnRequest to True; names lowercase, once, sorted
+        {Published = True}
+        Procedure TestBuilder_OnRequestGroupsIn
+            String[] asCode asGroups
+            Move '        Set psTestGroup to "Database"' to asCode[0]
+            Get OnRequestGroupsIn of oBuilder asCode to asGroups
+            Send AssertIAreEqual 0 (SizeOfArray(asGroups)) "a group, but not on request: it runs anyway"
+            Move "        //Set pbTestGroupOnRequest to True" to asCode[1]
+            Get OnRequestGroupsIn of oBuilder asCode to asGroups
+            Send AssertIAreEqual 0 (SizeOfArray(asGroups)) "commented out: not on request"
+            Move ("    " + Character(9) + "Set  pbTestGroupOnRequest  to  True   // only when asked for") to asCode[1]
+            Move "Set psTestGroup to 'slow' // single quotes" to asCode[2]
+            Move 'Set psTestGroup to "database"' to asCode[3]
+            Get OnRequestGroupsIn of oBuilder asCode to asGroups
+            Send AssertIAreEqual 2 (SizeOfArray(asGroups)) "two groups, the second database once"
+            If (SizeOfArray(asGroups) = 2) Begin
+                Send AssertSAreEqual "database" asGroups[0] "lowercase, sorted"
+                Send AssertSAreEqual "slow" asGroups[1]
+            End
+        End_Procedure
+
+        // OnRequestTestGroups reads the kept tests' folder, and only when the workspace's DFUnit has test groups
+        {Published = True}
+        Procedure TestBuilder_OnRequestTestGroups
+            String sRoot
+            String[] asLines asFixture asRunner asGroups asObjects asFixtures
+            tBuilderResult Analysis
+            Boolean bOk
+
+            Move (_Root(Self) + "OnRequestGroups\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0 }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\DFUnit.pkg") asLines
+            Move "Class cDatabaseFixture is a cTestFixture" to asFixture[0]
+            Move '    Set psTestGroup to "database"' to asFixture[1]
+            Move "    Set pbTestGroupOnRequest to True" to asFixture[2]
+            Send _WriteFile (sRoot + "DFUnitTests\cDatabaseFixture.pkg") asFixture
+            Move "Class cFixtureRunner is a cObject" to asRunner[0]
+            Send _WriteFile (sRoot + "AppSrc\DFUnit\Fixturing\FixtureRunner.pkg") asRunner
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to Analysis.WS
+            Send AssertFalse (DFUnitHasGroups(oBuilder, Analysis)) "DFUnit before 0.1.5: no test groups"
+            Get OnRequestTestGroups of oBuilder Analysis "" to asGroups
+            Send AssertIAreEqual 0 (SizeOfArray(asGroups)) "none offered: that DFUnit cannot run them"
+
+            Move "        Property String[] pasIncludeGroups" to asRunner[1]
+            Send _WriteFile (sRoot + "AppSrc\DFUnit\Fixturing\FixtureRunner.pkg") asRunner
+            Send Assert (DFUnitHasGroups(oBuilder, Analysis)) "DFUnit 0.1.5: test groups"
+            Get OnRequestTestGroups of oBuilder Analysis "" to asGroups
+            Send AssertIAreEqual 1 (SizeOfArray(asGroups)) "the group in DFUnitTests"
+            If (SizeOfArray(asGroups) = 1) Begin
+                Send AssertSAreEqual "database" asGroups[0]
+            End
+
+            // The group's fixtures: the objects of that class, in the kept tests and their Stubs folder
+            Move "Use cDatabaseFixture.pkg" to asObjects[0]
+            Move "Object oOrder_DatabaseTests is a cDatabaseFixture" to asObjects[1]
+            Move "End_Object" to asObjects[2]
+            Move "Object oOrder_Tests is a cTestFixture" to asObjects[3]
+            Send _WriteFile (sRoot + "DFUnitTests\Stubs\oOrder-MoreTests.pkg") asObjects
+            Get GroupFixtureNames of oBuilder Analysis "" "Database" to asFixtures
+            Send AssertIAreEqual 1 (SizeOfArray(asFixtures)) "one fixture of the group's class"
+            If (SizeOfArray(asFixtures) = 1) Begin
+                Send AssertSAreEqual "oorder_databasetests" asFixtures[0] "lowercase"
+            End
+            Get GroupFixtureNames of oBuilder Analysis "" "slow" to asFixtures
+            Send AssertIAreEqual 0 (SizeOfArray(asFixtures)) "no class puts a fixture in that group"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // Classes and objects declared, any spacing and case, a comment after them; the fixture a path ends with
+        {Published = True}
+        Procedure TestBuilder_ClassesAndObjectsDeclared
+            String[] asCode asClasses asObjects
+            Move "Class cDatabaseTestFixture is a cTestFixture  // the base" to asCode[0]
+            Move ("  object" + Character(9) + "oA_Tests  IS A  cDatabaseTestFixture") to asCode[1]
+            Move "Object oB_Tests is a cTestFixture" to asCode[2]
+            Move "// Object oC_Tests is a cDatabaseTestFixture" to asCode[3]
+            Get ClassesDeclaredIn of oBuilder asCode to asClasses
+            Send AssertIAreEqual 1 (SizeOfArray(asClasses)) "one class"
+            If (SizeOfArray(asClasses) = 1) Begin
+                Send AssertSAreEqual "cdatabasetestfixture" asClasses[0]
+            End
+            Get ObjectsOfClassesIn of oBuilder asCode asClasses to asObjects
+            Send AssertIAreEqual 1 (SizeOfArray(asObjects)) "the object of that class; not one commented out"
+            If (SizeOfArray(asObjects) = 1) Begin
+                Send AssertSAreEqual "oa_tests" asObjects[0]
+            End
+            Send AssertSAreEqual "oorder_tests" (FixtureOfPath(oBuilder, "oShop_Tests / oOrder_Tests"))
+            Send AssertSAreEqual "oorder_tests" (FixtureOfPath(oBuilder, "oOrder_Tests")) "no path"
+        End_Procedure
+
+        // The tests of some fixtures counted in a results file
+        {Published = True}
+        Procedure TestBuilder_TestCountOfFixtures
+            String sXml
+            String[] asFixtures
+            Move '<testsuites><testsuite name="x">' to sXml
+            Move (sXml + '<testcase classname="oApp / oA_Tests" name="Test One"/>') to sXml
+            Move (sXml + '<testcase classname="oApp / oA_Tests" name="Test Two"><failure message="m"/></testcase>') to sXml
+            Move (sXml + '<testcase classname="oApp / oB_Tests" name="Test Three"/>') to sXml
+            Move (sXml + '</testsuite></testsuites>') to sXml
+            Send AssertIAreEqual 0 (TestCountOfFixtures(oBuilder, sXml, asFixtures)) "no fixtures"
+            Move "oa_tests" to asFixtures[0]
+            Send AssertIAreEqual 2 (TestCountOfFixtures(oBuilder, sXml, asFixtures)) "passed and failed alike"
+            Move "ob_tests" to asFixtures[1]
+            Send AssertIAreEqual 3 (TestCountOfFixtures(oBuilder, sXml, asFixtures))
         End_Procedure
 
         // AGENTS.md rule 9 names -f only for RDC DFUnit

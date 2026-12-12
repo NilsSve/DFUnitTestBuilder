@@ -40,6 +40,8 @@ Use oEditContextMenu.pkg
 Use BuilderRunPanel.pkg
 // The window that shows what Write test stubs wrote - one to resize (oTestBuilder.vw)
 Use BuilderResultDialog.dg
+// The box that asks for a line of text - Fill in with: Other...'s command line (oTestBuilder.vw)
+Use FTInputBox.dg
 
 Object oMain is a Panel
     Set Label to (psProduct(ghoApplication))

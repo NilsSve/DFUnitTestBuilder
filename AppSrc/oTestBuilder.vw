@@ -11,7 +11,8 @@
 // first - and changes no source file; the folder shows under the buttons, and Open shows it in Explorer. The combo says how many of the
 // riskiest methods are named first in the report and get a stub. Set up test program gives a workspace without a
 // DFUnit test program one, ready to build, after a Yes: it changes the workspace file. Both write AGENTS.md beside the
-// stubs, and Fill in with Claude Code starts Claude Code on them, after a Yes. The last workspace is remembered.
+// stubs, and Fill in starts the AI coding tool chosen under 'Fill in with:' on them, after a Yes. The last workspace
+// is remembered.
 Use cRDCView.pkg
 Use cRDCForm.pkg
 Use cRDCButton.pkg
@@ -28,7 +29,7 @@ Define CS_BuilderWorkspace for "Workspace"
 
 Activate_View Activate_oTestBuilder for oTestBuilder
 Object oTestBuilder is a cRDCView
-    Set Size to 330 600
+    Set Size to 330 655
     Set Location to 2 2
     Set Label to "Test Builder"
     Set Border_Style to Border_Thick
@@ -53,6 +54,15 @@ Object oTestBuilder is a cRDCView
     Property String psStubsWritten ""
     // True while RefreshTopChoices refills 'Stubs to write:' - its OnChange then saves nothing
     Property Boolean pbFillingTop False
+    // The analysed workspace's test groups that run only when asked for (OnRequestTestGroups), and True while
+    // RefreshAlsoRun fills 'Also run:' (its OnChange then saves nothing)
+    Property String[] pasOnRequestGroups
+    Property Boolean pbFillingAlsoRun False
+    // The AI coding tool step 3 starts (one of AIToolNames), the command line typed for Other..., and True while
+    // 'Fill in with:' is set from them (its OnChange then saves nothing). Saved for every workspace.
+    Property String psFillInTool CS_BuilderAIToolClaude
+    Property String psFillInCommand ""
+    Property Boolean pbFillingFillIn False
 
     Object oBuilder is a cTestBuilder
     End_Object
@@ -165,6 +175,7 @@ Object oTestBuilder is a cRDCView
             Set Value of oOutput_fm to (StubFolder(oBuilder, WS.sHome))
         End
         Send RefreshKeepTests
+        Send RefreshAlsoRun
         Send UpdateSteps
         Send ShowReport
         // Closed once the report shows: it takes a moment too
@@ -402,6 +413,63 @@ Object oTestBuilder is a cRDCView
         Function_Return ("StubsToWrite " + Analysis.WS.sSwsFile)
     End_Function
 
+    // The settings key of the analysed workspace's 'Also run:' choice; "" before an analysis.
+    Function AlsoRunKey Returns String
+        tBuilderResult Analysis
+        If (psAnalyzed(Self) = "") Begin
+            Function_Return ""
+        End
+        Get pResult to Analysis
+        If (Analysis.WS.sSwsFile = "") Begin
+            Function_Return ""
+        End
+        Function_Return ("AlsoRun " + Analysis.WS.sSwsFile)
+    End_Function
+
+    // The groups the 'Also run:' choice sChoice stands for: none, one, or all of pasOnRequestGroups.
+    Function AlsoRunGroups String sChoice Returns String[]
+        String[] asGroups asChosen
+        Get pasOnRequestGroups to asGroups
+        If (sChoice = CS_BuilderAlsoRunAll) Begin
+            Function_Return asGroups
+        End
+        If (Left(sChoice, Length(CS_BuilderAlsoRunGroup)) = CS_BuilderAlsoRunGroup) Begin
+            Move (Mid(sChoice, (Length(sChoice) - Length(CS_BuilderAlsoRunGroup)), (Length(CS_BuilderAlsoRunGroup) + 1))) to asChosen[0]
+        End
+        Function_Return asChosen
+    End_Function
+
+    // 'Also run:' offers the analysed workspace's test groups that run only when asked for, and shows its saved
+    // choice; the builder runs those groups too (pasAlsoRunGroups).
+    Procedure RefreshAlsoRun
+        tBuilderResult Analysis
+        String[] asGroups
+        String sKey sSaved sChoice
+        Integer iItem iCount
+
+        Get pResult to Analysis
+        Get OnRequestTestGroups of oBuilder Analysis (ExistingTestProgram(oBuilder, Analysis)) to asGroups
+        Set pasOnRequestGroups to asGroups
+        Get AlsoRunKey to sKey
+        Move "" to sSaved
+        If (sKey <> "") Begin
+            Get ReadString of ghoApplication CS_BuilderSettings sKey "" to sSaved
+        End
+        Set pbFillingAlsoRun to True
+        Send Combo_Delete_Data of oAlsoRun_cf
+        Send Combo_Fill_List of oAlsoRun_cf
+        Move CS_BuilderAlsoRunNothing to sChoice
+        Get Combo_Item_Count of oAlsoRun_cf to iCount
+        For iItem from 0 to (iCount - 1)
+            If (Combo_Value(oAlsoRun_cf, iItem) = sSaved) Begin
+                Move sSaved to sChoice
+            End
+        Loop
+        Set Value of oAlsoRun_cf to sChoice
+        Set pbFillingAlsoRun to False
+        Set pasAlsoRunGroups of oBuilder to (AlsoRunGroups(Self, sChoice))
+    End_Procedure
+
     // New stubs go shows the analysed workspace's saved answer.
     Procedure RefreshKeepTests
         String sKey
@@ -562,16 +630,61 @@ Object oTestBuilder is a cRDCView
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
     End_Procedure
 
-    // The stubs filled in by an AI coding tool: Claude Code, started in a console window in the workspace folder with
-    // the first prompt (FillPrompt) - it reads AGENTS.md beside the stubs, and asks before each change it makes and
-    // each command it runs, so the user watches it work and answers there. Without Claude Code on this computer the
-    // prompt goes on the clipboard, for whichever AI coding tool the user has. The stubs are the ones written last
+    // The AI tool chosen under 'Fill in with:' as a sentence names it: "Claude Code" - "the AI tool" for Other...
+    Function AIToolShown Returns String
+        If (psFillInTool(Self) = CS_BuilderAIToolOther) Begin
+            Function_Return "the AI tool"
+        End
+        Function_Return (psFillInTool(Self))
+    End_Function
+
+    // ...and at the start of a sentence: "Claude Code", "The AI tool".
+    Function AIToolSubject Returns String
+        String sShown
+        Get AIToolShown to sShown
+        Function_Return (Uppercase(Left(sShown, 1)) + Right(sShown, (Length(sShown) - 1)))
+    End_Function
+
+    // ...and as step 3's button names it: "Claude Code", "AI tool".
+    Function AIToolLabel Returns String
+        If (psFillInTool(Self) = CS_BuilderAIToolOther) Begin
+            Function_Return "AI tool"
+        End
+        Function_Return (psFillInTool(Self))
+    End_Function
+
+    // The command line of Other... asked for, the last one shown: True when one is given, and saved
+    // (psFillInCommand). CS_BuilderPromptMark marks where the tool takes its first instruction.
+    Function AskOwnCommand Returns Boolean
+        String sCommand sBody
+        Boolean bYes
+        Get psFillInCommand to sCommand
+        If (Trim(sCommand) = "") Begin
+            Move ('mytool "' + CS_BuilderPromptMark + '"') to sCommand
+        End
+        Move ("<p>The command line that starts the AI coding tool. It runs in a console window, in the workspace folder.</p>" + ;
+            "<p>Put <b>" + CS_BuilderPromptMark + "</b> where the tool takes its first instruction, in double quotes - the instruction to read AGENTS.md goes there. " + ;
+            "Without it the tool starts without the instruction, and you paste it - it is copied.</p>" + ;
+            "<p>The program must be on the PATH, or give its full path in double quotes.</p>") to sBody
+        Get FTInputBox "Fill in with another AI tool" sBody "Command line:" (&sCommand) "Use it" "Cancel" to bYes
+        If (bYes = False or Trim(sCommand) = "") Begin
+            Function_Return False
+        End
+        Set psFillInCommand to (Trim(sCommand))
+        Send WriteString of ghoApplication CS_BuilderSettings "FillInCommand" (Trim(sCommand))
+        Function_Return True
+    End_Function
+
+    // The stubs filled in by an AI coding tool: the one chosen under 'Fill in with:' (psFillInTool), started in a
+    // console window in the workspace folder with the first prompt (FillPrompt) - it reads AGENTS.md beside the
+    // stubs, and the user watches it work and answers there. Without that tool on this computer the prompt goes on
+    // the clipboard, for whichever AI coding tool the user has. The stubs are the ones written last
     // (the Files go to folder), else the test program's - a test program set up before AGENTS.md was written gets one
     // now - else the builder's own folder. Its AGENTS.md is written again first, from this analysis.
     Procedure FillInWithAI
         tBuilderResult Analysis
         String[] asFolders asLog
-        String sSws sFolder sPrompt sClaude sCRLF sComSpec sGit sProgram sTestFolder sTitle sAsk sReads
+        String sSws sFolder sPrompt sCommand sTool sCRLF sComSpec sGit sProgram sTestFolder sTitle sAsk sReads sAsks sStarts
         Integer iAnswer
         Boolean bOk bMore
 
@@ -588,7 +701,7 @@ Object oTestBuilder is a cRDCView
         End
         // The run panel shows at once: writing AGENTS.md reads the last test run's results, and takes a moment
         Send Cursor_Wait of Cursor_Control
-        Send ShowRunStep of oBuilderRunPanel "Fill in with Claude Code" ("Writing " + CS_BuilderAgentsFile + ", the instructions for the AI...") ""
+        Send ShowRunStep of oBuilderRunPanel ("Fill in with " + AIToolLabel(Self)) ("Writing " + CS_BuilderAgentsFile + ", the instructions for the AI...") ""
 
         // The stubs written last, in this session
         Get Value of oOutput_fm to sFolder
@@ -635,25 +748,31 @@ Object oTestBuilder is a cRDCView
         If (piLastFailed(Self) > 0) Begin
             Get CheckPrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
             Move "Check failing tests" to sTitle
-            Move "Claude Code can check the failing tests for you: fix a test that is wrong, and mark one that shows a bug in the code under test." to sAsk
+            Move (AIToolSubject(Self) + " can check the failing tests for you: fix a test that is wrong, and mark one that shows a bug in the code under test.") to sAsk
             Move " - the failing tests are listed there first - and does what it says." to sReads
         End
         Else If (bMore) Begin
             Get MorePrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
             Move "Add more tests" to sTitle
-            Move "Claude Code can add more tests for you: for the tested methods with many branches and few tests - more If, Case and loop branches than tests that call them by name." to sAsk
+            Move (AIToolSubject(Self) + " can add more tests for you: for the tested methods with many branches and few tests - more If, Case and loop branches than tests that call them by name.") to sAsk
             Move (" - the methods are listed there under Methods that need more tests, at most " + String(CI_BuilderMoreTop) + " - and adds a test for each way through them that no test takes yet.") to sReads
         End
         Else Begin
             Get FillPrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
             Move "Fill in the stubs" to sTitle
-            Move "Claude Code can fill in the test stubs for you." to sAsk
+            Move (AIToolSubject(Self) + " can fill in the test stubs for you.") to sAsk
             Move " and fills in the stubs, riskiest first." to sReads
         End
         Move (rfSetClipboardText(sPrompt)) to bOk
-        Get ClaudeCodeFile of oBuilder to sClaude
-        If (sClaude = "") Begin
-            Send FTInfoBox ("Claude Code was not found on this computer, so it cannot be started from here." + sCRLF + sCRLF + ;
+        Get psFillInTool to sTool
+        If (sTool = CS_BuilderAIToolOther and Trim(psFillInCommand(Self)) = "") Begin
+            If (AskOwnCommand(Self) = False) Begin
+                Procedure_Return
+            End
+        End
+        Get AIToolCommandLine of oBuilder sTool (psFillInCommand(Self)) to sCommand
+        If (sCommand = "") Begin
+            Send FTInfoBox (sTool + " was not found on this computer, so it cannot be started from here. Choose another AI tool under 'Fill in with:' - or Other..., and type the command line that starts it." + sCRLF + sCRLF + ;
                 "Any AI coding tool can do it: start it in the workspace folder, " + Analysis.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
                 sPrompt + sCRLF + sCRLF + ;
                 "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") sTitle
@@ -662,15 +781,28 @@ Object oTestBuilder is a cRDCView
 
         Move "" to sGit
         If (InGitRepository(oBuilder, Analysis.WS.sHome) = False) Begin
-            Move ("Careful: the workspace is not in a git repository, so what Claude changes cannot easily be seen or undone. Work on a copy of the workspace, or put it in git first." + sCRLF + sCRLF) to sGit
+            Move ("Careful: the workspace is not in a git repository, so what " + AIToolShown(Self) + " changes cannot easily be seen or undone. Work on a copy of the workspace, or put it in git first." + sCRLF + sCRLF) to sGit
+        End
+        // What it asks before it acts is Claude Code's known way; every other tool has settings of its own
+        If (sTool = CS_BuilderAIToolClaude) Begin
+            Move " Before each change and each command it asks you, in that window. It uses your Claude plan or account, and the model set in Claude Code - type /model in its window to change it." to sAsks
+        End
+        Else Begin
+            Move (" How much it asks you first, before a change or a command, depends on " + If((sTool = CS_BuilderAIToolOther), "the tool", sTool) + " and its settings - you answer in that window.") to sAsks
+        End
+        If (sCommand contains CS_BuilderPromptMark) Begin
+            Move ("It opens in a new window, in " + Analysis.WS.sHome + ", and starts with this instruction:") to sStarts
+        End
+        Else Begin
+            Move ("It opens in a new window, in " + Analysis.WS.sHome + ". Its command line has no " + CS_BuilderPromptMark + ", so paste this instruction into it - it is copied:") to sStarts
         End
         Get FTYesNoBox (sAsk + sCRLF + sCRLF + ;
-            "It opens in a new window, in " + Analysis.WS.sHome + ", and starts with this instruction:" + sCRLF + sCRLF + ;
+            sStarts + sCRLF + sCRLF + ;
             sPrompt + sCRLF + sCRLF + ;
-            "It reads " + sFolder + CS_BuilderAgentsFile + sReads + " Before each change and each command it asks you, in that window. It uses your Claude plan or account, and the model set in Claude Code - type /model in its window to change it." + sCRLF + sCRLF + ;
+            "It reads " + sFolder + CS_BuilderAgentsFile + sReads + sAsks + sCRLF + sCRLF + ;
             sGit + ;
             "The instruction is also copied, so you can paste it into another AI coding tool instead." + sCRLF + sCRLF + ;
-            "Start Claude Code now?" + sCRLF + ;
+            "Start " + AIToolShown(Self) + " now?" + sCRLF + ;
             "Yes - start it." + sCRLF + ;
             "No - do not start it.") sTitle (If((sGit = ""), MB_DEFBUTTON1, MB_DEFBUTTON2)) to iAnswer
         If (iAnswer <> MBR_Yes) Begin
@@ -680,7 +812,7 @@ Object oTestBuilder is a cRDCView
         If (Trim(sComSpec) = "") Begin
             Move "cmd.exe" to sComSpec
         End
-        Send vShellExecute "open" (Trim(sComSpec)) (ClaudeCodeParameters(oBuilder, sClaude, sPrompt)) Analysis.WS.sHome
+        Send vShellExecute "open" (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome
     End_Procedure
 
     // The test program compiled (df-cli) and its tests run; their results - how many passed, and each failure's
@@ -689,9 +821,9 @@ Object oTestBuilder is a cRDCView
     Procedure RunTests
         tBuilderResult Analysis
         tBuilderTestFailure[] aFailures
-        String[] asLog asResults asWaiting
+        String[] asLog asResults asWaiting asGroups asAlso asFixtures
         String sSws sProgram sResults sExe sRoot
-        Integer iTests iKnown iTestsBefore iPromoted iAdded
+        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iItem
         Boolean bOk bKept
 
         Get Value of oWorkspace_fm to sSws
@@ -749,6 +881,41 @@ Object oTestBuilder is a cRDCView
                 Get ResultLines of oBuilder iTests aFailures Analysis.WS.sHome to asResults
                 If (SizeOfArray(asResults) = 0) Begin
                     Move "The test program ran, but has no tests yet." to asLog[SizeOfArray(asLog)]
+                End
+                // A test group that runs only when asked for, and was not: its tests are in none of the numbers above
+                Get pasOnRequestGroups to asGroups
+                If (SizeOfArray(asResults) > 0 and SizeOfArray(asGroups) > 0 and SizeOfArray(pasAlsoRunGroups(oBuilder)) < SizeOfArray(asGroups)) Begin
+                    Move ("    + Not run: " + If((SizeOfArray(pasAlsoRunGroups(oBuilder)) = 0), "the test groups that run only when asked for (" + StrJoinFromArray(asGroups, ", ") + ")", "some of the test groups that run only when asked for") + ;
+                        ". Choose them under 'Also run:' to run their tests too.") to asResults[SizeOfArray(asResults)]
+                End
+                // ...and the ones that ran, as 'Also run:' asked: how many of the tests above are theirs - none means the
+                // group did not run (an older test program, say)
+                If (SizeOfArray(asResults) > 0) Begin
+                    Get pasAlsoRunGroups of oBuilder to asAlso
+                    For iGroup from 0 to (SizeOfArray(asAlso) - 1)
+                        Get GroupFixtureNames of oBuilder Analysis sProgram asAlso[iGroup] to asFixtures
+                        Get TestCountOfFixtures of oBuilder (rfReadEncodedFileAsString(sResults)) asFixtures to iGroupTests
+                        Move 0 to iGroupStubs
+                        Move 0 to iGroupFailed
+                        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+                            If (SearchArray(FixtureOfPath(oBuilder, aFailures[iItem].sFixture), asFixtures) <> -1) Begin
+                                If (aFailures[iItem].bStub) Begin
+                                    Increment iGroupStubs
+                                End
+                                Else Begin
+                                    Increment iGroupFailed
+                                End
+                            End
+                        Loop
+                        If (iGroupTests = 0) Begin
+                            Move ("    ! Also run: test group " + asAlso[iGroup] + " - but none of its tests ran. Is the test program compiled with DFUnit 0.1.5 or later?") to asResults[SizeOfArray(asResults)]
+                        End
+                        Else Begin
+                            Move ("    + Also run: test group " + asAlso[iGroup] + " - " + String(iGroupTests) + If((iGroupTests = 1), " test", " tests") + ;
+                                If((iGroupStubs > 0), (", " + String(iGroupStubs) + " of them stubs not filled in yet"), "") + ;
+                                If((iGroupFailed > 0), (", " + String(iGroupFailed) + " failed"), "") + ".") to asResults[SizeOfArray(asResults)]
+                        End
+                    Loop
                 End
                 // Stubs Write test stubs wrote are not run until they are copied in: a clean run says nothing of them
                 If (bKept = False) Begin
@@ -863,13 +1030,13 @@ Object oTestBuilder is a cRDCView
             Function_Return "copy the stubs you want from the Stubs folder under Files go to into the test program's folder, and Use each file in its root fixture. Then 3. Fill in."
         End
         If (iFailed > 0) Begin
-            Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: Claude Code fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
+            Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: " + AIToolShown(Self) + " fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
         End
         If (iPending = -1) Begin
-            Function_Return "click 3. Fill in with Claude Code - or fill in the stubs by hand. Then 4. Run tests."
+            Function_Return ("click 3. Fill in with " + AIToolLabel(Self) + " - or fill in the stubs by hand. Then 4. Run tests.")
         End
         If (iPending > 0) Begin
-            Function_Return ("click 3. Fill in with Claude Code - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO. Or fill them in by hand. Then 4. Run tests.")
+            Function_Return ("click 3. Fill in with " + AIToolLabel(Self) + " - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO. Or fill them in by hand. Then 4. Run tests.")
         End
         If (iFailed = -1) Begin
             Function_Return "click 4. Run tests."
@@ -884,7 +1051,7 @@ Object oTestBuilder is a cRDCView
             Move "every test passes." to sDone
         End
         If (IsMoreTestsStep(Self)) Begin
-            Move (sDone + " Click 3. Add more tests: Claude Code adds tests to the tested methods with many branches and few tests.") to sDone
+            Move (sDone + " Click 3. Add more tests: " + AIToolShown(Self) + " adds tests to the tested methods with many branches and few tests.") to sDone
             If (SizeOfArray(Analysis.aRisk) > 0) Begin
                 Move (sDone + " Or 2. Write test stubs, for the next riskiest methods without a test.") to sDone
             End
@@ -906,7 +1073,7 @@ Object oTestBuilder is a cRDCView
             Set Label of oFillIn_btn to "3. Add more tests..."
         End
         Else Begin
-            Set Label of oFillIn_btn to "3. Fill in with Claude Code..."
+            Set Label of oFillIn_btn to ("3. Fill in with " + AIToolLabel(Self) + "...")
         End
         Set Label of oNext_tb to ("Next: " + NextStep(Self))
     End_Procedure
@@ -922,16 +1089,16 @@ Object oTestBuilder is a cRDCView
         Move "   of the riskiest methods. A workspace that has a test program gets Write test stubs here instead: stubs for" to asLines[5]
         Move "   its next riskiest methods." to asLines[6]
         Move "" to asLines[7]
-        Move "3. Fill in with Claude Code fills in the stubs: real values, and the result each method should give. Or fill" to asLines[8]
-        Move "   them in by hand. A stub fails with a TODO until it is filled in." to asLines[9]
+        Move "3. Fill in starts an AI coding tool - Claude Code, Codex, Gemini or Copilot CLI, or another, under Fill in with:" to asLines[8]
+        Move "   and it fills in the stubs: real values, and the result each method should give. Or fill them in by hand." to asLines[9]
         Move "" to asLines[10]
         Move "4. Run tests compiles the test program, runs the tests, shows which pass, and analyzes again: the methods the" to asLines[11]
-        Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: Claude Code fixes a test" to asLines[12]
+        Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: the AI tool fixes a test" to asLines[12]
         Move "   that is wrong, and marks one that shows a bug in the code - reported as KNOWN BUG from then on. Open in" to asLines[13]
         Move "   Studio opens the workspace, to step through a failing test." to asLines[14]
         Move "" to asLines[15]
         Move "When every test passes, step 3 becomes Add more tests: for methods with many branches, few tests - a test calls" to asLines[16]
-        Move "them, but they have more If, Case and loop branches than tests. Claude Code adds tests for the branches - then 4 again." to asLines[17]
+        Move "them, but they have more If, Case and loop branches than tests. The AI tool adds tests for the branches - then 4 again." to asLines[17]
         Move "" to asLines[18]
         Move "The Next line above says what to do now." to asLines[19]
         Function_Return (StrJoinFromArray(asLines, (Character(13) + Character(10))))
@@ -982,7 +1149,7 @@ Object oTestBuilder is a cRDCView
     // ---- The controls ---------------------------------------------------------------------------------------------
 
     Object oWorkspace_fm is a cRDCForm
-        Set Size to 13 440
+        Set Size to 13 495
         Set Location to 10 70
         Set Label to "Workspace:"
         Set Label_Justification_Mode to JMode_Right
@@ -993,7 +1160,7 @@ Object oTestBuilder is a cRDCView
 
     Object oBrowse_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 10 514
+        Set Location to 10 569
         Set Label to "Browse..."
         Set psToolTip to "Choose the workspace's .sws file"
         Set peAnchors to anTopRight
@@ -1106,7 +1273,7 @@ Object oTestBuilder is a cRDCView
     End_Object
 
     Object oOutput_fm is a cRDCForm
-        Set Size to 13 440
+        Set Size to 13 287
         Set Location to 46 70
         Set Label to "Files go to:"
         Set Label_Justification_Mode to JMode_Right
@@ -1116,9 +1283,114 @@ Object oTestBuilder is a cRDCView
         Set peAnchors to anTopLeftRight
     End_Object
 
+    // Which test groups that run only when asked for (DFUnit 0.1.5 pbTestGroupOnRequest - DFRefactor's database
+    // tests) '4. Run tests' runs too. Saved per workspace.
+    Object oAlsoRun_cf is a cRDCComboForm
+        Set Size to 13 129
+        Set Location to 67 437
+        Set Label to "Also run:"
+        Set Label_Justification_Mode to JMode_Top
+        Set Label_Col_Offset to 0
+        Set Entry_State to False
+        Set peAnchors to anTopRight
+        Set psToolTip to "Test groups that DFUnit runs only when asked for (pbTestGroupOnRequest in a fixture class) - DFRefactor's database tests, say. '4. Run tests' runs every other test; choose a group here and it runs that group's tests too (--include-group). Only groups found in the test program's folders are offered, and only with DFUnit 0.1.5 or later. Saved per workspace."
+
+        Procedure Combo_Fill_List
+            String[] asGroups
+            Integer iItem
+            Send Combo_Add_Item CS_BuilderAlsoRunNothing
+            Get pasOnRequestGroups of oTestBuilder to asGroups
+            For iItem from 0 to (SizeOfArray(asGroups) - 1)
+                Send Combo_Add_Item (CS_BuilderAlsoRunGroup + asGroups[iItem])
+            Loop
+            If (SizeOfArray(asGroups) > 1) Begin
+                Send Combo_Add_Item CS_BuilderAlsoRunAll
+            End
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send Combo_Fill_List
+            Set Value to CS_BuilderAlsoRunNothing
+        End_Procedure
+
+        // A choice is saved for the analysed workspace at once, and the builder runs those groups from now on
+        Procedure OnChange
+            String sKey sValue
+            If (pbFillingAlsoRun(oTestBuilder)) Begin
+                Procedure_Return
+            End
+            Get Value to sValue
+            Set pasAlsoRunGroups of oBuilder to (AlsoRunGroups(oTestBuilder, sValue))
+            Get AlsoRunKey of oTestBuilder to sKey
+            If (sKey <> "") Begin
+                Send WriteString of ghoApplication CS_BuilderSettings sKey sValue
+            End
+        End_Procedure
+    End_Object
+
+    // The AI coding tool '3. Fill in' starts: a command-line one (AIToolNames), or Other... - its command line typed
+    // (AskOwnCommand). Saved for every workspace.
+    Object oFillInTool_cf is a cRDCComboForm
+        Set Size to 13 70
+        Set Location to 28 569
+        Set Label to "Fill in with:"
+        Set Label_Justification_Mode to JMode_Right
+        Set Label_Col_Offset to 2
+        Set Entry_State to False
+        Set peAnchors to anTopRight
+        Set psToolTip to "The AI coding tool '3. Fill in' starts in a console window, with the instruction to read AGENTS.md: Claude Code, OpenAI's Codex CLI, Google's Gemini CLI or GitHub's Copilot CLI - it must be installed - or Other..., and type the command line that starts another one. Saved for every workspace."
+
+        Procedure Combo_Fill_List
+            String[] asNames
+            Integer iItem
+            Get AIToolNames of oBuilder to asNames
+            For iItem from 0 to (SizeOfArray(asNames) - 1)
+                Send Combo_Add_Item asNames[iItem]
+            Loop
+        End_Procedure
+
+        // The saved tool, if it is still one of them; and the saved command line of Other...
+        Procedure End_Construct_Object
+            String sSaved
+            Forward Send End_Construct_Object
+            Send Combo_Fill_List
+            Get ReadString of ghoApplication CS_BuilderSettings "FillInTool" CS_BuilderAIToolClaude to sSaved
+            If (SearchArray(sSaved, AIToolNames(oBuilder)) = -1) Begin
+                Move CS_BuilderAIToolClaude to sSaved
+            End
+            Set psFillInTool of oTestBuilder to sSaved
+            Set psFillInCommand of oTestBuilder to (ReadString(ghoApplication, CS_BuilderSettings, "FillInCommand", ""))
+            Set pbFillingFillIn of oTestBuilder to True
+            Set Value to sSaved
+            Set pbFillingFillIn of oTestBuilder to False
+        End_Procedure
+
+        // A choice is saved at once, and step 3 names it. Other... asks for its command line - no command line, and
+        // the choice goes back.
+        Procedure OnChange
+            String sValue
+            If (pbFillingFillIn(oTestBuilder)) Begin
+                Procedure_Return
+            End
+            Get Value to sValue
+            If (sValue = CS_BuilderAIToolOther) Begin
+                If (AskOwnCommand(oTestBuilder) = False) Begin
+                    Set pbFillingFillIn of oTestBuilder to True
+                    Set Value to (psFillInTool(oTestBuilder))
+                    Set pbFillingFillIn of oTestBuilder to False
+                    Procedure_Return
+                End
+            End
+            Set psFillInTool of oTestBuilder to sValue
+            Send WriteString of ghoApplication CS_BuilderSettings "FillInTool" sValue
+            Send UpdateSteps of oTestBuilder
+        End_Procedure
+    End_Object
+
     Object oOpen_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 46 514
+        Set Location to 46 569
         Set Label to "Show in Explorer"
         Set psToolTip to "Open this folder in Windows Explorer"
         Set peAnchors to anTopRight
@@ -1140,7 +1412,7 @@ Object oTestBuilder is a cRDCView
 
     Object oAnalyze_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 64 70
+        Set Location to 66 70
         Set Label to "1. Analyze"
         Set psToolTip to "Read the workspace and show which methods to unit test first - nothing is written"
         Set Default_State to True
@@ -1154,7 +1426,7 @@ Object oTestBuilder is a cRDCView
     // Step 2: Set up test program, or - once the workspace has one - Write test stubs (Step2, UpdateSteps)
     Object oStep2_btn is a cRDCButton
         Set Size to 13 100
-        Set Location to 64 144
+        Set Location to 66 144
         Set Label to "2. Set up test program..."
         Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into DFUnitTests\Stubs"
 
@@ -1165,9 +1437,9 @@ Object oTestBuilder is a cRDCView
 
     Object oFillIn_btn is a cRDCButton
         Set Size to 13 112
-        Set Location to 64 248
+        Set Location to 66 248
         Set Label to "3. Fill in with Claude Code..."
-        Set psToolTip to "Start Claude Code in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - or put the prompt on the clipboard for another AI coding tool. It checks failing tests when a test fails, and adds more tests when every test passes"
+        Set psToolTip to "Start the AI coding tool chosen under 'Fill in with:' in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - the prompt goes on the clipboard too, for any other AI tool. It checks failing tests when a test fails, and adds more tests when every test passes"
 
         Procedure OnClick
             Send FillInWithAI
@@ -1178,9 +1450,10 @@ Object oTestBuilder is a cRDCView
     // through IsEnabled: cRDCButton sets Enabled_State from it when idle, so setting Enabled_State does not last.
     Object oRunTests_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 64 364
+        Set Location to 66 364
         Set Label to "4. Run tests"
         Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - '2. Set up test program' writes one"
+        Set peAnchors to anTopRight
 
         Function IsEnabled Returns Boolean
             Function_Return (pbHasTestProgram(oTestBuilder))
@@ -1193,7 +1466,7 @@ Object oTestBuilder is a cRDCView
 
     Object oStudio_btn is a cRDCButton
         Set Size to 13 70
-        Set Location to 64 514
+        Set Location to 66 569
         Set Label to "Open in Studio"
         Set psToolTip to "Open the workspace in the DataFlex Studio, to run the tests in its debugger"
         Set peAnchors to anTopRight
@@ -1206,8 +1479,8 @@ Object oTestBuilder is a cRDCView
     // What to do now (NextStep), kept current by UpdateSteps
     Object oNext_tb is a TextBox
         Set Auto_Size_State to False
-        Set Size to 16 574
-        Set Location to 82 10
+        Set Size to 16 629
+        Set Location to 81 10
         Set Label to "Next: choose the workspace's .sws file, and click '1. Analyze'."
         Set FontWeight to fw_Bold
         Set peAnchors to anTopLeftRight
@@ -1215,7 +1488,7 @@ Object oTestBuilder is a cRDCView
 
     // The overview (OverviewLines), after the last Run tests' results; until the first analysis, how it works
     Object oReport_edt is a cTextEdit
-        Set Size to 95 574
+        Set Size to 95 629
         Set Location to 101 10
         Set Read_Only_State to True
         Set Typeface to "Consolas"
@@ -1263,7 +1536,7 @@ Object oTestBuilder is a cRDCView
     // One list of methods at a time (ShowList): read only; a click on a column's header sorts by it, again the
     // other way round
     Object oMethods_grd is a cCJGrid
-        Set Size to 112 574
+        Set Size to 112 629
         Set Location to 215 10
         Set peAnchors to anAll
         Set pbReadOnly to True
@@ -1273,52 +1546,52 @@ Object oTestBuilder is a cRDCView
         Set pbHeaderTogglesDirection to True
 
         Object oRank_col is a cCJGridColumn
-            Set piWidth to 40
+            Set piWidth to 52
             Set psCaption to "#"
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
         Object oFile_col is a cCJGridColumn
-            Set piWidth to 200
+            Set piWidth to 264
             Set psCaption to "File"
         End_Object
         Object oLine_col is a cCJGridColumn
-            Set piWidth to 50
+            Set piWidth to 66
             Set psCaption to "Line"
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
         Object oMethod_col is a cCJGridColumn
-            Set piWidth to 340
+            Set piWidth to 449
             Set psCaption to "Method"
         End_Object
         Object oClass_col is a cCJGridColumn
-            Set piWidth to 140
+            Set piWidth to 185
             Set psCaption to "Class"
         End_Object
         Object oDecisions_col is a cCJGridColumn
-            Set piWidth to 65
+            Set piWidth to 86
             Set psCaption to "Decisions"
             Set psToolTip to "The If, Else If, Case, While, For and Repeat lines in the method"
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
         Object oLines_col is a cCJGridColumn
-            Set piWidth to 50
+            Set piWidth to 66
             Set psCaption to "Lines"
             Set psToolTip to "The code lines in the method"
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
         Object oCallers_col is a cCJGridColumn
-            Set piWidth to 60
+            Set piWidth to 79
             Set psCaption to "Callers"
             Set psToolTip to "The code lines in the workspace that name the method"
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
         Object oNote_col is a cCJGridColumn
-            Set piWidth to 240
+            Set piWidth to 319
             Set psCaption to "Note"
         End_Object
 
@@ -1370,6 +1643,8 @@ Object oTestBuilder is a cRDCView
         Get ReadString of ghoApplication CS_BuilderSettings CS_BuilderWorkspace "" to sSws
         Set Value of oWorkspace_fm to sSws
         Set Value of oReport_edt to (HowItWorksText(Self))
+        // Step 3 names the AI tool saved under 'Fill in with:' from the start
+        Set Label of oFillIn_btn to ("3. Fill in with " + AIToolLabel(Self) + "...")
         Send BuilderDarkView Self
     End_Procedure
 

@@ -4,6 +4,24 @@ Finds the DataFlex code that most needs a unit test, and writes the [DFUnit](htt
 
 A free Windows program, with a `/batch` mode for build servers and scripts.
 
+## Stubs from here, the filling in by an AI coding tool
+
+This is the way to use it. DFUnitTestBuilder does the part a program does well: it reads the whole workspace, finds the riskiest methods no test calls, writes a test stub for each one, and writes `AGENTS.md` - exact instructions for an AI coding tool, with the commands that compile and run this workspace's tests. An AI coding tool does the part that needs the code's purpose: it reads each method, and fills in its stub with real values and the result the method should give.
+
+One click starts it: **3. Fill in with...** opens the AI tool chosen under **Fill in with:** in a console window in the workspace folder, already told to read `AGENTS.md` and fill in the stubs, riskiest first. You watch it work and answer its questions there. Then **4. Run tests** shows what passes, and the same button checks failing tests, and later adds more tests where they are thin.
+
+It works with the command-line AI coding tools:
+
+| Fill in with | Program | Started as |
+| --- | --- | --- |
+| Claude Code | `claude` | `claude "<instruction>"` |
+| Codex CLI (OpenAI) | `codex` | `codex "<instruction>"` |
+| Gemini CLI (Google) | `gemini` | `gemini -i "<instruction>"` |
+| Copilot CLI (GitHub) | `copilot` | `copilot -i "<instruction>"` |
+| Other... | any | the command line you type, with `{prompt}` where the instruction goes |
+
+The tool must be installed, and signed in, on its own; DFUnitTestBuilder only starts it. The instruction is also copied, so an AI tool in an editor - or one not on the list - can be given it by pasting.
+
 ## What it does
 
 - **Analyze** reads every source file of a DataFlex workspace (`.sws`, JSON or INI format), and the coverage file its DFUnit test program wrote when it ran with `--coverage`. With no tests yet, every method counts as untested.
@@ -12,15 +30,16 @@ A free Windows program, with a `/batch` mode for build servers and scripts.
 - **DFUnit, installed for you.** When the workspace does not have DFUnit - neither as a library nor as a package - Set up test program asks whether to install it. Yes adds the DFUnit package to the workspace file, and DataFlex's `df-cli` installs it into the workspace at once: from GitHub, when this computer does not have that version yet (that can take a minute). The same question comes when the workspace has a test program already, but DFUnit is not installed. `/batch /program` installs it without asking. A workspace that has DFUnit as a library keeps it as it is.
 - **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTestBuilder` folder; no source file is changed.
 - **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or with an AI coding tool.
-- **Instructions for an AI coding tool.** Beside the stubs go `AGENTS.md` - the riskiest methods, how to fill in a stub, and the exact commands that compile and run this workspace's test program - and a `CLAUDE.md` that brings it in for Claude Code. **Fill in with Claude Code...** starts Claude Code in a console window in the workspace folder, with the prompt to read `AGENTS.md` and fill in the stubs; it asks before each change, so you watch it work. Without Claude Code on the computer, the prompt goes on the clipboard, for any other AI coding tool. A workspace that is not in git gets a warning first: what the tool changes cannot easily be undone.
-- **Run tests, and open the workspace in the Studio.** **Run tests** compiles the test program with DataFlex's df-cli, runs its tests with no window, and shows how many passed - and each failure's message - above the report; then it analyzes again, so the methods the tests now call drop off the list. **Open in Studio** opens the workspace in the DataFlex 26 Studio, to run the tests in its debugger.
-- **When a test fails.** A failing test means either the test is wrong, or it found a bug in the code. Each failure in the report shows its test file and line. Step 3 becomes **Check failing tests...**: Claude Code fixes a test that is wrong, and marks one that shows a bug with a `// Shows a bug: <why>` comment above it. From then on the report lists it as a **KNOWN BUG**, with the reason, and it passes by itself once the code is fixed.
-- **More tests where they are thin.** A method a test calls drops off the list, even when it has ten `If`s and its one test takes one way through it. The report lists the tested methods with many branches and few tests: more `If`, `Case` and loop branches than tests that call the method by name - counted, not measured. When every test passes, step 3 becomes **Add more tests...**: Claude Code adds a test for each way through them that no test takes yet - the 10 with the most untried at a time, beside the tests they have.
+- **Instructions for an AI coding tool.** Beside the stubs go `AGENTS.md` - the riskiest methods, how to fill in a stub, and the exact commands that compile and run this workspace's test program - and a `CLAUDE.md` that brings it in for Claude Code. **3. Fill in with...** starts the AI tool chosen under **Fill in with:** - Claude Code, Codex CLI, Gemini CLI, Copilot CLI, or another one's command line - in a console window in the workspace folder, with the prompt to read `AGENTS.md` and fill in the stubs, so you watch it work. When that tool is not on the computer, the prompt goes on the clipboard, for any other AI coding tool. A workspace that is not in git gets a warning first: what the tool changes cannot easily be undone.
+- **Run tests, and open the workspace in the Studio.** **Run tests** compiles the test program with DataFlex's df-cli, runs its tests with no window, and shows how many passed - and each failure's message - above the report; then it analyzes again, so the methods the tests now call drop off the list. Tests that DFUnit runs only when asked for - a test group such as database tests - run too when chosen under **Also run:**, and the results say how many of them ran. **Open in Studio** opens the workspace in the DataFlex 26 Studio, to run the tests in its debugger.
+- **When a test fails.** A failing test means either the test is wrong, or it found a bug in the code. Each failure in the report shows its test file and line. Step 3 becomes **Check failing tests...**: the AI tool fixes a test that is wrong, and marks one that shows a bug with a `// Shows a bug: <why>` comment above it. From then on the report lists it as a **KNOWN BUG**, with the reason, and it passes by itself once the code is fixed.
+- **More tests where they are thin.** A method a test calls drops off the list, even when it has ten `If`s and its one test takes one way through it. The report lists the tested methods with many branches and few tests: more `If`, `Case` and loop branches than tests that call the method by name - counted, not measured. When every test passes, step 3 becomes **Add more tests...**: the AI tool adds a test for each way through them that no test takes yet - the 10 with the most untried at a time, beside the tests they have.
 
 ## Requirements
 
 - Windows, 64-bit, with DataFlex 26 installed.
 - **Set up test program** needs a DataFlex 26 workspace (a `.sws` file in JSON). Analyze and Write test stubs work on older workspaces too.
+- To fill in the stubs with an AI tool: one of the command-line AI coding tools above, installed and signed in. Without one, fill them in by hand, or paste the copied instruction into any AI tool.
 - To compile the tests: [DFUnit](https://github.com/NilsSve/Library-DFUnit) 0.1.3 or later in the workspace - Set up test program can install it. Installing it needs DataFlex's `df-cli.exe` (in DataFlex 26's `Bin64` folder) and, the first time, internet access to GitHub; without `df-cli`, DFUnit is named in the workspace file and the Studio installs it when it opens the workspace.
 
 ## Where the files go
@@ -49,7 +68,7 @@ The buttons are numbered in the order you use them, and the **Next:** line under
 
 1. Choose the workspace's `.sws` file, and click **1. Analyze**.
 2. Choose how many methods get a stub - after Analyze the list offers only what the workspace has - and click **2. Set up test program...** - for a workspace without unit tests. A workspace that has a test program gets **2. Write test stubs** there instead: stubs for its next riskiest methods, in the `DFUnitTestBuilder` folder. Copy the ones you want into the test program's folder, and add a `Use` line for each new file to its root fixture.
-3. Fill in each TODO - by hand, or click **3. Fill in with Claude Code...**. When a test fails, this step is **Check failing tests...**; when every test passes, **Add more tests...** - for the tested methods with many branches and few tests.
+3. Fill in each TODO - choose your AI coding tool under **Fill in with:** once, and click **3. Fill in with...**; or fill them in by hand. When a test fails, this step is **Check failing tests...**; when every test passes, **Add more tests...** - for the tested methods with many branches and few tests.
 4. Click **4. Run tests**: it compiles the test program, runs it - with `--coverage` when the test program records it - shows the results, and analyzes again - the methods your tests call drop off the list. To step through a failing test, click **Open in Studio**. It first checks that the libraries the workspace file names are there: a copy of a workspace needs them beside it, as the original has them, or the Studio cannot load it.
 
 After Set up test program, close the workspace in the Studio and open it again: the Studio reads the workspace file only when it opens it.
