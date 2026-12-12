@@ -433,6 +433,7 @@
             Send AssertFalse (sAll contains "## Failing tests") "no run yet: nothing to check"
             Send Assert (sAll contains "## DataFlex mistakes to avoid") "the mistakes AI tools make again and again"
             Send Assert (sAll contains "There is no `Next`") "a loop ends with Loop"
+            Send Assert (sAll contains "Never hand the code under test a file or folder that does not exist") "a missing file can show an error box"
             Send Assert (sAll contains "byte order mark") "a file's BOM is kept, not made plain ASCII"
             Send AssertFalse (sAll contains "Keep the files' CRLF line ends and plain ASCII") "the old rule 7"
 
@@ -941,6 +942,14 @@
             Send AssertSAreEqual "    + 1 stub not filled in yet: it is skipped until the TODOs are filled in - step 3." asLines[2]
             Get TestResultLines of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="m"/></testcase></testsuites>' to asLines
             Send AssertSAreEqual "Tests run: 1, passed: 0, failed: 0, skipped: 1 - no test failed." asLines[0]
+            // a Skip with no TODO mark is a test skipped on purpose: not a stub, and not one to check
+            Send AssertIAreEqual 2 (SizeOfArray(asLines)) "the count, and a line for the one skipped on purpose"
+            If (SizeOfArray(asLines) > 1) Begin
+                Send AssertSAreEqual "    + 1 test skipped on purpose - its reason is in the results file." asLines[1]
+            End
+            Get TestFailures of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="T1: not run in the unit tests - it opens a dialog"/></testcase></testsuites>' (&iTests) to aFailures
+            Send AssertIAreEqual 0 (UnfilledStubCount(oBuilder, aFailures)) "not a stub"
+            Send AssertFalse (IsToCheck(oBuilder, aFailures, 0)) "nothing to check: it did not fail"
         End_Procedure
 
         {Published = True}

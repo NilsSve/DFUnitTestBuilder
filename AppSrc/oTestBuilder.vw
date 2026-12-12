@@ -938,7 +938,7 @@ Object oTestBuilder is a cRDCView
                                 If (aFailures[iItem].bStub) Begin
                                     Increment iGroupStubs
                                 End
-                                Else Begin
+                                Else If (aFailures[iItem].bSkipped = False) Begin
                                     Increment iGroupFailed
                                 End
                             End

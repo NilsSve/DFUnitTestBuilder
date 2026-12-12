@@ -103,6 +103,8 @@ Define CI_DFUnitKindRDC        for 1    // RDC DFUnit 0.1.3 or later: records th
 Define CI_DFUnitKindNoCoverage for 2    // a test program of its own (cDFUnitTestApplication), no coverage: Data Access's DFUnit, or RDC DFUnit before 0.1.3
 Define CI_DFUnitKindOriginal   for 3    // no test program of its own: the tests run from a view of the program
 Define CS_BuilderDFUnitPage    for "https://github.com/NilsSve/Library-DFUnit"
+// The mark in a stub's TODO line (cTestCoverage writes it): a skipped test with it is a stub not filled in yet
+Define CS_BuilderStubTodo      for "TODO - not filled in yet"
 #IFNDEF vFOF_NOERRORUI
 Define vFOF_NOERRORUI for |CI$0400
 #ENDIF
@@ -171,7 +173,8 @@ Struct tBuilderTestFailure
     Integer iLine        // its line, from 1; 0 when not found
     String  sBug         // why it shows a bug in the code under test: the "// Shows a bug:" comment above it; "" = none
     Boolean bStub        // its procedure still has a TODO: a stub not filled in yet, failing on purpose
-    Boolean bSkipped     // skipped (DFUnit 0.1.4 Skip), not failed: a stub not filled in yet; bStub is True too
+    Boolean bSkipped     // skipped (DFUnit 0.1.4 Skip), not failed: a stub not filled in yet (bStub True too, its message has
+                         // CS_BuilderStubTodo), or a test skipped on purpose, with its reason as the message (bStub False)
 End_Struct
 
 Class cTestBuilder is a cObject
@@ -3607,7 +3610,8 @@ Class cTestBuilder is a cObject
                     Move "" to Failure.sProcedure
                     Move 0 to Failure.iLine
                     Move "" to Failure.sBug
-                    Move Failure.bSkipped to Failure.bStub
+                    // only the builder's own stubs skip with its TODO mark: any other Skip is on purpose, with a reason
+                    Move (Failure.bSkipped and Failure.sMessage contains CS_BuilderStubTodo) to Failure.bStub
                     Move Failure to aFailures[SizeOfArray(aFailures)]
                 End
             End
@@ -3738,7 +3742,7 @@ Class cTestBuilder is a cObject
 
     // True when the failed test aFailures[iItem] is one to check: neither a known bug nor a stub. Pure.
     Function IsToCheck tBuilderTestFailure[] aFailures Integer iItem Returns Boolean
-        Function_Return (aFailures[iItem].sBug = "" and aFailures[iItem].bStub = False)
+        Function_Return (aFailures[iItem].sBug = "" and aFailures[iItem].bStub = False and aFailures[iItem].bSkipped = False)
     End_Function
 
     // How many of aFailures are known bugs (sBug). Pure.
@@ -3760,22 +3764,27 @@ Class cTestBuilder is a cObject
     Function ResultLines Integer iTests tBuilderTestFailure[] aFailures String sHome Returns String[]
         String[] asOut asApart
         String sWhere sName
-        Integer iItem iFailed iKnown iStubs iSkipped
+        Integer iItem iFailed iKnown iStubs iSkipped iSkippedStubs iOnPurpose
 
         If (iTests <= 0) Begin
             Function_Return asOut
         End
-        // a skipped test (bSkipped) is a stub not filled in yet that did not fail
+        // a skipped test (bSkipped) did not fail: a stub not filled in yet (bStub), or a test skipped on purpose
         Move 0 to iSkipped
+        Move 0 to iSkippedStubs
         For iItem from 0 to (SizeOfArray(aFailures) - 1)
             If (aFailures[iItem].bSkipped) Begin
                 Increment iSkipped
+                If (aFailures[iItem].bStub) Begin
+                    Increment iSkippedStubs
+                End
             End
         Loop
+        Move (iSkipped - iSkippedStubs) to iOnPurpose
         Move (SizeOfArray(aFailures) - iSkipped) to iFailed
         Get KnownBugCount aFailures to iKnown
         Get UnfilledStubCount aFailures to iStubs
-        Move (iStubs - iSkipped) to iStubs
+        Move (iStubs - iSkippedStubs) to iStubs
         Move ("Tests run: " + String(iTests) + ", passed: " + String(iTests - iFailed - iSkipped) + ", failed: " + String(iFailed)) to asOut[0]
         If (iSkipped > 0) Begin
             Move (asOut[0] + ", skipped: " + String(iSkipped)) to asOut[0]
@@ -3812,8 +3821,11 @@ Class cTestBuilder is a cObject
         If (iStubs > 0) Begin
             Move ("    + " + String(iStubs) + If((iStubs = 1), " stub not filled in yet: it fails", " stubs not filled in yet: they fail") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
         End
-        If (iSkipped > 0) Begin
-            Move ("    + " + String(iSkipped) + If((iSkipped = 1), " stub not filled in yet: it is skipped", " stubs not filled in yet: they are skipped") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
+        If (iSkippedStubs > 0) Begin
+            Move ("    + " + String(iSkippedStubs) + If((iSkippedStubs = 1), " stub not filled in yet: it is skipped", " stubs not filled in yet: they are skipped") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
+        End
+        If (iOnPurpose > 0) Begin
+            Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test skipped on purpose - its reason is in the results file", " tests skipped on purpose - the reason for each is in the results file") + ".") to asOut[SizeOfArray(asOut)]
         End
         Function_Return asOut
     End_Function
@@ -3909,6 +3921,9 @@ Class cTestBuilder is a cObject
         Move "  this way. Test it on a stand-in object that has the method, or leave the stub and say why." to asOut[SizeOfArray(asOut)]
         Move "- A test that needs records creates them in `Setup` and finds them by its own values - never by a record" to asOut[SizeOfArray(asOut)]
         Move "  number or ID seen in the live data: the copy it runs on may not have it." to asOut[SizeOfArray(asOut)]
+        Move "- Never hand the code under test a file or folder that does not exist - or an empty name - unless you have read" to asOut[SizeOfArray(asOut)]
+        Move "  that it checks for that first: many DataFlex readers show an error box (`Filename missing`), and the run waits" to asOut[SizeOfArray(asOut)]
+        Move "  for a click. Create a real scratch file in `Setup`, and delete it in `TearDown`." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
