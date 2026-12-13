@@ -464,7 +464,7 @@
             Send Assert (sAll contains "## Failing tests - check these first") "the failures first"
             Send Assert (sAll contains "1. `Test_Tax` - UnitTests\oOrder-Tests.pkg, line 12 - fails: expected 25") "each with where it is, and why it fails"
             Send Assert (sAll contains "`// Shows a bug: <why, in one line>`") "how to mark a bug in the code"
-            Send Assert (sAll contains "## Known bugs - leave these failing") "the known bugs apart"
+            Send Assert (sAll contains "## Found bugs - leave these failing") "the known bugs apart"
             Send Assert (sAll contains "- `Test_Limit` - the limit refuses its own maximum") "...with the reason"
             Send AssertFalse (sAll contains "`Test_Limit` - fails") "a known bug is not one to check"
             Send Assert (Pos("## Failing tests", sAll) < Pos("## The methods, riskiest first", sAll)) "before the stubs"
@@ -1007,15 +1007,45 @@
             Send AssertSAreEqual "    + 1 stub not filled in yet: it is skipped until the TODOs are filled in - step 3." asLines[2]
             Get TestResultLines of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="m"/></testcase></testsuites>' to asLines
             Send AssertSAreEqual "Tests run: 1, passed: 0, failed: 0, skipped: 1 - no test failed." asLines[0]
-            // a Skip with no TODO mark is a test skipped on purpose: not a stub, and not one to check
-            Send AssertIAreEqual 2 (SizeOfArray(asLines)) "the count, and a line for the one skipped on purpose"
-            If (SizeOfArray(asLines) > 1) Begin
-                Send AssertSAreEqual "    + 1 test skipped on purpose - its reason is in the results file." asLines[1]
+            // a Skip with no TODO mark is a test that skips itself: not a stub, and not one to check - shown with its reason
+            Send AssertIAreEqual 3 (SizeOfArray(asLines)) "the count, a line for the test that skips itself, and its reason"
+            If (SizeOfArray(asLines) = 3) Begin
+                Send AssertSAreEqual "    + 1 test did not run - it skips itself, and says why:" asLines[1]
+                Send AssertSAreEqual "      m" asLines[2] "its reason"
             End
             Get TestFailures of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="T1: not run in the unit tests - it opens a dialog"/></testcase></testsuites>' (&iTests) to aFailures
             Send AssertIAreEqual 0 (UnfilledStubCount(oBuilder, aFailures)) "not a stub"
             Send AssertFalse (IsToCheck(oBuilder, aFailures, 0)) "nothing to check: it did not fail"
             Send AssertIAreEqual 0 (ToCheckCount(oBuilder, aFailures)) "no failing test to check: not Check failing tests"
+        End_Procedure
+
+        // The tests that skip themselves: each with its reason, at most CI_BuilderSkipsShown - the rest counted; one
+        // with no reason says so
+        {Published = True}
+        Procedure TestBuilder_TestResultLinesSkipReasons
+            String[] asLines
+            String sXml
+            Integer iItem
+
+            Move "<testsuites>" to sXml
+            For iItem from 1 to 12
+                Move (sXml + '<testcase classname="A" name="T' + String(iItem) + '" time="0"><skipped message="M' + String(iItem) + ': not run in the unit tests - it opens a dialog"/></testcase>') to sXml
+            Loop
+            Move (sXml + "</testsuites>") to sXml
+            Get TestResultLines of oBuilder sXml to asLines
+            Send AssertIAreEqual 13 (SizeOfArray(asLines)) "the count, the heading, 10 reasons and the rest counted"
+            If (SizeOfArray(asLines) = 13) Begin
+                Send AssertSAreEqual "    + 12 tests did not run - each skips itself, and says why:" asLines[1]
+                Send AssertSAreEqual "      M1: not run in the unit tests - it opens a dialog" asLines[2]
+                Send AssertSAreEqual "      M10: not run in the unit tests - it opens a dialog" asLines[11]
+                Send AssertSAreEqual "      ... and 2 more - each with its reason in the results file." asLines[12]
+            End
+
+            Get TestResultLines of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped/></testcase></testsuites>' to asLines
+            Send AssertIAreEqual 3 (SizeOfArray(asLines))
+            If (SizeOfArray(asLines) = 3) Begin
+                Send AssertSAreEqual "      T1 - no reason given" asLines[2] "a Skip with no reason"
+            End
         End_Procedure
 
         {Published = True}
@@ -1073,13 +1103,14 @@
             Send AssertFalse (IsToCheck(oBuilder, aFailures, 2)) "nor a stub"
 
             Get ResultLines of oBuilder 4 aFailures (_Root(Self) + "Locate\") to asLines
-            Send AssertIAreEqual 5 (SizeOfArray(asLines)) "the count, the failure, the stubs in one line, then the known bugs under what they are"
-            If (SizeOfArray(asLines) = 5) Begin
-                Send AssertSAreEqual "Tests run: 4, passed: 1, failed: 3 (1 known bug, 1 stub not filled in yet)." asLines[0]
+            Send AssertIAreEqual 6 (SizeOfArray(asLines)) "the count, the failure, the stubs in one line, a blank line, then the found bugs under what they are"
+            If (SizeOfArray(asLines) = 6) Begin
+                Send AssertSAreEqual "Tests run: 4, passed: 1, failed: 3 (1 bug found, 1 stub not filled in yet)." asLines[0]
                 Send AssertSAreEqual "    FAILED  Shop / oOther_Tests / Test Tax: expected 25  (Tests\oOrder-Tests.pkg, line 13)" asLines[1] "where it is, from the workspace"
                 Send AssertSAreEqual "    + 1 stub not filled in yet: it fails until the TODOs are filled in - step 3." asLines[2]
-                Send Assert (asLines[3] contains "Known bugs - a test that fails on purpose: it shows a bug in the code under test") "what a known bug is"
-                Send AssertSAreEqual "      Shop / oOrder_Tests / Test Limit Is Allowed  (Tests\oOrder-Tests.pkg, line 9) - the limit refuses its own maximum (it fails with: 999,999 refused)" asLines[4]
+                Send AssertSAreEqual "" asLines[3] "a blank line above the found bugs"
+                Send Assert (asLines[4] contains "Found bugs - a test that found a bug in the code under test, marked // Shows a bug: in its test file. It fails until the code is fixed") "what a known bug is"
+                Send AssertSAreEqual "      Shop / oOrder_Tests / Test Limit Is Allowed  (Tests\oOrder-Tests.pkg, line 9) - the limit refuses its own maximum (it fails with: 999,999 refused)" asLines[5]
             End
 
             Send Assert (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "Read UnitTests\AGENTS.md and check the failing tests it lists first") "the prompt to check them"
@@ -1923,15 +1954,17 @@
             Move (ResizeArray(asCode, 0)) to asCode
             Send AssertFalse (OnlyDeliberateSkips(oBuilder, asCode)) "no test at all"
 
-            Move "Tests run: 3, passed: 2, failed: 1 (1 known bug)." to asLines[0]
-            Move "    Known bugs - a test that fails on purpose: ..." to asLines[1]
-            Move "      Shop / oX_Tests / Test Limit - why" to asLines[2]
-            Move "    + Also run: test group database - 1 test, 1 known bug." to asExtra[0]
+            Move "Tests run: 3, passed: 2, failed: 1 (1 bug found)." to asLines[0]
+            Move "" to asLines[1]
+            Move "    Found bugs - a test that found a bug in the code under test, ..." to asLines[2]
+            Move "      Shop / oX_Tests / Test Limit - why" to asLines[3]
+            Move "    + Also run: test group database - 1 test, 1 bug found." to asExtra[0]
             Get LinesBeforeKnownBugs of oBuilder asLines asExtra to asOut
-            Send AssertIAreEqual 4 (SizeOfArray(asOut))
-            If (SizeOfArray(asOut) = 4) Begin
-                Send AssertSAreEqual asExtra[0] asOut[1] "above the known bugs"
-                Send AssertSAreEqual asLines[2] asOut[3] "the known bugs last"
+            Send AssertIAreEqual 5 (SizeOfArray(asOut))
+            If (SizeOfArray(asOut) = 5) Begin
+                Send AssertSAreEqual asExtra[0] asOut[1] "above the found bugs, and the blank line over them"
+                Send AssertSAreEqual "" asOut[2] "the blank line stays with the heading"
+                Send AssertSAreEqual asLines[3] asOut[4] "the found bugs last"
             End
             Move (ResizeArray(asLines, 1)) to asLines
             Get LinesBeforeKnownBugs of oBuilder asLines asExtra to asOut

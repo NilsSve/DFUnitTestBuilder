@@ -94,6 +94,8 @@ Define CI_BuilderBuildSeconds   for 300     // df-cli build-file, compiling the 
 Define CI_BuilderTestSeconds    for 600     // the test program, running the tests, is ended after this
 // Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
 Define CI_BuilderMoreTop for 10
+// A run's results: the tests that skip themselves listed with their reasons, at most - the rest are counted
+Define CI_BuilderSkipsShown for 10
 
 // Where DFUnit is in a workspace (DFUnitState)
 Define CI_DFUnitNone         for 0
@@ -2126,7 +2128,7 @@ Class cTestBuilder is a cObject
         Loop
         Move (SortArray(asFixtures)) to asFixtures
         If (SizeOfArray(asNotes) > 0) Begin
-            Move (String(SizeOfArray(asNotes)) + If((SizeOfArray(asNotes) = 1), " test file holds", " test files hold") + " only tests skipped on purpose, each saying why its method is not unit tested (" + ;
+            Move (String(SizeOfArray(asNotes)) + If((SizeOfArray(asNotes) = 1), " test file holds", " test files hold") + " only tests that skip themselves, each saying why its method is not unit tested (" + ;
                 StrJoinFromArray(asNotes, ", ") + "): kept as notes, with no Use line. Delete one that is not worth keeping.") to asLog[SizeOfArray(asLog)]
         End
         If (SizeOfArray(asOut) > 0) Begin
@@ -2336,10 +2338,16 @@ Class cTestBuilder is a cObject
         Integer iItem iAt
         Move -1 to iAt
         For iItem from 0 to (SizeOfArray(asLines) - 1)
-            If (iAt = -1 and Left(asLines[iItem], 16) = "    Known bugs -") Begin
+            If (iAt = -1 and Left(asLines[iItem], 16) = "    Found bugs -") Begin
                 Move iItem to iAt
             End
         Loop
+        // above the blank line over the heading too
+        If (iAt > 0) Begin
+            If (asLines[iAt - 1] = "") Begin
+                Move (iAt - 1) to iAt
+            End
+        End
         If (iAt = -1) Begin
             Function_Return (AppendArray(asLines, asExtra))
         End
@@ -4288,7 +4296,7 @@ Class cTestBuilder is a cObject
     Function ResultLines Integer iTests tBuilderTestFailure[] aFailures String sHome Returns String[]
         String[] asOut asApart asBugs
         String sWhere sName
-        Integer iItem iFailed iKnown iStubs iSkipped iSkippedStubs iOnPurpose
+        Integer iItem iFailed iKnown iStubs iSkipped iSkippedStubs iOnPurpose iShown
 
         If (iTests <= 0) Begin
             Function_Return asOut
@@ -4314,7 +4322,7 @@ Class cTestBuilder is a cObject
             Move (asOut[0] + ", skipped: " + String(iSkipped)) to asOut[0]
         End
         If (iKnown > 0) Begin
-            Move (String(iKnown) + If((iKnown = 1), " known bug", " known bugs")) to asApart[SizeOfArray(asApart)]
+            Move (String(iKnown) + If((iKnown = 1), " bug found", " bugs found")) to asApart[SizeOfArray(asApart)]
         End
         If (iStubs > 0) Begin
             Move (String(iStubs) + If((iStubs = 1), " stub", " stubs") + " not filled in yet") to asApart[SizeOfArray(asApart)]
@@ -4349,12 +4357,29 @@ Class cTestBuilder is a cObject
         If (iSkippedStubs > 0) Begin
             Move ("    + " + String(iSkippedStubs) + If((iSkippedStubs = 1), " stub not filled in yet: it is skipped", " stubs not filled in yet: they are skipped") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
         End
+        // The tests that skip themselves, each with its reason: "skipped on purpose - the reason for each is in the
+        // results file" said neither what that meant nor why (2026-12-13). At most CI_BuilderSkipsShown of them.
         If (iOnPurpose > 0) Begin
-            Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test skipped on purpose - its reason is in the results file", " tests skipped on purpose - the reason for each is in the results file") + ".") to asOut[SizeOfArray(asOut)]
+            Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test did not run - it skips itself, and says why:", " tests did not run - each skips itself, and says why:")) to asOut[SizeOfArray(asOut)]
+            Move 0 to iShown
+            For iItem from 0 to (SizeOfArray(aFailures) - 1)
+                If (aFailures[iItem].bSkipped and aFailures[iItem].bStub = False) Begin
+                    If (iShown < CI_BuilderSkipsShown) Begin
+                        Move ("      " + If((Trim(aFailures[iItem].sMessage) <> ""), Trim(aFailures[iItem].sMessage), (aFailures[iItem].sTest + " - no reason given"))) to asOut[SizeOfArray(asOut)]
+                    End
+                    Increment iShown
+                End
+            Loop
+            If (iShown > CI_BuilderSkipsShown) Begin
+                Move ("      ... and " + String(iShown - CI_BuilderSkipsShown) + " more - each with its reason in the results file.") to asOut[SizeOfArray(asOut)]
+            End
         End
         If (SizeOfArray(asBugs) > 0) Begin
-            Move ("    Known bugs - " + If((SizeOfArray(asBugs) = 1), "a test that fails on purpose: it shows", "tests that fail on purpose: each shows") + ;
-                " a bug in the code under test, and is marked // Shows a bug: in its test file. Fix the code, and the test passes - no step here changes the code:") to asOut[SizeOfArray(asOut)]
+            // a blank line above: the found bugs are apart from the run's other lines (2026-12-13)
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("    Found bugs - " + If((SizeOfArray(asBugs) = 1), "a test that found a bug in the code under test, marked // Shows a bug: in its test file. It fails", ;
+                "tests that found a bug in the code under test, each marked // Shows a bug: in its test file. They fail") + ;
+                " until the code is fixed - no step here changes the code:") to asOut[SizeOfArray(asOut)]
             Move (AppendArray(asOut, asBugs)) to asOut
         End
         Function_Return asOut
@@ -4569,7 +4594,7 @@ Class cTestBuilder is a cObject
             Move "- **The test is wrong** (a wrong expected value, a missing setup): fix the test." to asOut[SizeOfArray(asOut)]
             Move "- **The code is wrong, or disagrees with itself** (its message, its comments, its callers): do not change it. Keep" to asOut[SizeOfArray(asOut)]
             Move "  the test failing, and put `// Shows a bug: <why, in one line>` on a line of its own right above the test's" to asOut[SizeOfArray(asOut)]
-            Move "  `{ Published = True }`. DFUnitTestBuilder then reports it as a known bug, not as a failure to check." to asOut[SizeOfArray(asOut)]
+            Move "  `{ Published = True }`. DFUnitTestBuilder then lists it under Found bugs, not as a failure to check." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move 0 to iNumber
             For iItem from 0 to (SizeOfArray(aFailures) - 1)
@@ -4586,7 +4611,7 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
         End
         If (iKnown > 0) Begin
-            Move "## Known bugs - leave these failing" to asOut[SizeOfArray(asOut)]
+            Move "## Found bugs - leave these failing" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move "Each of these tests shows a bug in the code under test, marked `// Shows a bug:`. It passes once the code is" to asOut[SizeOfArray(asOut)]
             Move "fixed: do not change the test, nor the code, to make it pass." to asOut[SizeOfArray(asOut)]

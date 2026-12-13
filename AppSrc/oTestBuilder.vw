@@ -990,7 +990,7 @@ Object oTestBuilder is a cRDCView
                             Move ("    + Also run: test group " + asAlso[iGroup] + " - " + String(iGroupTests) + If((iGroupTests = 1), " test", " tests") + ;
                                 If((iGroupStubs > 0), (", " + String(iGroupStubs) + " of them stubs not filled in yet"), "") + ;
                                 If((iGroupFailed > 0), (", " + String(iGroupFailed) + " failed"), "") + ;
-                                If((iGroupBugs > 0), (", " + String(iGroupBugs) + If((iGroupBugs = 1), " known bug", " known bugs")), "") + ".") to asExtra[SizeOfArray(asExtra)]
+                                If((iGroupBugs > 0), (", " + String(iGroupBugs) + If((iGroupBugs = 1), " bug found", " bugs found")), "") + ".") to asExtra[SizeOfArray(asExtra)]
                         End
                     Loop
                 End
@@ -1196,7 +1196,7 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
-        String sDone sBugs sMoreDone sMore
+        String sDone sMoreDone sMore
         Integer iPending iFailed
 
         Get pResult to Analysis
@@ -1242,35 +1242,31 @@ Object oTestBuilder is a cRDCView
         If (iFailed = -2) Begin
             Function_Return "the tests did not run - the report says why. Fix it, and click 4. Run tests again."
         End
-        // The known bugs: a word on what they are, last - no step here helps with them, the code under test needs fixing
-        Move "" to sBugs
+        // How the tests went, in one sentence - with the known bugs in it: no step here helps with them, the code under
+        // test needs fixing. "Every other test passes", with the bugs a sentence later, read as nonsense (2026-12-13).
         If (piKnownBugs(Self) > 0) Begin
-            Move (" " + If((piKnownBugs(Self) = 1), "1 test fails on purpose: it shows", (String(piKnownBugs(Self)) + " tests fail on purpose: each shows")) + ;
-                " a bug in the code under test (the report lists " + If((piKnownBugs(Self) = 1), "it", "them") + ", with why). " + ;
-                If((piKnownBugs(Self) = 1), "It passes", "They pass") + " once the code is fixed.") to sBugs
-            Move "Every other test passes." to sDone
+            Move ("All tests passed, except " + If((piKnownBugs(Self) = 1), "the one", ("the " + String(piKnownBugs(Self)))) + ;
+                " that found a bug in the code under test (" + If((piKnownBugs(Self) = 1), "it is listed in the 'Output Info:', and why it fails", "they are listed in the 'Output Info:', and why they fail") + ") - " + ;
+                If((piKnownBugs(Self) = 1), "it fails", "they fail") + " until the code is fixed.") to sDone
         End
         Else Begin
-            Move "Every test passes." to sDone
+            Move "All tests passed." to sDone
         End
         // One step at a time: new stubs first - a method no test calls at all - then more tests for the tested ones
         If (Step2HasWork(Self)) Begin
-            Function_Return (Step2Advice(Self) + " " + sDone + sBugs)
+            Function_Return (Step2Advice(Self) + " " + sDone)
         End
         If (IsMoreTestsStep(Self)) Begin
-            // step 2 has nothing to do here (Step2HasWork is False): why comes first, then step 3 - "no new stubs" under
-            // 2, and Add more tests on 3, read as a contradiction when the reason came last (2026-12-13)
-            Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to the methods tests call that have many branches and few tests.") to sMore
-            If (pbTopWritesNone(Self)) Begin
-                Function_Return (sDone + " Step 2 has no new stubs to write: every method worth a test has a test or a stub. Click " + sMore + sBugs)
+            // step 2 has nothing to do here (Step2HasWork is False): its button is disabled and its box greyed out, which
+            // says so - only a larger choice that would still write stubs is worth a word (2026-12-13)
+            Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to existing unit tests, that have few tests and many branches.") to sMore
+            If (pbTopWritesNone(Self) = False and Step2Advice(Self) <> "") Begin
+                Function_Return (sDone + " " + Step2Advice(Self) + " Or click " + sMore)
             End
-            If (Step2Advice(Self) <> "") Begin
-                Function_Return (sDone + " " + Step2Advice(Self) + " Or click " + sMore + sBugs)
-            End
-            Function_Return (sDone + " Click " + sMore + sBugs)
+            Function_Return (sDone + " Click " + sMore)
         End
         If (Step2Advice(Self) <> "") Begin
-            Function_Return (sDone + " " + Step2Advice(Self) + sBugs)
+            Function_Return (sDone + " " + Step2Advice(Self))
         End
         // The Need more tests list used up: every method on it has had an Add more tests round
         If (Analysis.iMoreDone > 0) Begin
@@ -1278,9 +1274,9 @@ Object oTestBuilder is a cRDCView
                 MoreRecordFile(oBuilder, Analysis.WS) + ".") to sMoreDone
         End
         If (SizeOfArray(Analysis.aRisk) > 0) Begin
-            Function_Return (sDone + " Every method worth a test has a test or a stub." + sMoreDone + sBugs)
+            Function_Return (sDone + " Every method worth a test has a test or a stub." + sMoreDone)
         End
-        Function_Return (sDone + " Every method worth a test has one." + sMoreDone + sBugs)
+        Function_Return (sDone + " Every method worth a test has one." + sMoreDone)
     End_Function
 
     // Each step's option shows under its button only when it matters, so a first look shows the workspace and the
@@ -1355,7 +1351,7 @@ Object oTestBuilder is a cRDCView
         Move "" to asLines[SizeOfArray(asLines)]
         Move "4. Run tests compiles the test program, runs the tests, shows which pass, and analyzes again: the methods the" to asLines[SizeOfArray(asLines)]
         Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: the AI tool fixes a test" to asLines[SizeOfArray(asLines)]
-        Move "   that is wrong, and marks one that shows a bug in the code - reported as KNOWN BUG from then on. Open in" to asLines[SizeOfArray(asLines)]
+        Move "   that is wrong, and marks one that shows a bug in the code - listed under Found bugs from then on. Open in" to asLines[SizeOfArray(asLines)]
         Move "   Studio opens the workspace, to step through a failing test." to asLines[SizeOfArray(asLines)]
         Move "" to asLines[SizeOfArray(asLines)]
         Move "When every test passes, step 3 becomes Add more tests: for methods with many branches, few tests - a test calls" to asLines[SizeOfArray(asLines)]
@@ -1553,7 +1549,7 @@ Object oTestBuilder is a cRDCView
         Set Size to 13 112
         Set Location to 88 288
         Set Label to "3. Fill in stubs..."
-        Set psToolTip to "Starts the AI coding tool chosen under this button, in a window of its own in the workspace folder, told to read AGENTS.md. Its job follows the last test run, and the button says which: Fill in stubs - real values and results for the stubs' TODOs, for the methods no test calls; Fix compile errors; Check failing tests; or, when every test passes, Add more tests - new tests, no stubs, for the methods tests call that have many branches and few tests. The instruction goes on the clipboard too, for any other AI tool."
+        Set psToolTip to "Starts the AI coding tool chosen under this button, in a window of its own in the workspace folder, told to read AGENTS.md. Its job follows the last test run, and the button says which: Fill in stubs - real values and results for the stubs' TODOs, for the methods no test calls; Fix compile errors; Check failing tests; or, when every test passes, Add more tests - new tests, no stubs, added to existing unit tests that have few tests and many branches. The instruction goes on the clipboard too, for any other AI tool."
 
         // Disabled when there is nothing for the AI tool to do: no stub to fill in, no test failing, no test to add
         Function IsEnabled Returns Boolean
