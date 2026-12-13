@@ -144,8 +144,9 @@
         // has called Recalc; Total is the method to test first; Short is not worth a test.
         {Published = True}
         Procedure TestBuilder_IniWorkspaceRun
-            String sRoot sFolder sAll sBreak
+            String sRoot sFolder sAll sBreak sKeptBefore
             String[] asLines asReport asLog asStub
+            tBuilderListRow[] aRows
             tBuilderWorkspace WS
             tBuilderResult Analysis
             Integer iWritten
@@ -231,6 +232,33 @@
             Get WriteStubs of oBuilder Analysis 20 sFolder (&asLog) to iWritten
             Get TextLinesKeepingForm of oBuilder (sFolder + "oOrder-Tests.pkg") (&bBom) (&sBreak) to asStub
             Send Assert bBom "the mark for DataFlex 25"
+
+            // a method no unit test can run, as NotUnitTested.txt in the kept tests' folder says: off Test first and
+            // not counted as worth a test, on a list of its own with why; a name the workspace has not is no row
+            Get psKeptTestsFolder of oBuilder to sKeptBefore
+            Set psKeptTestsFolder of oBuilder to (sRoot + "Kept\")
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "// the methods no unit test can run" to asLines[0]
+            Move "Total    // it opens a dialog" to asLines[1]
+            Move "Gone" to asLines[2]
+            Send _WriteFile (sRoot + "Kept\" + CS_BuilderNotTestedRecord) asLines
+            Send AssertSAreEqual (sRoot + "Kept\" + CS_BuilderNotTestedRecord) (NotTestedFile(oBuilder, WS)) "beside the record of the rounds"
+            Get Analyze of oBuilder WS to Analysis
+            Set psKeptTestsFolder of oBuilder to sKeptBefore
+            Send AssertIAreEqual 0 (SizeOfArray(Analysis.aRisk)) "off Test first"
+            Send AssertIAreEqual 1 Analysis.iLogic "not worth a test: Recalc only"
+            Send AssertIAreEqual 1 (SizeOfArray(Analysis.aNotTested)) "on its own list"
+            If (SizeOfArray(Analysis.aNotTested) = 1) Begin
+                Send AssertSAreEqual "Total" Analysis.aNotTested[0].sName
+                Send AssertSAreEqual "it opens a dialog" Analysis.asNotTestedWhy[0] "with why"
+            End
+            Get ListRows of oBuilder Analysis CB_ListNotTested 20 to aRows
+            Send AssertIAreEqual 1 (SizeOfArray(aRows)) "a row in Show methods"
+            If (SizeOfArray(aRows) = 1) Begin
+                Send AssertSAreEqual "it opens a dialog" aRows[0].sNote "the reason in the Note column"
+            End
+            Get ListCountLines of oBuilder Analysis 20 to asReport
+            Send Assert (asReport[0] contains "(and 1 no unit test can run - NotUnitTested.txt)") "counted on the Test first line"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
@@ -1294,7 +1322,7 @@
             Move (Lowercase(Replaces(" ", Replaces(Character(10), Replaces(Character(13), sOut, ""), ""), ""))) to sLow
             Send Assert (sOut contains '"DataFlex-dev/Web UI FlexTron#1.0.56"') "a slash is not escaped"
             Send Assert (sLow contains '"source":"https://github.com/nilssve/library-dfunit.git"') "the DFUnit library"
-            Send Assert (sLow contains '"version":"0.1.3"') "its release"
+            Send Assert (sLow contains '"version":"0.1.5"') "its release: Skip and test groups"
             Send Assert (sLow contains '"appsrc":["appsrc","unittests"]') "AppSrc kept, the test folder added"
             Send Assert (sLow contains '"programs":"programs"') "another path kept"
             Send Assert (sLow contains '"shop.src",{"name":"unittests.src","testproject":true}') "the test program, a test project"
@@ -1306,7 +1334,7 @@
 
             // the layout the Studio writes: 4 spaces a level, LF line ends
             Send Assert (sOut contains (Character(10) + '    "df": 26.0,' + Character(10))) "a member a line, 4 spaces in"
-            Send Assert (sOut contains (Character(10) + '            "version": "0.1.3"' + Character(10))) "3 levels in"
+            Send Assert (sOut contains (Character(10) + '            "version": "0.1.5"' + Character(10))) "3 levels in"
             Send AssertFalse (sOut contains Character(13)) "LF only"
 
             // a minimal file: all three added, AppSrc named with the test folder
@@ -1878,13 +1906,14 @@
         // records only those more tests call now - or that are off the list - and leaves them out, so the next round
         // gets the others again, then the next ones. A changed test file alone records nothing (2026-12-12: a round that
         // added tests for 4 of its 10 methods had all 10 recorded). Written in a kept-tests folder of the test's own,
-        // and that folder set back after
+        // and that folder set back after. A round that added tests for some counts for the others: one that 2 rounds
+        // added none for leaves the rounds, its line in the record saying so
         {Published = True}
         Procedure TestBuilder_MoreTestsRecord
             tBuilderResult Analysis
             tBuilderMoreTests[] aMore aNow
-            String[] asDone asRound asTestFiles asLine
-            String sKeptBefore sFolder sRecord sTestFile
+            String[] asDone asRound asTestFiles asLine asReleased asRecord
+            String sKeptBefore sFolder sRecord sTestFile sRecordText
             Integer iAdded iLeft iItem
             Boolean bOk
 
@@ -1914,8 +1943,12 @@
             End
             Sleep 1
             Get WriteLines of oBuilder sTestFile asLine to bOk
-            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&Analysis.aMore) to iAdded
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&Analysis.aMore) (&asReleased) to iAdded
             Send AssertIAreEqual 0 iAdded "a test file changed, but no method has more tests: still waiting"
+            Get StubsRecordNames of oBuilder (MoreRoundFile(oBuilder, sRecord)) to asRound
+            If (SizeOfArray(asRound) > 0) Begin
+                Send AssertSAreEqual "method0|1" asRound[0] "a round that added no test counts for none"
+            End
             Send Assert (vFilePathExists(MoreRoundFile(oBuilder, sRecord))) "the round's methods still wait"
 
             // tests added for the first four; the fifth is off the list now - enough tests call it
@@ -1924,15 +1957,19 @@
                 Move 2 to aNow[iItem].iTests
             Loop
             Move (RemoveFromArray(aNow, 4)) to aNow
-            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aNow) to iAdded
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aNow) (&asReleased) to iAdded
             Send AssertIAreEqual 5 iAdded "the four with more tests and the one off the list: recorded"
             Get StubsRecordNames of oBuilder (MoreRoundFile(oBuilder, sRecord)) to asRound
             Send AssertIAreEqual 5 (SizeOfArray(asRound)) "the other five still wait"
             If (SizeOfArray(asRound) > 0) Begin
-                Send AssertSAreEqual "method5|1" asRound[0] "with the number they started with"
+                Send AssertSAreEqual "method5|1|1" asRound[0] "with the number they started with, and the round that added none"
             End
-            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aNow) to iAdded
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aNow) (&asReleased) to iAdded
             Send AssertIAreEqual 0 iAdded "settled again: nothing new"
+            Get StubsRecordNames of oBuilder (MoreRoundFile(oBuilder, sRecord)) to asRound
+            If (SizeOfArray(asRound) > 0) Begin
+                Send AssertSAreEqual "method5|1|1" asRound[0] "and the round counted once"
+            End
 
             // the next analysis leaves the recorded ones out, and the next round gets the rest
             Get StubsRecordNames of oBuilder sRecord to asDone
@@ -1947,7 +1984,33 @@
             Move aMore to Analysis.aMore
             Get RecordMoreTestsRound of oBuilder Analysis to iAdded
             Send AssertIAreEqual 7 iAdded "the next round: the five that wait, then the next two"
+            Get StubsRecordNames of oBuilder (MoreRoundFile(oBuilder, sRecord)) to asRound
+            If (SizeOfArray(asRound) = 7) Begin
+                Send AssertSAreEqual "method5|1|1" asRound[0] "a method that waits keeps its round"
+                Send AssertSAreEqual "method10|1" asRound[5] "a new one has none"
+            End
+
+            // that round adds tests for one: the five it added none for twice leave the rounds; the other new one waits
+            Move Analysis.aMore to aNow
+            Move 2 to aNow[5].iTests
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aNow) (&asReleased) to iAdded
+            Send AssertIAreEqual 6 iAdded "the one with more tests, and the five"
+            Send AssertIAreEqual 5 (SizeOfArray(asReleased)) "the five that leave"
+            If (SizeOfArray(asReleased) = 5) Begin
+                Send AssertSAreEqual "method5" asReleased[0] "by name"
+            End
+            Get StubsRecordNames of oBuilder (MoreRoundFile(oBuilder, sRecord)) to asRound
+            Send AssertIAreEqual 1 (SizeOfArray(asRound)) "one waits"
+            If (SizeOfArray(asRound) = 1) Begin
+                Send AssertSAreEqual "method11|1|1" asRound[0] "with its first round counted"
+            End
+            Get StubsRecordNames of oBuilder sRecord to asDone
+            Send AssertIAreEqual 11 (SizeOfArray(asDone)) "the names, without the comment after them"
+            Move (rfReadEncodedFileAsStringArray(sRecord)) to asRecord
+            Move (StrJoinFromArray(asRecord, Character(10))) to sRecordText
+            Send Assert (sRecordText contains ("method5    // no test added in " + String(CI_BuilderMoreRounds) + " rounds")) "the record says why"
             Move (rfDeleteFile(MoreRoundFile(oBuilder, sRecord))) to bOk
+            Move (rfDeleteFile(sRecord)) to bOk
             Send AssertSAreEqual (sFolder + CS_BuilderMoreRecord) (MoreRecordFile(oBuilder, Analysis.WS)) "in the kept tests' folder"
             Set psKeptTestsFolder of oBuilder to ""
             Send AssertSAreEqual "" (MoreRecordFile(oBuilder, Analysis.WS)) "no kept tests: no record"
@@ -1955,23 +2018,27 @@
         End_Procedure
 
         // Which methods of a round have tests added: more tests call it than when the round started, or it is off the
-        // list; the same number, or fewer, waits - its line as it was. Names in any case.
+        // list; the same number, or fewer, waits - with one more round counted, as the round added tests for others;
+        // one that reaches CI_BuilderMoreRounds leaves. A round that added none counts for none. Names in any case.
         {Published = True}
         Procedure TestBuilder_MoreRoundSettled
             tBuilderMoreTests[] aMore
-            String[] asRound asWait asSettled
+            String[] asRound asWait asSettled asReleased asNone
 
             Move "alpha|2" to asRound[0]
             Move "beta|2"  to asRound[1]
             Move "gamma|0" to asRound[2]
             Move "delta|3" to asRound[3]
+            Move "epsilon|1|1" to asRound[4]
             Move "Alpha"   to aMore[0].Tested.sName
             Move 3         to aMore[0].iTests
             Move "BETA"    to aMore[1].Tested.sName
             Move 2         to aMore[1].iTests
             Move "Delta"   to aMore[2].Tested.sName
             Move 1         to aMore[2].iTests
-            Get MoreRoundSettled of oBuilder asRound (&aMore) (&asWait) to asSettled
+            Move "Epsilon" to aMore[3].Tested.sName
+            Move 1         to aMore[3].iTests
+            Get MoreRoundSettled of oBuilder asRound (&aMore) (&asWait) (&asReleased) to asSettled
             Send AssertIAreEqual 2 (SizeOfArray(asSettled)) "two have tests added"
             If (SizeOfArray(asSettled) = 2) Begin
                 Send AssertSAreEqual "alpha" asSettled[0] "more tests call it"
@@ -1979,9 +2046,36 @@
             End
             Send AssertIAreEqual 2 (SizeOfArray(asWait)) "two wait"
             If (SizeOfArray(asWait) = 2) Begin
-                Send AssertSAreEqual "beta|2" asWait[0] "the same number"
-                Send AssertSAreEqual "delta|3" asWait[1] "fewer"
+                Send AssertSAreEqual "beta|2|1" asWait[0] "the same number, a round counted"
+                Send AssertSAreEqual "delta|3|1" asWait[1] "fewer"
             End
+            Send AssertIAreEqual 1 (SizeOfArray(asReleased)) "one leaves"
+            If (SizeOfArray(asReleased) = 1) Begin
+                Send AssertSAreEqual "epsilon" asReleased[0] "its second round with no test added"
+            End
+
+            // a round that added tests for none: the lines wait as they were
+            Move asNone to asRound
+            Move "beta|2|1" to asRound[0]
+            Get MoreRoundSettled of oBuilder asRound (&aMore) (&asWait) (&asReleased) to asSettled
+            Send AssertIAreEqual 0 (SizeOfArray(asSettled)) "none settled"
+            Send AssertIAreEqual 0 (SizeOfArray(asReleased)) "none leaves"
+            If (SizeOfArray(asWait) = 1) Begin
+                Send AssertSAreEqual "beta|2|1" asWait[0] "no round counted"
+            End
+        End_Procedure
+
+        // An Add more tests round's lines: the name, the tests, and the rounds that added none only when there were any;
+        // a field a line has not is "", its number 0
+        {Published = True}
+        Procedure TestBuilder_RoundEntry
+            Send AssertSAreEqual "scan|3" (RoundEntry(oBuilder, "scan", 3, 0)) "no round yet"
+            Send AssertSAreEqual "scan|3|1" (RoundEntry(oBuilder, "scan", 3, 1)) "one round"
+            Send AssertSAreEqual "scan" (RoundEntryField(oBuilder, "scan|3|1", 0)) "the name"
+            Send AssertIAreEqual 3 (RoundEntryNumber(oBuilder, "scan|3|1", 1)) "the tests"
+            Send AssertIAreEqual 1 (RoundEntryNumber(oBuilder, "scan|3|1", 2)) "the rounds"
+            Send AssertIAreEqual 0 (RoundEntryNumber(oBuilder, "scan|3", 2)) "a line of an earlier builder"
+            Send AssertSAreEqual "" (RoundEntryField(oBuilder, "scan|3", 2)) "no such field"
         End_Procedure
 
         // A round's file without the numbers - written before 2026-12-12 evening - goes into the record whole once a test file
@@ -1989,7 +2083,7 @@
         {Published = True}
         Procedure TestBuilder_MoreTestsRecordOldRoundFile
             tBuilderMoreTests[] aMore
-            String[] asDone asTestFiles asLine asOld
+            String[] asDone asTestFiles asLine asOld asReleased
             String sFolder sRecord sTestFile
             Integer iAdded
             Boolean bOk
@@ -2009,12 +2103,12 @@
             Get WriteLines of oBuilder sTestFile asLine to bOk
             Sleep 1
             Get WriteLines of oBuilder (MoreRoundFile(oBuilder, sRecord)) asOld to bOk
-            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) to iAdded
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) (&asReleased) to iAdded
             Send AssertIAreEqual 0 iAdded "no test file changed since: still waiting"
             Send Assert (vFilePathExists(MoreRoundFile(oBuilder, sRecord))) "the round's methods still wait"
             Sleep 1
             Get WriteLines of oBuilder sTestFile asLine to bOk
-            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) to iAdded
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) (&asReleased) to iAdded
             Send AssertIAreEqual 2 iAdded "a test file changed: recorded"
             Send Assert (vFilePathExists(MoreRoundFile(oBuilder, sRecord)) = False) "the round settled"
             Get StubsRecordNames of oBuilder sRecord to asDone

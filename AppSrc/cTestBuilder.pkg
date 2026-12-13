@@ -69,6 +69,8 @@ Define CS_BuilderStubsRecord for "StubsWritten.txt"
 // The record of the methods an Add more tests round added tests for, beside it: the next round gets the next ones
 Define CS_BuilderMoreRecord  for "MoreTestsDone.txt"
 Define CS_BuilderMoreRound   for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
+// The methods no unit test can run, each with why, beside them - written by the AI tool or by hand: left off the lists
+Define CS_BuilderNotTestedRecord for "NotUnitTested.txt"
 Define CS_BuilderClaudeFile for "CLAUDE.md"
 Define CS_BuilderAgentsMark for "<!-- Written by DFUnitTestBuilder"
 
@@ -81,7 +83,7 @@ Define CS_BuilderTestManifest  for "UnitTests64.exe.manifest"
 Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
-Define CS_BuilderDFUnitVersion for "0.1.3"
+Define CS_BuilderDFUnitVersion for "0.1.5"
 
 // What SetUpTestProgram did
 Define CI_BuilderSetUpDone    for 0
@@ -94,6 +96,8 @@ Define CI_BuilderBuildSeconds   for 300     // df-cli build-file, compiling the 
 Define CI_BuilderTestSeconds    for 600     // the test program, running the tests, is ended after this
 // Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
 Define CI_BuilderMoreTop for 10
+// Add more tests: a method this many rounds added no test for - while they added tests for others - leaves the rounds
+Define CI_BuilderMoreRounds for 2
 // A run's results: the tests that skip themselves listed with their reasons, at most - the rest are counted
 Define CI_BuilderSkipsShown for 10
 // A run's results: the found bugs' lines are broken at spaces to fit this width, their indent included
@@ -147,6 +151,10 @@ Struct tBuilderResult
     tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first -
                                        // but for those an Add more tests round has had (CS_BuilderMoreRecord)
     Integer           iMoreDone        // ...those left out: an Add more tests round has had them
+    String[]          asMoreReleased   // ...those this analysis put into the record: CI_BuilderMoreRounds rounds added no
+                                       // test for them (MoreRoundSettled), lowercase
+    tCoverageMethod[] aNotTested       // the methods NotUnitTested.txt names that no test calls: off the other lists
+    String[]          asNotTestedWhy   // ...each one's reason, as the file gives it; "" when it gives none
     Integer           iTestFiles       // test files skipped
     Integer           iGenerated       // generated files skipped: COM proxy classes, DUF database updates (IsGeneratedFile)
     Integer           iIgnored         // files git ignores skipped: not part of the code - TestBench output, scratch (GitIgnoredFiles)
@@ -161,6 +169,7 @@ End_Struct
 Define CB_ListTestFirst  for 0     // worth a test, and no test calls them: riskiest first
 Define CB_ListMoreTests  for 1     // a test calls them, but they decide more than their tests try
 Define CB_ListHardToTest for 2     // in views, dialogs and programs
+Define CB_ListNotTested  for 3     // no unit test can run them, as NotUnitTested.txt says, with why
 
 // One row of a list in the window (ListRows)
 Struct tBuilderListRow
@@ -551,8 +560,44 @@ Class cTestBuilder is a cObject
         Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
         For iItem from 0 to (SizeOfArray(asLines) - 1)
             Move (Lowercase(Trim(asLines[iItem]))) to sLine
+            // a comment after the name says why it is there: "scanlines    // no test added in 2 rounds"
+            If (Pos("//", sLine) > 1) Begin
+                Move (Trim(Left(sLine, (Pos("//", sLine) - 1)))) to sLine
+            End
             If (sLine <> "" and Left(sLine, 2) <> "//") Begin
                 Move sLine to asNames[SizeOfArray(asNames)]
+            End
+        Loop
+        Function_Return asNames
+    End_Function
+
+    // The methods the list of those no unit test can run (NotTestedFile) names, lowercase - a line each: the name,
+    // then "//" and why; "//" lines and blank ones left out - and asWhy, each one's reason, "" when its line gives
+    // none. Empty when there is no such file. Pure, but for reading it.
+    Function NotTestedEntries String sFile String[] ByRef asWhy Returns String[]
+        String[] asLines asNames asNone
+        String sLine sName sWhy
+        Integer iItem iSlash
+        Move asNone to asWhy
+        If (sFile = "") Begin
+            Function_Return asNames
+        End
+        If (vFilePathExists(sFile) = 0) Begin
+            Function_Return asNames
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            Move (Pos("//", sLine)) to iSlash
+            If (sLine <> "" and iSlash <> 1) Begin
+                Move sLine to sName
+                Move "" to sWhy
+                If (iSlash > 1) Begin
+                    Move (Trim(Left(sLine, (iSlash - 1)))) to sName
+                    Move (Trim(Mid(sLine, Length(sLine), (iSlash + 2)))) to sWhy
+                End
+                Move (Lowercase(sName)) to asNames[SizeOfArray(asNames)]
+                Move sWhy to asWhy[SizeOfArray(asWhy)]
             End
         Loop
         Function_Return asNames
@@ -582,14 +627,42 @@ Class cTestBuilder is a cObject
         Function_Return (Left(sRecord, RightPos("\", sRecord)) + CS_BuilderMoreRound)
     End_Function
 
-    // The lines of an Add more tests round's file (MoreRoundFile): what it is, then asEntries, "<name>|<tests>" - the
-    // number of tests that called the method when the round started. Pure.
+    // A field of an Add more tests round's line (MoreRoundLines), "<name>|<tests>|<rounds>": 0 the name, 1 the number
+    // of tests that called it when the round started, 2 the rounds before that added no test for it - "" when the
+    // line has no such field (a round's file of an earlier builder). Pure.
+    Function RoundEntryField String sEntry Integer iField Returns String
+        String[] asFields
+        Move (StrSplitToArray(sEntry, "|")) to asFields
+        If (iField >= SizeOfArray(asFields)) Begin
+            Function_Return ""
+        End
+        Function_Return (Trim(asFields[iField]))
+    End_Function
+
+    // The number in field iField of an Add more tests round's line (RoundEntryField); 0 when it has none. Pure.
+    Function RoundEntryNumber String sEntry Integer iField Returns Integer
+        String sField
+        Move (RoundEntryField(Self, sEntry, iField)) to sField
+        If (sField = "") Begin
+            Function_Return 0
+        End
+        Function_Return (Integer(sField))
+    End_Function
+
+    // An Add more tests round's line: the method sName, the number of tests that call it, and - when there were
+    // any - the rounds before that added no test for it. Pure.
+    Function RoundEntry String sName Integer iTests Integer iRounds Returns String
+        Function_Return (sName + "|" + String(iTests) + If((iRounds > 0), ("|" + String(iRounds)), ""))
+    End_Function
+
+    // The lines of an Add more tests round's file (MoreRoundFile): what it is, then asEntries (RoundEntry) - the
+    // number of tests that called each method when the round started, and the rounds before that added none. Pure.
     Function MoreRoundLines String[] asEntries Returns String[]
         String[] asOut
         Integer iItem
-        Move "// The methods of the Add more tests round DFUnitTestBuilder started last, each with the number of tests that" to asOut[0]
-        Move ("// called it then. The next analysis moves a method into " + CS_BuilderMoreRecord + " once more tests call it; until then,") to asOut[1]
-        Move "// the next round gets it again." to asOut[2]
+        Move "// The methods of the Add more tests round DFUnitTestBuilder started last: name|tests that called it then|rounds" to asOut[0]
+        Move ("// before that added no test for it. The next analysis moves a method into " + CS_BuilderMoreRecord + " once more tests call") to asOut[1]
+        Move ("// it, or once " + String(CI_BuilderMoreRounds) + " rounds added none; until then, the next round gets it again.") to asOut[2]
         For iItem from 0 to (SizeOfArray(asEntries) - 1)
             Move asEntries[iItem] to asOut[SizeOfArray(asOut)]
         Loop
@@ -603,15 +676,17 @@ Class cTestBuilder is a cObject
     // ones; a method no test was added for waits, and the next round gets it again (2026-12-12: a round that added
     // tests for 4 of its 10 methods had all 10 recorded). Returns how many wait; 0 without kept tests.
     Function RecordMoreTestsRound tBuilderResult Analysis Returns Integer
-        String[] asEntries asDone
+        String[] asEntries asDone asOld
         String sRecord sName
-        Integer iItem iLast iAdded
+        Integer iItem iOld iLast iAdded iRounds
         Boolean bOk
         Get MoreRecordFile Analysis.WS to sRecord
         If (sRecord = "" or SizeOfArray(Analysis.aMore) = 0) Begin
             Function_Return 0
         End
         Get StubsRecordNames sRecord to asDone
+        // the last round's methods that wait, each with the rounds that added no test for it (MoreRoundSettled)
+        Get StubsRecordNames (MoreRoundFile(Self, sRecord)) to asOld
         Move (SizeOfArray(Analysis.aMore)) to iLast
         If (iLast > CI_BuilderMoreTop) Begin
             Move CI_BuilderMoreTop to iLast
@@ -620,7 +695,13 @@ Class cTestBuilder is a cObject
         For iItem from 0 to (iLast - 1)
             Move (Lowercase(Analysis.aMore[iItem].Tested.sName)) to sName
             If (SearchArray(sName, asDone) = -1) Begin
-                Move (sName + "|" + String(Analysis.aMore[iItem].iTests)) to asEntries[SizeOfArray(asEntries)]
+                Move 0 to iRounds
+                For iOld from 0 to (SizeOfArray(asOld) - 1)
+                    If (RoundEntryField(Self, asOld[iOld], 0) = sName) Begin
+                        Move (RoundEntryNumber(Self, asOld[iOld], 2)) to iRounds
+                    End
+                Loop
+                Move (RoundEntry(Self, sName, Analysis.aMore[iItem].iTests, iRounds)) to asEntries[SizeOfArray(asEntries)]
                 Move sName to asDone[SizeOfArray(asDone)]
                 Increment iAdded
             End
@@ -631,20 +712,24 @@ Class cTestBuilder is a cObject
         Function_Return iAdded
     End_Function
 
-    // The methods of an Add more tests round - asRound, its file's lines "<name>|<tests>" (StubsRecordNames of
+    // The methods of an Add more tests round - asRound, its file's lines (RoundEntry; StubsRecordNames of
     // MoreRoundFile) - that a test was added for: more tests call it now than when the round started, by aMore (this
     // analysis's MoreTests), or it is off that list - enough tests call it now, or it is gone. Returns their names;
-    // asWait gets the lines of the others, as they were. Pure.
-    Function MoreRoundSettled String[] asRound tBuilderMoreTests[] ByRef aMore String[] ByRef asWait Returns String[]
-        String[] asSettled asNone
+    // asWait gets the lines of the others. When the round added tests for some, it was worked on, so each of the
+    // others has had one more round that added none: one that has had CI_BuilderMoreRounds goes into asReleased - its
+    // tests try what is worth trying, or no test can reach the rest (2026-12-13: such a method came back in every
+    // round) - and the others wait with the round counted. A round that added none counts for none. Pure.
+    Function MoreRoundSettled String[] asRound tBuilderMoreTests[] ByRef aMore String[] ByRef asWait String[] ByRef asReleased Returns String[]
+        String[] asSettled asNone asStill
         String sName
-        Integer iItem iMore iBar iStarted iNow
+        Integer iItem iMore iBar iStarted iNow iRounds
         Move asNone to asWait
+        Move asNone to asReleased
         For iItem from 0 to (SizeOfArray(asRound) - 1)
             Move (Pos("|", asRound[iItem])) to iBar
             If (iBar > 1) Begin
-                Move (Lowercase(Trim(Left(asRound[iItem], (iBar - 1))))) to sName
-                Move (Trim(Right(asRound[iItem], (Length(asRound[iItem]) - iBar)))) to iStarted
+                Move (Lowercase(RoundEntryField(Self, asRound[iItem], 0))) to sName
+                Move (RoundEntryNumber(Self, asRound[iItem], 1)) to iStarted
                 Move -1 to iNow
                 For iMore from 0 to (SizeOfArray(aMore) - 1)
                     If (Lowercase(aMore[iMore].Tested.sName) = sName) Begin
@@ -656,8 +741,22 @@ Class cTestBuilder is a cObject
                     Move sName to asSettled[SizeOfArray(asSettled)]
                 End
                 Else Begin
-                    Move asRound[iItem] to asWait[SizeOfArray(asWait)]
+                    Move asRound[iItem] to asStill[SizeOfArray(asStill)]
                 End
+            End
+        Loop
+        If (SizeOfArray(asSettled) = 0) Begin
+            Move asStill to asWait
+            Function_Return asSettled
+        End
+        For iItem from 0 to (SizeOfArray(asStill) - 1)
+            Move (Lowercase(RoundEntryField(Self, asStill[iItem], 0))) to sName
+            Move (RoundEntryNumber(Self, asStill[iItem], 2) + 1) to iRounds
+            If (iRounds >= CI_BuilderMoreRounds) Begin
+                Move sName to asReleased[SizeOfArray(asReleased)]
+            End
+            Else Begin
+                Move (RoundEntry(Self, sName, RoundEntryNumber(Self, asStill[iItem], 1), iRounds)) to asWait[SizeOfArray(asWait)]
             End
         Loop
         Function_Return asSettled
@@ -667,14 +766,17 @@ Class cTestBuilder is a cObject
     // aMore: this analysis's MoreTests) go into the record sRecord; the others wait in the round's file, which is
     // deleted once none does. A round's file without the numbers of tests (written before 2026-12-12 evening)
     // goes into the record whole once a test file changed after the round started: one of asTestFiles (the analysis's
-    // test files), or a .pkg in the record's folder. Returns how many names went into the record.
-    Function SettleMoreTestsRound String sRecord String[] asTestFiles tBuilderMoreTests[] ByRef aMore Returns Integer
+    // test files), or a .pkg in the record's folder. asReleased: the methods that leave the rounds because
+    // CI_BuilderMoreRounds rounds added no test for them - in the record with a comment that says so. Returns how
+    // many names went into the record.
+    Function SettleMoreTestsRound String sRecord String[] asTestFiles tBuilderMoreTests[] ByRef aMore String[] ByRef asReleased Returns Integer
         tRFSearchResult[] aFound
-        String[] asOut asDone asRound asSettled asWait
+        String[] asOut asDone asRound asSettled asWait asNone
         String sRound sFolder
         Integer iItem iAdded
         DateTime dtStarted
         Boolean bChanged bCounts bOk
+        Move asNone to asReleased
         Get MoreRoundFile sRecord to sRound
         If (vFilePathExists(sRound) = False) Begin
             Function_Return 0
@@ -687,7 +789,7 @@ Class cTestBuilder is a cObject
             End
         Loop
         If (bCounts) Begin
-            Get MoreRoundSettled asRound (&aMore) (&asWait) to asSettled
+            Get MoreRoundSettled asRound (&aMore) (&asWait) (&asReleased) to asSettled
         End
         Else Begin
             Move (rfFileDate(sRound)) to dtStarted
@@ -712,9 +814,10 @@ Class cTestBuilder is a cObject
             Move (rfReadEncodedFileAsStringArray(sRecord)) to asOut
         End
         Else Begin
-            Move "// The methods an Add more tests round of DFUnitTestBuilder added tests for, one a line. The next round gets" to asOut[0]
-            Move "// the next ones on the Need more tests list. Take a line out to give that method another round, add one to" to asOut[1]
-            Move "// leave a method out of the rounds; delete the file to give them all one." to asOut[2]
+            Move "// The methods an Add more tests round of DFUnitTestBuilder added tests for, one a line - or that rounds added" to asOut[0]
+            Move "// none for, said after the name. The next round gets the next ones on the Need more tests list. Take a line" to asOut[1]
+            Move "// out to give that method another round, add one to leave a method out of the rounds; delete the file to" to asOut[2]
+            Move "// give them all one." to asOut[3]
         End
         Get StubsRecordNames sRecord to asDone
         Move 0 to iAdded
@@ -722,6 +825,13 @@ Class cTestBuilder is a cObject
             If (SearchArray(asSettled[iItem], asDone) = -1) Begin
                 Move asSettled[iItem] to asOut[SizeOfArray(asOut)]
                 Move asSettled[iItem] to asDone[SizeOfArray(asDone)]
+                Increment iAdded
+            End
+        Loop
+        For iItem from 0 to (SizeOfArray(asReleased) - 1)
+            If (SearchArray(asReleased[iItem], asDone) = -1) Begin
+                Move (asReleased[iItem] + "    // no test added in " + String(CI_BuilderMoreRounds) + " rounds of Add more tests") to asOut[SizeOfArray(asOut)]
+                Move asReleased[iItem] to asDone[SizeOfArray(asDone)]
                 Increment iAdded
             End
         Loop
@@ -1019,10 +1129,10 @@ Class cTestBuilder is a cObject
     Function Analyze tBuilderWorkspace WS Returns tBuilderResult
         tBuilderResult Analysis
         tCoverageMethod[] aNone
-        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf asMoreDone
-        String sMoreRecord
+        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf asMoreDone asNotNames asNotWhy
+        String sMoreRecord sNotTested
         Handle hoCoverage hoPanel
-        Integer iFile iFiles iN iItem
+        Integer iFile iFiles iN iItem iNot
 
         Move WS to Analysis.WS
         If (WS.sError <> "") Begin
@@ -1069,8 +1179,23 @@ Class cTestBuilder is a cObject
         End
         Send CountCallers of hoCoverage (&Analysis.aMethods) (&asRefLines)
         Move aNone to Analysis.aRisk
+        // the methods no unit test can run, as NotUnitTested.txt says, with why: off the lists, and not counted as
+        // worth a test (2026-12-13: such a method got a stub, and the stub became a test that only skipped itself)
+        Get NotTestedFile WS to sNotTested
+        Get NotTestedEntries sNotTested (&asNotWhy) to asNotNames
         For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
-            If (Analysis.aMethods[iItem].eGroup = CG_Logic) Begin
+            Move -1 to iNot
+            If (SizeOfArray(asNotNames) > 0 and Analysis.aMethods[iItem].bCalled = False and Analysis.aMethods[iItem].eGroup <> CG_Trivial) Begin
+                Move (SearchArray(Lowercase(Analysis.aMethods[iItem].sName), asNotNames)) to iNot
+            End
+            If (iNot >= 0) Begin
+                Move Analysis.aMethods[iItem] to Analysis.aNotTested[SizeOfArray(Analysis.aNotTested)]
+                Move asNotWhy[iNot] to Analysis.asNotTestedWhy[SizeOfArray(Analysis.asNotTestedWhy)]
+            End
+            If (Analysis.aMethods[iItem].eGroup = CG_Logic and iNot >= 0) Begin
+                // on no list but its own
+            End
+            Else If (Analysis.aMethods[iItem].eGroup = CG_Logic) Begin
                 Increment Analysis.iLogic
                 If (Analysis.aMethods[iItem].bCalled) Begin
                     Increment Analysis.iLogicCalled
@@ -1103,7 +1228,7 @@ Class cTestBuilder is a cObject
             // a method of the last round counts as done only once more tests call it (2026-12-12: a round that wrote
             // nothing had its ten methods recorded all the same, and one that wrote tests for 4 of them all 10). A
             // method a round leaves alone comes back in the next one; its name in the record leaves it out.
-            Get SettleMoreTestsRound sMoreRecord asTestFileOf (&Analysis.aMore) to iItem
+            Get SettleMoreTestsRound sMoreRecord asTestFileOf (&Analysis.aMore) (&Analysis.asMoreReleased) to iItem
             Get StubsRecordNames sMoreRecord to asMoreDone
             Get WithoutMoreDone (&Analysis.aMore) asMoreDone to Analysis.iMoreDone
         End
@@ -1297,10 +1422,17 @@ Class cTestBuilder is a cObject
     // grid (2026-12-12 - the report box showed them before). iTop methods get a stub. Pure.
     Function ListCountLines tBuilderResult Analysis Integer iTop Returns String[]
         String[] asOut
-        Integer iUntested
+        Integer iUntested iItem iNotLogic
         Get TopCount Analysis iTop to iTop
         Move (Analysis.iLogic - Analysis.iLogicCalled) to iUntested
-        Move ("Test first:       " + String(iUntested) + " worth a test, and no test calls them" + If((iTop > 0), (" - the " + String(iTop) + " riskiest get a stub"), "")) to asOut[SizeOfArray(asOut)]
+        Move 0 to iNotLogic
+        For iItem from 0 to (SizeOfArray(Analysis.aNotTested) - 1)
+            If (Analysis.aNotTested[iItem].eGroup = CG_Logic) Begin
+                Increment iNotLogic
+            End
+        Loop
+        Move ("Test first:       " + String(iUntested) + " worth a test, and no test calls them" + If((iTop > 0), (" - the " + String(iTop) + " riskiest get a stub"), "") + ;
+            If((iNotLogic > 0), (" (and " + String(iNotLogic) + " no unit test can run - " + CS_BuilderNotTestedRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
         Move ("Need more tests:  " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests - more If, Case and loop branches than tests that call them by name" + ;
             If((Analysis.iMoreDone > 0), (" (and " + String(Analysis.iMoreDone) + " more that an Add more tests round has had - " + CS_BuilderMoreRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
         Move ("Hard to test:     " + String(Analysis.iUI) + " in views, dialogs and programs, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
@@ -1329,9 +1461,16 @@ Class cTestBuilder is a cObject
         If (SizeOfArray(Analysis.aCoverageFiles) = 0) Begin
             Move ("'4. Run tests' writes a coverage file into " + Analysis.WS.sPrograms + " when the test program records one - the report says how.") to asOut[SizeOfArray(asOut)]
         End
+        // a method rounds of Add more tests added no test for leaves them: said by the analysis that moves it
+        If (SizeOfArray(Analysis.asMoreReleased) > 0) Begin
+            Move (String(SizeOfArray(Analysis.asMoreReleased)) + If((SizeOfArray(Analysis.asMoreReleased) = 1), " method leaves", " methods leave") + ;
+                " the Need more tests list: " + String(CI_BuilderMoreRounds) + " rounds of 3. Add more tests added no test for " + ;
+                If((SizeOfArray(Analysis.asMoreReleased) = 1), "it", "them") + " (" + StrJoinFromArray(Analysis.asMoreReleased, ", ") + "). " + ;
+                CS_BuilderMoreRecord + " says so; take a line out to give a method another round.") to asOut[SizeOfArray(asOut)]
+        End
         Move "" to asOut[SizeOfArray(asOut)]
         // Nils's words (2026-12-13): three paragraphs on the lists, step 2 and what 4 runs were more than anyone read
-        Move "'Show methods...' shows all called methods in a grid. Limit what is shown in the grid with three different combo form selections." to asOut[SizeOfArray(asOut)]
+        Move "'Show methods...' shows all called methods in a grid. Limit what is shown in the grid with four different combo form selections." to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -1353,7 +1492,8 @@ Class cTestBuilder is a cObject
 
     // The rows of one of the window's lists, eList (CB_List...): the methods worth a test that no test calls,
     // riskiest first - the iTop riskiest noted as getting a stub; the tested methods that decide more than their
-    // tests try, most untried first; or the methods in views, dialogs and programs, file by file. Pure.
+    // tests try, most untried first; the methods in views, dialogs and programs, file by file; or those no unit test
+    // can run, each with why. Pure.
     Function ListRows tBuilderResult Analysis Integer eList Integer iTop Returns tBuilderListRow[]
         tBuilderListRow[] aRows
         String sNote
@@ -1369,6 +1509,12 @@ Class cTestBuilder is a cObject
                     Move (String(Analysis.aMore[iItem].iTests) + If((Analysis.aMore[iItem].iTests = 1), " test calls it", " tests call it")) to sNote
                 End
                 Move (ListRow(Self, Analysis.aMore[iItem].Tested, Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
+            Loop
+        End
+        Else If (eList = CB_ListNotTested) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aNotTested) - 1)
+                Move (If((Analysis.asNotTestedWhy[iItem] = ""), ("no reason given in " + CS_BuilderNotTestedRecord), Analysis.asNotTestedWhy[iItem])) to sNote
+                Move (ListRow(Self, Analysis.aNotTested[iItem], Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
             Loop
         End
         Else If (eList = CB_ListHardToTest) Begin
@@ -1808,6 +1954,19 @@ Class cTestBuilder is a cObject
             Function_Return ""
         End
         Function_Return (vFolderFormat(sFolder) + CS_BuilderMoreRecord)
+    End_Function
+
+    // The list of the methods no unit test can run (CS_BuilderNotTestedRecord): a line each, the name, then "//" and
+    // why. Beside the record of the Add more tests rounds (MoreRecordFile); the AI tool writes it, as AGENTS.md
+    // says, or the user does - never the builder. Analyze leaves its methods off the other lists. "" without kept
+    // tests.
+    Function NotTestedFile tBuilderWorkspace WS Returns String
+        String sRecord
+        Get MoreRecordFile WS to sRecord
+        If (sRecord = "") Begin
+            Function_Return ""
+        End
+        Function_Return (Left(sRecord, RightPos("\", sRecord)) + CS_BuilderNotTestedRecord)
     End_Function
 
     // The kept tests' folder as the workspace file names it among its source folders: from the home folder. Pure.
@@ -4676,7 +4835,7 @@ Class cTestBuilder is a cObject
     // whether the test program's .cfg is there (--cfg).
     Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Integer iDFUnitKind Returns String[]
         String[] asOut asGroups
-        String sHome sShown sClass sProgramFolder sExe sBase sWhere
+        String sHome sShown sClass sProgramFolder sExe sBase sWhere sNotTested
         Handle hoCoverage
         Integer iItem iKnown iNumber
         Boolean bInProgramFolder
@@ -4801,6 +4960,7 @@ Class cTestBuilder is a cObject
             Move "   One empty-input test is not enough for a method with many branches: it tries the easiest way only. Write as" to asOut[SizeOfArray(asOut)]
             Move "   many tests as the method has branches no test takes - a method listed here has dozens." to asOut[SizeOfArray(asOut)]
             Move "3. Do not add a test that only repeats one there is. A way that cannot be reached from a test: leave it, and say so." to asOut[SizeOfArray(asOut)]
+            Move ("   A method whose tests try every way worth trying: leave it - after " + String(CI_BuilderMoreRounds) + " rounds that add no test for it, it leaves this list.") to asOut[SizeOfArray(asOut)]
             Move "4. Compile and run the tests after each method. A new test that fails because the code is wrong stays failing," to asOut[SizeOfArray(asOut)]
             Move "   marked `// Shows a bug:` - rule 5 of How to fill in a stub. Never change the code under test." to asOut[SizeOfArray(asOut)]
             Move "5. Only these methods in one run: the change stays small enough to review." to asOut[SizeOfArray(asOut)]
@@ -4839,6 +4999,12 @@ Class cTestBuilder is a cObject
         Move "6. Delete the stubs not worth a test (`Construct_Object`, `End_Construct_Object`, events the runtime sends), and" to asOut[SizeOfArray(asOut)]
         Move "   those of a method no test can run - it opens a dialog or a message box, starts another program, or is a whole" to asOut[SizeOfArray(asOut)]
         Move "   run of the program. Do not turn such a stub into a test that only skips itself: it tests nothing." to asOut[SizeOfArray(asOut)]
+        // ...and its reason a home: the builder leaves such a method off its lists (2026-12-13)
+        Get NotTestedFile Analysis.WS to sNotTested
+        If (sNotTested <> "") Begin
+            Move ("   Add a line for such a method to `" + ShownPath(hoCoverage, sNotTested, sHome) + "` instead: its name, then `//` and why.") to asOut[SizeOfArray(asOut)]
+            Move "   The builder leaves the methods it names off its lists, and writes no stub for them." to asOut[SizeOfArray(asOut)]
+        End
         Move "7. Keep each file's line ends (CRLF) and encoding as they are - a UTF-8 byte order mark at its start included;" to asOut[SizeOfArray(asOut)]
         // a new file as the Studio writes it: with the byte order mark only for DataFlex 25 and later (2026-12-13)
         If (SourceBom(Self, Analysis.WS)) Begin

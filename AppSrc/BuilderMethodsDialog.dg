@@ -26,7 +26,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
     Property Handle phoBuilder 0
     Property Integer piTop 0
 
-    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests or CB_ListHardToTest
+    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests, CB_ListHardToTest or CB_ListNotTested
     Function ListWanted Returns Integer
         String sValue
         Get Value of oList_cf to sValue
@@ -35,6 +35,9 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
         End
         If (Left(sValue, 4) = "Hard") Begin
             Function_Return CB_ListHardToTest
+        End
+        If (Left(sValue, 3) = "Not") Begin
+            Function_Return CB_ListNotTested
         End
         Function_Return CB_ListTestFirst
     End_Function
@@ -68,7 +71,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
         Set Entry_State to False
-        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. Click a column header to sort by it."
+        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods no unit test can run, as NotUnitTested.txt in the tests' folder says, each with why - they are on no other list. Click a column header to sort by it."
 
         // The choices, with how many methods each list holds - from the analysis shown, once there is one
         Procedure Combo_Fill_List
@@ -77,12 +80,14 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
                 Send Combo_Add_Item "Test first - worth a test, and no test calls them"
                 Send Combo_Add_Item "Need more tests - many branches, few tests"
                 Send Combo_Add_Item "Hard to test - in views, dialogs and programs"
+                Send Combo_Add_Item ("Not unit tested - as " + CS_BuilderNotTestedRecord + " says, with why")
                 Procedure_Return
             End
             Get pResult of oBuilderMethodsDialog to Analysis
             Send Combo_Add_Item ("Test first - " + String(SizeOfArray(Analysis.aRisk)) + " worth a test, and no test calls them")
             Send Combo_Add_Item ("Need more tests - " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests")
             Send Combo_Add_Item ("Hard to test - " + String(Analysis.iUI) + " in views, dialogs and programs")
+            Send Combo_Add_Item ("Not unit tested - " + String(SizeOfArray(Analysis.aNotTested)) + " as " + CS_BuilderNotTestedRecord + " says, with why")
         End_Procedure
 
         Procedure End_Construct_Object
