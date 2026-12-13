@@ -7,7 +7,7 @@
 #
 #     DFUnitTestBuilder\Programs\   DFUnitTestBuilder64.exe, Config.ws, the CodeJock 24.3 controls (registration-free)
 #     DFUnitTestBuilder\AppHtml\    WebUI, CssThemes, RDCFlexTron - the About page and the theme (FlexTron)
-#     DFUnitTestBuilder\Bitmaps\    RDCFlexTron - the theme's glyphs; UnitTesting.ico - the window's and the view's
+#     DFUnitTestBuilder\Bitmaps\    RDCFlexTron - the theme's glyphs; UnitTestBuilder.ico - the window's and the view's
 #                                   icon (Set Icon finds it only on the Bitmaps path at run time, not in DfPkg\)
 #     DFUnitTestBuilder\Data\       Filelist.cfg - the program opens no table, but the runtime wants a filelist
 #     DFUnitTestBuilder\            README.md, LICENSE
@@ -60,7 +60,7 @@ foreach ($d in 'WebUI', 'CssThemes', 'RDCFlexTron') {
     Copy-Item "$ws\AppHtml\$d" "$pkg\AppHtml" -Recurse
 }
 Copy-Item "$ws\Bitmaps\RDCFlexTron" "$pkg\Bitmaps" -Recurse
-Copy-Item "$ws\Bitmaps\UnitTesting.ico" "$pkg\Bitmaps"
+Copy-Item "$ws\Bitmaps\UnitTestBuilder.ico" "$pkg\Bitmaps"
 Copy-Item "$ws\Data\Filelist.cfg" "$pkg\Data"
 Copy-Item "$ws\README.md", "$ws\LICENSE" $pkg
 
