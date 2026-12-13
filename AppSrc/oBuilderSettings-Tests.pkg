@@ -1,0 +1,260 @@
+﻿// oBuilderSettings-Tests.pkg - cBuilderSettings: a settings file saved and read back, one that is broken, a save that
+// keeps nothing new, the rule that picks a setting saved up to 1.3.0, and the move from the registry - from a key of
+// its own under the test program's, removed again after each test.
+
+    Object oBuilderSettings_Tests is a cTestFixture
+        Set psTestFixtureName to "Builder settings"
+
+        // The object under test (DFUnit runs only the fixtures among its children)
+        Object oSettings is a cBuilderSettings
+        End_Object
+
+        // ---- helpers ---------------------------------------------------------------------------------------------
+
+        // The scratch folder of these tests, under the temp folder, ending in "\"
+        Function _SettingsRoot Returns String
+            String sTemp
+            Get_Environment "TEMP" to sTemp
+            Function_Return (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilderTests_Settings\")
+        End_Function
+
+        // A workspace's settings file in the scratch folder
+        Function _WorkspaceFile Returns String
+            Function_Return (_SettingsRoot(Self) + "Workspace\DFUnitTests\" + CS_BuilderSettingsFile)
+        End_Function
+
+        // Where the move tests write the settings of earlier versions, under HKEY_CURRENT_USER: a key of the test
+        // program's own, removed after each test (TearDown)
+        Function _OldKey Returns String
+            Function_Return "Software\RDC Tools International\DFUnitTestBuilder Unit Tests\Old settings"
+        End_Function
+
+        // A number (bNumber) or a text sValue as sName in the version sVersion's Settings key under _OldKey
+        Procedure _WriteOldSetting String sVersion String sName String sValue Boolean bNumber
+            Handle hoRegistry
+            Integer iError
+            Get Create (RefClass(cRegistry)) to hoRegistry
+            Set phRootKey of hoRegistry to HKEY_CURRENT_USER
+            Get CreateKey of hoRegistry (_OldKey(Self) + "\" + sVersion + "\Settings") to iError
+            Send AssertIAreEqual 0 iError ("registry key made: " + sVersion)
+            If (iError = 0) Begin
+                If (bNumber) Begin
+                    Send WriteInteger of hoRegistry sName (Integer(sValue))
+                End
+                Else Begin
+                    Send WriteString of hoRegistry sName sValue
+                End
+                Send CloseKey of hoRegistry
+            End
+            Send Destroy of hoRegistry
+        End_Procedure
+
+        // A setting as OldRegistrySettings gives it
+        Function _OldSetting String sName String sValue Boolean bNumber String sWritten Returns tBuilderOldSetting
+            tBuilderOldSetting Old
+            Move sName to Old.sName
+            Move sValue to Old.sValue
+            Move bNumber to Old.bNumber
+            Move sWritten to Old.sWritten
+            Function_Return Old
+        End_Function
+
+        Procedure TearDown
+            Handle hoRegistry
+            Boolean bOk
+            Move (rfRemoveFolderTree(_SettingsRoot(Self))) to bOk
+            Set psUserFile       of oSettings to ""
+            Set psOldSettingsKey of oSettings to ""
+            Get Create (RefClass(cRegistry)) to hoRegistry
+            Set phRootKey of hoRegistry to HKEY_CURRENT_USER
+            Get DeleteKey of hoRegistry (_OldKey(Self)) to bOk
+            Send Destroy of hoRegistry
+        End_Procedure
+
+        // ---- the settings files ----------------------------------------------------------------------------------
+
+        // A setting saved is read back, of its own type only; another saved later keeps it; a missing one reads as
+        // the default. The folder is made, the file is UTF-8 without a BOM, and text with a path and a letter
+        // outside ASCII comes back as it went in.
+        {Published = True}
+        Procedure TestSettings_SavedAndReadBack
+            String sFile
+            Get _WorkspaceFile to sFile
+            Send SaveSettingNumber of oSettings sFile CS_BuilderKeepTestsSetting 1
+            Send Assert (vFilePathExists(sFile)) "the file and its folder made"
+            Send AssertFalse (rfFileHasBOM(sFile)) "no BOM"
+            Send AssertIAreEqual 1 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 0)) "the number read back"
+            Send SaveSettingText of oSettings sFile CS_BuilderAlsoRunSetting "Plus group: database"
+            Send SaveSettingNumber of oSettings sFile CS_BuilderTopSetting -1
+            Send AssertIAreEqual 1 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 0)) "kept when another is saved"
+            Send AssertSAreEqual "Plus group: database" (SettingText(oSettings, sFile, CS_BuilderAlsoRunSetting, "")) "the text read back"
+            Send AssertIAreEqual -1 (SettingNumber(oSettings, sFile, CS_BuilderTopSetting, 0)) "-1 (All) read back"
+            Send AssertIAreEqual 7 (SettingNumber(oSettings, sFile, CS_BuilderMoveTestsSetting, 7)) "a missing one: the default"
+            Send AssertSAreEqual "none" (SettingText(oSettings, sFile, CS_BuilderKeepTestsSetting, "none")) "a number read as text: the default"
+            Send AssertIAreEqual 5 (SettingNumber(oSettings, sFile, CS_BuilderAlsoRunSetting, 5)) "text read as a number: the default"
+            Send SaveSettingNumber of oSettings sFile CS_BuilderKeepTestsSetting 2
+            Send AssertIAreEqual 2 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 0)) "changed"
+            Send SaveSettingText of oSettings sFile "Workspace" "C:\Kod\Örebro\Order Entry.sws"
+            Send AssertSAreEqual "C:\Kod\Örebro\Order Entry.sws" (SettingText(oSettings, sFile, "Workspace", "")) "a path outside ASCII"
+        End_Procedure
+
+        // No file name: every setting reads as its default and nothing is saved - the user's settings before the
+        // program has set its file, a workspace's before an analysis
+        {Published = True}
+        Procedure TestSettings_NoFileName
+            Send AssertIAreEqual 3 (SettingNumber(oSettings, "", CS_BuilderKeepTestsSetting, 3)) "a number: the default"
+            Send AssertSAreEqual "x" (SettingText(oSettings, "", CS_BuilderAlsoRunSetting, "x")) "a text: the default"
+            Send SaveSettingNumber of oSettings "" CS_BuilderKeepTestsSetting 1
+            Send AssertIAreEqual 3 (UserSettingNumber(oSettings, "FTTheme", 3)) "the user's, no file set: the default"
+            Send SaveUserSettingNumber of oSettings "FTTheme" 2
+            Send AssertIAreEqual 3 (UserSettingNumber(oSettings, "FTTheme", 3)) "and still, after a save"
+        End_Procedure
+
+        // A 0 or a blank - what a missing setting reads as - makes no file: a combo box filled in after an analysis
+        // saves its choice too. Once there is a file, a 0 is saved like any other value.
+        {Published = True}
+        Procedure TestSettings_NoFileForNothing
+            String sFile
+            Get _WorkspaceFile to sFile
+            Send SaveSettingNumber of oSettings sFile CS_BuilderKeepTestsSetting 0
+            Send SaveSettingText of oSettings sFile CS_BuilderAlsoRunSetting ""
+            Send AssertFalse (vFilePathExists(sFile)) "no file for a 0 or a blank"
+            Send AssertFalse (vFolderExists(_SettingsRoot(Self) + "Workspace\DFUnitTests")) "nor its folder"
+            Send SaveSettingNumber of oSettings sFile CS_BuilderMoveTestsSetting 1
+            Send Assert (vFilePathExists(sFile)) "a choice: the file"
+            Send SaveSettingNumber of oSettings sFile CS_BuilderKeepTestsSetting 0
+            Send AssertIAreEqual 0 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 9)) "a 0 saved into the file there is"
+            Send SaveSettingNumber of oSettings sFile CS_BuilderMoveTestsSetting 0
+            Send AssertIAreEqual 0 (SettingNumber(oSettings, sFile, CS_BuilderMoveTestsSetting, 9)) "a choice taken back to 0"
+        End_Procedure
+
+        // A file that is not a JSON object reads as no settings, and a save makes it one again
+        {Published = True}
+        Procedure TestSettings_BrokenFile
+            String[] asLines
+            String sFile
+            Boolean bOk
+            Get _WorkspaceFile to sFile
+            Move (rfDirectoryCreateEx(sFile, True)) to bOk
+            Move ('{ ' + Character(34) + 'MoveTests' + Character(34) + ': 1, ') to asLines[0]
+            Get rfWriteEncodedFileFromStringArray (&asLines) sFile C_NewLine False to bOk
+            Send AssertIAreEqual 4 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 4)) "half a JSON object: the default"
+            Move "[1, 2]" to asLines[0]
+            Get rfWriteEncodedFileFromStringArray (&asLines) sFile C_NewLine False to bOk
+            Send AssertIAreEqual 4 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 4)) "an array: the default"
+            Send SaveSettingNumber of oSettings sFile CS_BuilderKeepTestsSetting 1
+            Send AssertIAreEqual 1 (SettingNumber(oSettings, sFile, CS_BuilderKeepTestsSetting, 4)) "saved over it"
+        End_Procedure
+
+        // The user's own settings: the same, in the file psUserFile names
+        {Published = True}
+        Procedure TestSettings_UserSettings
+            Set psUserFile of oSettings to (_SettingsRoot(Self) + "User\" + CS_BuilderUserSettingsFile)
+            Send SaveUserSettingNumber of oSettings "FTTheme" 2
+            Send SaveUserSettingText of oSettings "FillInTool" "Codex CLI"
+            Send AssertIAreEqual 2 (UserSettingNumber(oSettings, "FTTheme", 1)) "a number"
+            Send AssertSAreEqual "Codex CLI" (UserSettingText(oSettings, "FillInTool", "")) "a text"
+            Send Assert (vFilePathExists(psUserFile(oSettings))) "in its file"
+        End_Procedure
+
+        // ---- the settings up to 1.3.0, in the registry -------------------------------------------------------------
+
+        // A choice made is a number other than 0 - -1 is All - or text that is not blank
+        {Published = True}
+        Procedure TestSettings_IsRealOldValue
+            Send AssertFalse (IsRealOldValue(oSettings, "0", True)) "0"
+            Send Assert (IsRealOldValue(oSettings, "1", True)) "1"
+            Send Assert (IsRealOldValue(oSettings, "-1", True)) "-1, All"
+            Send AssertFalse (IsRealOldValue(oSettings, "", False)) "blank"
+            Send AssertFalse (IsRealOldValue(oSettings, "  ", False)) "spaces"
+            Send Assert (IsRealOldValue(oSettings, "Claude Code", False)) "text"
+        End_Procedure
+
+        // A setting comes from the version key written to last that has a choice made: 1.3's 0 does not hide 1.2's
+        // 1 - the 1.3.0 bug - and the key written to last wins, not the largest version number (2026.0 is the
+        // oldest, from before the program had a version). A name compares without case.
+        {Published = True}
+        Procedure TestSettings_NewestOldSetting
+            tBuilderOldSetting[] aOld
+            Move (_OldSetting(Self, "Workspace",         "C:\Old\Old.sws", False, "00000000010000000000")) to aOld[0]   // 2026.0
+            Move (_OldSetting(Self, "KeepTests C:\A.sws", "1",             True,  "00000000020000000000")) to aOld[1]   // 1.2
+            Move (_OldSetting(Self, "FTTheme",           "2",              True,  "00000000020000000000")) to aOld[2]   // 1.2
+            Move (_OldSetting(Self, "KeepTests C:\A.sws", "0",             True,  "00000000030000000000")) to aOld[3]   // 1.3
+            Move (_OldSetting(Self, "Workspace",         "C:\New\New.sws", False, "00000000030000000000")) to aOld[4]   // 1.3
+            Move (_OldSetting(Self, "FillInTool",        "",               False, "00000000030000000000")) to aOld[5]   // 1.3
+            Send AssertIAreEqual 1 (NewestOldSetting(oSettings, aOld, "KeepTests C:\A.sws")) "1.2's 1, not 1.3's 0"
+            Send AssertIAreEqual 1 (NewestOldSetting(oSettings, aOld, "keeptests c:\a.sws")) "without case"
+            Send AssertIAreEqual 4 (NewestOldSetting(oSettings, aOld, "Workspace")) "the key written to last"
+            Send AssertIAreEqual 2 (NewestOldSetting(oSettings, aOld, "FTTheme")) "only in one key"
+            Send AssertIAreEqual -1 (NewestOldSetting(oSettings, aOld, "FillInTool")) "blank everywhere: none"
+            Send AssertIAreEqual -1 (NewestOldSetting(oSettings, aOld, "KeepTests C:\B.sws")) "another workspace's: none"
+        End_Procedure
+
+        // The move, from keys written for the test: the user's settings into the user's file - a workspace's
+        // choices stay out of it - and a workspace's into its own, each once. A workspace with none gets no file.
+        {Published = True}
+        Procedure TestSettings_MoveFromRegistry
+            tBuilderOldSetting[] aOld
+            String sWsFile sOtherFile
+            Integer iMoved
+
+            Send _WriteOldSetting "1.2" "KeepTests C:\WS\App.sws" "1" True
+            Send _WriteOldSetting "1.2" "MoveTests C:\WS\App.sws" "1" True
+            Send _WriteOldSetting "1.2" "AlsoRun C:\WS\App.sws" "Group: database" False
+            Send _WriteOldSetting "1.2" "KeepTests C:\Other\B.sws" "2" True
+            Send _WriteOldSetting "1.2" "FTTheme" "2" True
+            Send _WriteOldSetting "1.2" "FillInTool" "Codex CLI" False
+            Send _WriteOldSetting "1.3" "KeepTests C:\WS\App.sws" "0" True
+            Send _WriteOldSetting "1.3" "Workspace" "C:\WS\App.sws" False
+            Send _WriteOldSetting "1.3" "BuildSeconds C:\WS\AppSrc\UnitTests.src" "32" True
+            Set psOldSettingsKey of oSettings to (_OldKey(Self))
+            Set psUserFile       of oSettings to (_SettingsRoot(Self) + "User\" + CS_BuilderUserSettingsFile)
+
+            Get OldRegistrySettings of oSettings to aOld
+            Send AssertIAreEqual 9 (SizeOfArray(aOld)) "every value of both keys read"
+
+            Get MoveOldUserSettings of oSettings to iMoved
+            Send AssertIAreEqual 4 iMoved "the user's four moved"
+            Send AssertIAreEqual 2 (UserSettingNumber(oSettings, "FTTheme", 0)) "the theme"
+            Send AssertSAreEqual "Codex CLI" (UserSettingText(oSettings, "FillInTool", "")) "the AI tool"
+            Send AssertSAreEqual "C:\WS\App.sws" (UserSettingText(oSettings, "Workspace", "")) "the workspace used last"
+            Send AssertIAreEqual 32 (UserSettingNumber(oSettings, "BuildSeconds C:\WS\AppSrc\UnitTests.src", 0)) "a time"
+            Send AssertIAreEqual -5 (UserSettingNumber(oSettings, "KeepTests C:\WS\App.sws", -5)) "a workspace's choice not among them"
+
+            Get _WorkspaceFile to sWsFile
+            Get MoveOldWorkspaceSettings of oSettings sWsFile "C:\WS\App.sws" to iMoved
+            Send AssertIAreEqual 3 iMoved "the workspace's three moved"
+            Send AssertIAreEqual 1 (SettingNumber(oSettings, sWsFile, CS_BuilderKeepTestsSetting, 0)) "KeepTests: 1.2's 1"
+            Send AssertIAreEqual 1 (SettingNumber(oSettings, sWsFile, CS_BuilderMoveTestsSetting, 0)) "MoveTests"
+            Send AssertSAreEqual "Group: database" (SettingText(oSettings, sWsFile, CS_BuilderAlsoRunSetting, "")) "AlsoRun, as it was saved"
+            Send AssertIAreEqual -9 (SettingNumber(oSettings, sWsFile, CS_BuilderTopSetting, -9)) "none saved: not there"
+
+            // once: a file there is not moved into again
+            Send _WriteOldSetting "1.3" "MoveTests C:\WS\App.sws" "2" True
+            Get MoveOldWorkspaceSettings of oSettings sWsFile "C:\WS\App.sws" to iMoved
+            Send AssertIAreEqual 0 iMoved "the workspace's file is there: nothing moved"
+            Send AssertIAreEqual 1 (SettingNumber(oSettings, sWsFile, CS_BuilderMoveTestsSetting, 0)) "its MoveTests as it was"
+            Get MoveOldUserSettings of oSettings to iMoved
+            Send AssertIAreEqual 0 iMoved "the user's file is there: nothing moved"
+
+            Move (_SettingsRoot(Self) + "Other\DFUnitTests\" + CS_BuilderSettingsFile) to sOtherFile
+            Get MoveOldWorkspaceSettings of oSettings sOtherFile "C:\None\None.sws" to iMoved
+            Send AssertIAreEqual 0 iMoved "a workspace with no choices saved"
+            Send AssertFalse (vFilePathExists(sOtherFile)) "gets no file"
+        End_Procedure
+
+        // No key for the settings up to 1.3.0 - a new user: nothing to move, and no file
+        {Published = True}
+        Procedure TestSettings_MoveWithoutOldKey
+            tBuilderOldSetting[] aOld
+            Integer iMoved
+            Set psOldSettingsKey of oSettings to (_OldKey(Self))
+            Set psUserFile       of oSettings to (_SettingsRoot(Self) + "User\" + CS_BuilderUserSettingsFile)
+            Get OldRegistrySettings of oSettings to aOld
+            Send AssertIAreEqual 0 (SizeOfArray(aOld)) "nothing read"
+            Get MoveOldUserSettings of oSettings to iMoved
+            Send AssertIAreEqual 0 iMoved "nothing moved"
+            Send AssertFalse (vFilePathExists(psUserFile(oSettings))) "no file"
+        End_Procedure
+
+    End_Object

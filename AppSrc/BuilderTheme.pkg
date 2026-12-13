@@ -4,9 +4,9 @@
 // $Author     : Nils Svedmyr, RDC Tools International
 // Created     : 2026-12-06 (a copy of HolidaysFuncLibDemo's DemoTheme.pkg)
 //
-// Description : DFUnitTestBuilder's theme - Light, Dark or Follow Windows - with RDCFlexTron. The choice is saved where
-//               RDCFlexTron's cFTApplication saves it (CS_FTThemeSection / CS_FTTheme, under the program's own
-//               registry key), read once as the program starts, and a new choice restarts the program. The FlexTron
+// Description : DFUnitTestBuilder's theme - Light, Dark or Follow Windows - with RDCFlexTron. The choice is saved in the
+//               user's settings file (cBuilderSettings), as CS_FTTheme - the name RDCFlexTron's cFTApplication gives
+//               it in the registry - read once as the program starts, and a new choice restarts the program. The FlexTron
 //               pages follow giFTThemeMode by themselves; this package gives the native parts the same colours:
 //               the title bar, the views and their controls, and the CodeJock grids.
 //
@@ -15,7 +15,8 @@
 //****************************************************************************
 Use Windows.pkg
 Use cRegistry.pkg
-Use FTConstants.h.pkg               // giFTThemeMode, CI_FTTheme*, CS_FTThemeSection, CS_FTTheme
+Use FTConstants.h.pkg               // giFTThemeMode, CI_FTTheme*, CS_FTTheme
+Use cBuilderSettings.pkg            // the user's settings file - oBuilderSettings, made in DFUnitTestBuilder.src
 Use FTThemeColors.pkg               // FTThemeLateObjects, FTColorPanel, FTCJTheme, FTCJGridTheme, FTThemeInk
 Use FTThemeIcons.pkg                // FTSeedThemeIcons - the dark toolbar and menu icons
 Use cCJGridControl.pkg              // xtpBorderNone
@@ -44,14 +45,14 @@ End_Function
 // CI_FTThemeSystem (Follow Windows). A value out of range reads as Light.
 Function BuilderThemeChoice Global Returns Integer
     Integer iMode
-    Get ReadInteger of ghoApplication CS_FTThemeSection CS_FTTheme CI_FTThemeDark to iMode
+    Get UserSettingNumber of oBuilderSettings CS_FTTheme CI_FTThemeDark to iMode
     If ((iMode < CI_FTThemeDark) or (iMode > CI_FTThemeSystem)) ;
         Move CI_FTThemeLight to iMode
     Function_Return iMode
 End_Function
 
-/* THE THEME, read once as the program starts - after the application object, which knows the registry key and
-   opens the workspace, and before the windows are built, as the command bars, the views and the FlexTron pages
+/* THE THEME, read once as the program starts - after the settings object, which knows the user's settings file,
+   and before the windows are built, as the command bars, the views and the FlexTron pages
    take the theme as they are made. Follow Windows is settled here, from Windows' own setting, so that the native
    windows and the web pages agree. Then the dark icon folders go in front of the bitmap path (FTSeedThemeIcons):
    the menus and toolbars load their icons as they are built. */
@@ -100,7 +101,7 @@ Procedure BuilderSwitchTheme Global Integer iMode
     String sExe
     If (iMode = BuilderThemeChoice()) ;
         Procedure_Return
-    Send WriteInteger of ghoApplication CS_FTThemeSection CS_FTTheme iMode
+    Send SaveUserSettingNumber of oBuilderSettings CS_FTTheme iMode
     Send FTInfoBox (BuilderThemeName(iMode) + " is saved. The program restarts when you close this message.") "Theme"
     Get GetApplicationFileName of ghoApplication to sExe
     Move ('"' + sExe + '"') to sExe

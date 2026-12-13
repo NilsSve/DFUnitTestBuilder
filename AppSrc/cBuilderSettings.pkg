@@ -1,0 +1,468 @@
+﻿//****************************************************************************
+// $Module type: Package
+// $Module name: cBuilderSettings.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-13
+//
+// Description : Where DFUnitTestBuilder keeps its settings: in two JSON files, not in the registry.
+//               - A workspace's own choices - whether its tests are kept in DFUnitTests, whether its existing tests
+//                 moved there, the test groups run too, the stubs to write - in the workspace, in
+//                 DFUnitTests\DFUnitTestBuilder.json. They go with the workspace, into git too.
+//               - The user's own - the workspace used last, the AI tool, the theme, how long the last runs took - in
+//                 %APPDATA%\RDC Tools International\DFUnit Test Builder\Settings.json.
+//               Up to 1.3.0 they were in the registry, under a key of the program's version (cRDCApplication:
+//               Major.Minor), so each new version started without them: in 1.3.0 a workspace worked on to the end
+//               showed as never worked on (2026-12-13). They move once: a settings file that is not there yet takes
+//               each setting from the version key written to last that has it.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use VDFBase.pkg
+Use cJsonObject.pkg
+Use cRegistry.pkg               // cRegistry, RegQueryInfoKeyW, tWinFileTime
+Use vWin32fh.pkg                // vFolderFormat, vFilePathExists
+Use RefactorFileIO.pkg          // rfDirectoryCreateEx - DFSourceReader
+Use cEncodingHelpers.pkg        // rfFileSize, rfFileHasBOM, rfStringToUtf8Bytes, rfUtf8BytesToString - DFSourceReader
+
+Define CS_BuilderSettingsFile     for "DFUnitTestBuilder.json"     // a workspace's, in its DFUnitTests folder
+Define CS_BuilderUserSettingsFile for "Settings.json"              // the user's, in %APPDATA%\<company>\<product>
+
+// A workspace's choices: the names in its settings file
+Define CS_BuilderKeepTestsSetting for "KeepTests"      // 0 ask, 1 kept with the tests, 2 copied by hand
+Define CS_BuilderMoveTestsSetting for "MoveTests"      // 0 not asked yet, 1 moved, 2 not wanted
+Define CS_BuilderAlsoRunSetting   for "AlsoRun"        // the box under '4. Run tests'
+Define CS_BuilderTopSetting       for "StubsToWrite"   // the choice under button 2: the number, -1 = All
+
+// A setting as the registry had it, up to 1.3.0
+Struct tBuilderOldSetting
+    String sName
+    String sValue
+    Boolean bNumber     // a number (REG_DWORD), else text
+    String sWritten     // when its version's key was written to last, as text that sorts by time (KeyWrittenStamp)
+End_Struct
+
+Class cBuilderSettings is a cObject
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // The user's settings file; "" = none: a setting reads as its default, and is not saved
+        Property String psUserFile ""
+        // The key of the settings up to 1.3.0, under HKEY_CURRENT_USER: one subkey per version; "" = none
+        Property String psOldSettingsKey ""
+    End_Procedure
+
+    // The program's own settings: the user's file is %APPDATA%\<sCompany>\<sProduct>\Settings.json, the settings up to
+    // 1.3 are under Software\<sCompany>\<sProduct> - and those of the user move into the file, the first time
+    // (MoveOldUserSettings). Sent once, as the program starts.
+    Procedure UseProgramSettings String sCompany String sProduct
+        String sAppData
+        Integer iMoved
+        Get_Environment "APPDATA" to sAppData
+        Move (Trim(sAppData)) to sAppData
+        If (sAppData <> "") Begin
+            Set psUserFile to (vFolderFormat(sAppData) + sCompany + "\" + sProduct + "\" + CS_BuilderUserSettingsFile)
+        End
+        Set psOldSettingsKey to ("Software\" + sCompany + "\" + sProduct)
+        Get MoveOldUserSettings to iMoved
+    End_Procedure
+
+    // ---- the files ----------------------------------------------------------------------------------------------
+
+    // The text of the UTF-8 file sFile, a BOM left out; "" when there is none or it cannot be read.
+    { Visibility=Private }
+    Function ReadUtf8Text String sFile Returns String
+        UChar[] ucData ucBody
+        Integer iCh iSize iItem
+        Boolean bBom
+
+        Move (rfFileSize(sFile)) to iSize
+        If (iSize <= 0) Begin
+            Function_Return ""
+        End
+        Move (rfFileHasBOM(sFile)) to bBom
+        Move (Seq_New_Channel()) to iCh
+        If (iCh < 0) Begin
+            Function_Return ""
+        End
+        Direct_Input channel iCh ("binary:" + sFile)
+        If (SeqEof) Begin
+            Send Seq_Release_Channel iCh
+            Function_Return ""
+        End
+        Read_Block channel iCh ucData iSize
+        Close_Input channel iCh
+        Send Seq_Release_Channel iCh
+        If (bBom = False) Begin
+            Function_Return (rfUtf8BytesToString(ucData))
+        End
+        For iItem from 3 to (SizeOfArray(ucData) - 1)
+            Move ucData[iItem] to ucBody[iItem - 3]
+        Loop
+        Function_Return (rfUtf8BytesToString(ucBody))
+    End_Function
+
+    // sText into the file sFile as UTF-8 without a BOM, its folder made when it is not there. False when it could
+    // not be written.
+    { Visibility=Private }
+    Function WriteUtf8Text String sFile String sText Returns Boolean
+        UChar[] ucData
+        Integer iCh
+        Boolean bFolder
+
+        Move (rfDirectoryCreateEx(sFile, True)) to bFolder
+        If (bFolder = False) Begin
+            Function_Return False
+        End
+        Move (rfStringToUtf8Bytes(sText)) to ucData
+        Move (Seq_New_Channel()) to iCh
+        If (iCh < 0) Begin
+            Function_Return False
+        End
+        Direct_Output channel iCh ("binary:" + sFile)
+        If (SeqEof) Begin
+            Send Seq_Release_Channel iCh
+            Function_Return False
+        End
+        Write channel iCh ucData
+        Close_Output channel iCh
+        Send Seq_Release_Channel iCh
+        Function_Return (vFilePathExists(sFile))
+    End_Function
+
+    // The settings file sFile as a JSON object, for the caller to destroy: an empty one when the file is not there,
+    // or is not a JSON object - a broken file reads as no settings.
+    { Visibility=Private }
+    Function ReadSettingsJson String sFile Returns Handle
+        Handle hoJson
+        String sText
+        Boolean bOk
+
+        Get Create (RefClass(cJsonObject)) to hoJson
+        Move False to bOk
+        If (sFile <> "") Begin
+            If (vFilePathExists(sFile)) Begin
+                Get ReadUtf8Text sFile to sText
+                If (Trim(sText) <> "") Begin
+                    Get ParseString of hoJson sText to bOk
+                    If (bOk) Begin
+                        Move (JsonType(hoJson) = jsonTypeObject) to bOk
+                    End
+                End
+            End
+        End
+        If (bOk = False) Begin
+            Send InitializeJsonType of hoJson jsonTypeObject
+        End
+        Function_Return hoJson
+    End_Function
+
+    // The JSON object hoJson into the settings file sFile, a member a line, ending in a line break as a text file a
+    // git diff reads does. False when it could not be written.
+    { Visibility=Private }
+    Function WriteSettingsJson String sFile Handle hoJson Returns Boolean
+        String sText
+        Boolean bOk
+        Set peWhitespace of hoJson to jpWhitespace_Pretty
+        Get Stringify of hoJson to sText
+        Get WriteUtf8Text sFile (sText + Character(10)) to bOk
+        Function_Return bOk
+    End_Function
+
+    // ---- reading and saving -------------------------------------------------------------------------------------
+
+    // The number saved as sName in the settings file sFile; iDefault when there is no such file, no such setting
+    // in it, or it is not a whole number.
+    Function SettingNumber String sFile String sName Integer iDefault Returns Integer
+        Handle hoJson
+        Integer iValue
+        Boolean bHas
+
+        If (sFile = "" or sName = "") Begin
+            Function_Return iDefault
+        End
+        Move iDefault to iValue
+        Get ReadSettingsJson sFile to hoJson
+        Get HasMember of hoJson sName to bHas
+        If (bHas) Begin
+            If (MemberJsonType(hoJson, sName) = jsonTypeInteger) Begin
+                Get MemberValue of hoJson sName to iValue
+            End
+        End
+        Send Destroy of hoJson
+        Function_Return iValue
+    End_Function
+
+    // The text saved as sName in the settings file sFile; sDefault when there is no such file, no such setting in
+    // it, or it is not text.
+    Function SettingText String sFile String sName String sDefault Returns String
+        Handle hoJson
+        String sValue
+        Boolean bHas
+
+        If (sFile = "" or sName = "") Begin
+            Function_Return sDefault
+        End
+        Move sDefault to sValue
+        Get ReadSettingsJson sFile to hoJson
+        Get HasMember of hoJson sName to bHas
+        If (bHas) Begin
+            If (MemberJsonType(hoJson, sName) = jsonTypeString) Begin
+                Get MemberValue of hoJson sName to sValue
+            End
+        End
+        Send Destroy of hoJson
+        Function_Return sValue
+    End_Function
+
+    // sValue saved as sName, of the JSON type eType, in the settings file sFile; the other settings in it stay.
+    // Nothing is written when sFile is "", when the file has that value already, or when there is no file yet and
+    // the value is 0 or blank - what a setting that is not there reads as: a combo box filled in after an analysis
+    // saves its choice too, and that must not make a settings file in every workspace analysed.
+    { Visibility=Private }
+    Procedure StoreSetting String sFile String sName Integer eType String sValue
+        Handle hoJson
+        Boolean bHas bNothingNew bOk
+        If (sFile = "" or sName = "") Begin
+            Procedure_Return
+        End
+        Get ReadSettingsJson sFile to hoJson
+        Move False to bNothingNew
+        Get HasMember of hoJson sName to bHas
+        If (bHas) Begin
+            If (MemberJsonType(hoJson, sName) = eType) Begin
+                Move (MemberValue(hoJson, sName) = sValue) to bNothingNew
+            End
+        End
+        Else If (vFilePathExists(sFile) = 0) Begin
+            Move (sValue = "" or (eType = jsonTypeInteger and sValue = "0")) to bNothingNew
+        End
+        If (bNothingNew = False) Begin
+            Send SetMemberValue of hoJson sName eType sValue
+            Get WriteSettingsJson sFile hoJson to bOk
+        End
+        Send Destroy of hoJson
+    End_Procedure
+
+    Procedure SaveSettingNumber String sFile String sName Integer iValue
+        Send StoreSetting sFile sName jsonTypeInteger (String(iValue))
+    End_Procedure
+
+    Procedure SaveSettingText String sFile String sName String sValue
+        Send StoreSetting sFile sName jsonTypeString sValue
+    End_Procedure
+
+    // The user's own settings: the same, in the user's settings file (psUserFile)
+    Function UserSettingNumber String sName Integer iDefault Returns Integer
+        Function_Return (SettingNumber(Self, psUserFile(Self), sName, iDefault))
+    End_Function
+
+    Function UserSettingText String sName String sDefault Returns String
+        Function_Return (SettingText(Self, psUserFile(Self), sName, sDefault))
+    End_Function
+
+    Procedure SaveUserSettingNumber String sName Integer iValue
+        Send SaveSettingNumber (psUserFile(Self)) sName iValue
+    End_Procedure
+
+    Procedure SaveUserSettingText String sName String sValue
+        Send SaveSettingText (psUserFile(Self)) sName sValue
+    End_Procedure
+
+    // ---- the settings up to 1.3.0, in the registry ----------------------------------------------------------------
+
+    // The names of a workspace's own choices. Up to 1.3.0 each was saved as "<name> <the workspace's .sws file>".
+    Function WorkspaceSettingNames Returns String[]
+        String[] asNames
+        Move CS_BuilderKeepTestsSetting to asNames[0]
+        Move CS_BuilderMoveTestsSetting to asNames[1]
+        Move CS_BuilderAlsoRunSetting   to asNames[2]
+        Move CS_BuilderTopSetting       to asNames[3]
+        Function_Return asNames
+    End_Function
+
+    // Whether sValue was a choice made: a number other than 0 - 0 is "not chosen" for every number the builder
+    // saved - or text that is not blank. Pure.
+    Function IsRealOldValue String sValue Boolean bNumber Returns Boolean
+        If (bNumber) Begin
+            Function_Return (Integer(sValue) <> 0)
+        End
+        Function_Return (Trim(sValue) <> "")
+    End_Function
+
+    // The setting sName among aOld (OldRegistrySettings): the index of the one from the version key written to last
+    // that has a choice made (IsRealOldValue) - a later version's 0 or blank does not hide an earlier one's choice,
+    // which is what went missing. -1 when none has. A name compares without case, as the registry compares it. Pure.
+    Function NewestOldSetting tBuilderOldSetting[] aOld String sName Returns Integer
+        Integer iItem iBest
+        Move -1 to iBest
+        For iItem from 0 to (SizeOfArray(aOld) - 1)
+            If (Lowercase(aOld[iItem].sName) = Lowercase(sName) and IsRealOldValue(Self, aOld[iItem].sValue, aOld[iItem].bNumber)) Begin
+                If (iBest = -1) Begin
+                    Move iItem to iBest
+                End
+                Else If (aOld[iItem].sWritten > aOld[iBest].sWritten) Begin
+                    Move iItem to iBest
+                End
+            End
+        Loop
+        Function_Return iBest
+    End_Function
+
+    // When the open registry key hKey was written to last, as text that sorts by time: the two halves of its
+    // FILETIME, ten digits each. "" when Windows does not say.
+    { Visibility=Private }
+    Function KeyWrittenStamp Handle hKey Returns String
+        tWinFileTime Written
+        Integer iError
+        Move (RegQueryInfoKeyW(hKey, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, AddressOf(Written))) to iError
+        If (iError <> 0) Begin
+            Function_Return ""
+        End
+        Function_Return (Right(("0000000000" + String(Written.dwHighDateTime)), 10) + Right(("0000000000" + String(Written.dwLowDateTime)), 10))
+    End_Function
+
+    // Every setting saved up to 1.3.0: the values in the Settings key under each version's key of psOldSettingsKey
+    // (HKEY_CURRENT_USER), each with when its key was written to last. Only read. Empty when there is no such key.
+    Function OldRegistrySettings Returns tBuilderOldSetting[]
+        tBuilderOldSetting[] aOld
+        String[] asVersions
+        String sWritten sName
+        Handle hoRegistry hoNames
+        Integer iVersion iName iCount iType iNew
+        Boolean bOpen
+
+        If (psOldSettingsKey(Self) = "") Begin
+            Function_Return aOld
+        End
+        Get Create (RefClass(cRegistry)) to hoRegistry
+        Set phRootKey      of hoRegistry to HKEY_CURRENT_USER
+        Set pfAccessRights of hoRegistry to KEY_READ
+        Get OpenKey of hoRegistry (psOldSettingsKey(Self)) to bOpen
+        If (bOpen) Begin
+            Get Subkeys of hoRegistry to asVersions
+            Send CloseKey of hoRegistry
+        End
+        Get Create (RefClass(Array)) to hoNames
+        For iVersion from 0 to (SizeOfArray(asVersions) - 1)
+            Get OpenKey of hoRegistry (psOldSettingsKey(Self) + "\" + asVersions[iVersion] + "\Settings") to bOpen
+            If (bOpen) Begin
+                Get KeyWrittenStamp (phCurrentKey(hoRegistry)) to sWritten
+                Send Delete_Data of hoNames
+                Get GetValues of hoRegistry hoNames to iCount
+                For iName from 0 to (Item_Count(hoNames) - 1)
+                    Get Value of hoNames iName to sName
+                    Get ValueType of hoRegistry sName to iType
+                    If (iType = rdDword or iType = rdString) Begin
+                        Move (SizeOfArray(aOld)) to iNew
+                        Move sName to aOld[iNew].sName
+                        Move (iType = rdDword) to aOld[iNew].bNumber
+                        Move sWritten to aOld[iNew].sWritten
+                        If (iType = rdDword) Begin
+                            Move (String(ReadInteger(hoRegistry, sName))) to aOld[iNew].sValue
+                        End
+                        Else Begin
+                            Move (ReadString(hoRegistry, sName)) to aOld[iNew].sValue
+                        End
+                    End
+                Loop
+                Send CloseKey of hoRegistry
+            End
+        Loop
+        Send Destroy of hoNames
+        Send Destroy of hoRegistry
+        Function_Return aOld
+    End_Function
+
+    // Whether sName is one of a workspace's own choices as the registry named it: "<name> <.sws file>"
+    // (WorkspaceSettingNames). Pure.
+    { Visibility=Private }
+    Function IsOldWorkspaceName String sName Returns Boolean
+        String[] asNames
+        Integer iItem
+        Get WorkspaceSettingNames to asNames
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            If (Lowercase(Left(sName, (Length(asNames[iItem]) + 1))) = Lowercase(asNames[iItem] + " ")) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The user's settings up to 1.3.0 into the user's settings file (psUserFile), the first time - when there is no
+    // such file yet: every setting any version's key has (OldRegistrySettings), each from the key written to last
+    // that has it (NewestOldSetting), but a workspace's own choices, which go into the workspace's file
+    // (MoveOldWorkspaceSettings). The file is written only when one is found. Returns how many moved.
+    Function MoveOldUserSettings Returns Integer
+        tBuilderOldSetting[] aOld
+        String[] asDone
+        String sFile sName
+        Handle hoJson
+        Integer iItem iFound iMoved
+        Boolean bOk
+
+        Get psUserFile to sFile
+        If (sFile = "") Begin
+            Function_Return 0
+        End
+        If (vFilePathExists(sFile)) Begin
+            Function_Return 0
+        End
+        Get OldRegistrySettings to aOld
+        Get Create (RefClass(cJsonObject)) to hoJson
+        Send InitializeJsonType of hoJson jsonTypeObject
+        Move 0 to iMoved
+        For iItem from 0 to (SizeOfArray(aOld) - 1)
+            Move aOld[iItem].sName to sName
+            If (IsOldWorkspaceName(Self, sName) = False and SearchArray(Lowercase(sName), asDone) = -1) Begin
+                Move (Lowercase(sName)) to asDone[SizeOfArray(asDone)]
+                Get NewestOldSetting aOld sName to iFound
+                If (iFound <> -1) Begin
+                    Send SetMemberValue of hoJson aOld[iFound].sName (If(aOld[iFound].bNumber, jsonTypeInteger, jsonTypeString)) aOld[iFound].sValue
+                    Increment iMoved
+                End
+            End
+        Loop
+        If (iMoved > 0) Begin
+            Get WriteSettingsJson sFile hoJson to bOk
+        End
+        Send Destroy of hoJson
+        Function_Return iMoved
+    End_Function
+
+    // A workspace's choices up to 1.3.0 into its settings file sFile, the first time - when there is no such file yet:
+    // each of WorkspaceSettingNames, saved as "<name> <sSwsFile>" in any version's key, from the key written to last
+    // that has it (NewestOldSetting). The file is written only when one is found. Returns how many moved.
+    Function MoveOldWorkspaceSettings String sFile String sSwsFile Returns Integer
+        tBuilderOldSetting[] aOld
+        String[] asNames
+        Handle hoJson
+        Integer iItem iFound iMoved
+        Boolean bOk
+
+        If (sFile = "" or sSwsFile = "") Begin
+            Function_Return 0
+        End
+        If (vFilePathExists(sFile)) Begin
+            Function_Return 0
+        End
+        Get OldRegistrySettings to aOld
+        Get WorkspaceSettingNames to asNames
+        Get Create (RefClass(cJsonObject)) to hoJson
+        Send InitializeJsonType of hoJson jsonTypeObject
+        Move 0 to iMoved
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            Get NewestOldSetting aOld (asNames[iItem] + " " + sSwsFile) to iFound
+            If (iFound <> -1) Begin
+                Send SetMemberValue of hoJson asNames[iItem] (If(aOld[iFound].bNumber, jsonTypeInteger, jsonTypeString)) aOld[iFound].sValue
+                Increment iMoved
+            End
+        Loop
+        If (iMoved > 0) Begin
+            Get WriteSettingsJson sFile hoJson to bOk
+        End
+        Send Destroy of hoJson
+        Function_Return iMoved
+    End_Function
+
+End_Class

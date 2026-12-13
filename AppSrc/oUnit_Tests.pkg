@@ -21,5 +21,6 @@ Object oWorkspace_Tests is a cTestFixture
     // *** Test files below - one Use line per subject: ***
     Use oTestCoverage-Tests.pkg
     Use oTestBuilder-Tests.pkg
+    Use oBuilderSettings-Tests.pkg
 
 End_Object

@@ -21,9 +21,9 @@ Use cTextEdit.pkg
 Use cvFileDialogs.pkg               // vSelect_File (vWin32fh)
 Use BuilderTheme.pkg                // BuilderDarkView, FTInfoBox
 Use cTestBuilder.pkg
+Use cBuilderSettings.pkg            // the settings files - oBuilderSettings is made in DFUnitTestBuilder.src
 Use Windows.pkg
 
-Define CS_BuilderSettings  for "Settings"
 Define CS_BuilderWorkspace for "Workspace"
 
 Activate_View Activate_oTestBuilder for oTestBuilder
@@ -128,8 +128,8 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         tBuilderTestFailure[] aNoBugs
         String[] asNone
-        String sSws
-        Integer iSeconds
+        String sSws sSettings
+        Integer iSeconds iMoved
         DateTime dtStart
 
         Get Value of oWorkspace_fm to sSws
@@ -139,7 +139,7 @@ Object oTestBuilder is a cRDCView
             Function_Return False
         End
         // The run panel shows the files read, and how long it took the last time (saved per workspace)
-        Get ReadInteger of ghoApplication CS_BuilderSettings ("AnalyzeSeconds " + sSws) 0 to iSeconds
+        Get UserSettingNumber of oBuilderSettings ("AnalyzeSeconds " + sSws) 0 to iSeconds
         Send ShowRunStep of oBuilderRunPanel "Analyze" ("Analyzing " + Right(sSws, (Length(sSws) - RightPos("\", sSws))) + "...") ;
             (If((iSeconds > 0), ("The last time it took " + String(iSeconds) + " s"), ""))
         Set phoRunPanel of oBuilder to oBuilderRunPanel
@@ -148,7 +148,7 @@ Object oTestBuilder is a cRDCView
         Get ReadWorkspace of oBuilder sSws to WS
         Get Analyze of oBuilder WS to Analysis
         If (WS.sError = "") Begin
-            Send WriteInteger of ghoApplication CS_BuilderSettings ("AnalyzeSeconds " + sSws) (SpanTotalSeconds(CurrentDateTime() - dtStart))
+            Send SaveUserSettingNumber of oBuilderSettings ("AnalyzeSeconds " + sSws) (SpanTotalSeconds(CurrentDateTime() - dtStart))
         End
         Set phoRunPanel of oBuilder to 0
         Send Cursor_Ready of Cursor_Control
@@ -162,6 +162,11 @@ Object oTestBuilder is a cRDCView
         End
         Set pResult to Analysis
         Set psAnalyzed to sSws
+        // Up to 1.3.0 the workspace's choices were in the registry: they move into its settings file, the first time
+        If (WS.sError = "") Begin
+            Get WorkspaceSettingsFile to sSettings
+            Get MoveOldWorkspaceSettings of oBuilderSettings sSettings Analysis.WS.sSwsFile to iMoved
+        End
         // Run tests needs a test program to compile: Set up test program writes one
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
@@ -191,7 +196,7 @@ Object oTestBuilder is a cRDCView
         If (WS.sError <> "") Begin
             Function_Return False
         End
-        Send WriteString of ghoApplication CS_BuilderSettings CS_BuilderWorkspace sSws
+        Send SaveUserSettingText of oBuilderSettings CS_BuilderWorkspace sSws
         Function_Return True
     End_Function
 
@@ -293,8 +298,8 @@ Object oTestBuilder is a cRDCView
         String sResults
         Boolean bOk
 
-        Set piExpectedBuildSeconds of oBuilder to (ReadInteger(ghoApplication, CS_BuilderSettings, ("BuildSeconds " + sProgram), 0))
-        Set piExpectedTestSeconds  of oBuilder to (ReadInteger(ghoApplication, CS_BuilderSettings, ("TestSeconds " + sProgram), 0))
+        Set piExpectedBuildSeconds of oBuilder to (UserSettingNumber(oBuilderSettings, ("BuildSeconds " + sProgram), 0))
+        Set piExpectedTestSeconds  of oBuilder to (UserSettingNumber(oBuilderSettings, ("TestSeconds " + sProgram), 0))
         Set phoRunPanel of oBuilder to oBuilderRunPanel
         Send ShowRunStep of oBuilderRunPanel sStep ("Compiling the test program, " + TestProgramExe(oBuilder, sProgram) + " (df-cli)...") ""
         Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
@@ -320,15 +325,14 @@ Object oTestBuilder is a cRDCView
     Function MoveExistingTests tBuilderResult Analysis String sProgram String sRoot String[] ByRef asLog Returns Boolean
         tBuilderTestFailure[] aBefore aAfter
         String[] asFiles asFrom asTo asBroken asNone
-        String sCRLF sKey sList sKept
+        String sCRLF sList sKept
         Integer iSaved iAnswer iItem iTestsBefore iTestsAfter iMoved iBack
         Boolean bOk
 
         If (sProgram = "" or sRoot = "") Begin
             Function_Return False
         End
-        Move ("MoveTests " + Analysis.WS.sSwsFile) to sKey
-        Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
+        Get WorkspaceNumber CS_BuilderMoveTestsSetting 0 to iSaved
         If (iSaved <> 0) Begin
             Function_Return False
         End
@@ -352,7 +356,7 @@ Object oTestBuilder is a cRDCView
             "To check, the tests run before the move and after it. If the test program no longer compiles, you are asked to move every file back; a file whose tests passed before and fail after is offered to go back on its own." + sCRLF + sCRLF + ;
             "In a git repository, git shows each move as a rename once both sides are committed. Asked once for this workspace.") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
         If (iAnswer <> MBR_Yes) Begin
-            Send WriteInteger of ghoApplication CS_BuilderSettings sKey 2
+            Send SaveWorkspaceNumber CS_BuilderMoveTestsSetting 2
             Function_Return False
         End
 
@@ -369,7 +373,7 @@ Object oTestBuilder is a cRDCView
             Send Cursor_Ready of Cursor_Control
             Function_Return False
         End
-        Send WriteInteger of ghoApplication CS_BuilderSettings sKey 1
+        Send SaveWorkspaceNumber CS_BuilderMoveTestsSetting 1
 
         // after: the same tests, from their new folder
         Get CompileAndRunTests Analysis sProgram "After the move" (&asLog) (&aAfter) (&iTestsAfter) to bOk
@@ -378,7 +382,7 @@ Object oTestBuilder is a cRDCView
             Get FTYesNoBox ("After the move the test program does not compile or run (the log says why). Move every test file back to where it was?") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
             If (iAnswer = MBR_Yes) Begin
                 Get MoveTestFilesBack of oBuilder asFrom asTo asNone (&asLog) to iBack
-                Send WriteInteger of ghoApplication CS_BuilderSettings sKey 0
+                Send SaveWorkspaceNumber CS_BuilderMoveTestsSetting 0
             End
             Function_Return True
         End
@@ -400,44 +404,38 @@ Object oTestBuilder is a cRDCView
         Function_Return True
     End_Function
 
-    // The settings key of the analysed workspace's answer to KeepTestsWanted; "" before an analysis.
-    Function KeepTestsKey Returns String
+    // The analysed workspace's settings file, where its choices are saved: DFUnitTests\DFUnitTestBuilder.json
+    // (cBuilderSettings). "" before an analysis.
+    Function WorkspaceSettingsFile Returns String
         tBuilderResult Analysis
         If (psAnalyzed(Self) = "") Begin
             Function_Return ""
         End
         Get pResult to Analysis
-        If (Analysis.WS.sSwsFile = "") Begin
+        If (Analysis.WS.sSwsFile = "" or Analysis.WS.sHome = "") Begin
             Function_Return ""
         End
-        Function_Return ("KeepTests " + Analysis.WS.sSwsFile)
+        Function_Return (StubFolder(oBuilder, Analysis.WS.sHome) + CS_BuilderSettingsFile)
     End_Function
 
-    // The settings key of the analysed workspace's choice under button 2; "" before an analysis.
-    Function TopKey Returns String
-        tBuilderResult Analysis
-        If (psAnalyzed(Self) = "") Begin
-            Function_Return ""
-        End
-        Get pResult to Analysis
-        If (Analysis.WS.sSwsFile = "") Begin
-            Function_Return ""
-        End
-        Function_Return ("StubsToWrite " + Analysis.WS.sSwsFile)
+    // The analysed workspace's choice sName (CS_BuilderKeepTestsSetting and the others), from its settings file
+    // (WorkspaceSettingsFile): iDefault before an analysis, or when none is saved.
+    Function WorkspaceNumber String sName Integer iDefault Returns Integer
+        Function_Return (SettingNumber(oBuilderSettings, WorkspaceSettingsFile(Self), sName, iDefault))
     End_Function
 
-    // The settings key of the analysed workspace's the box under '4. Run tests' choice; "" before an analysis.
-    Function AlsoRunKey Returns String
-        tBuilderResult Analysis
-        If (psAnalyzed(Self) = "") Begin
-            Function_Return ""
-        End
-        Get pResult to Analysis
-        If (Analysis.WS.sSwsFile = "") Begin
-            Function_Return ""
-        End
-        Function_Return ("AlsoRun " + Analysis.WS.sSwsFile)
+    Function WorkspaceText String sName String sDefault Returns String
+        Function_Return (SettingText(oBuilderSettings, WorkspaceSettingsFile(Self), sName, sDefault))
     End_Function
+
+    // A choice saved for the analysed workspace, in its settings file; nothing is saved before an analysis.
+    Procedure SaveWorkspaceNumber String sName Integer iValue
+        Send SaveSettingNumber of oBuilderSettings (WorkspaceSettingsFile(Self)) sName iValue
+    End_Procedure
+
+    Procedure SaveWorkspaceText String sName String sValue
+        Send SaveSettingText of oBuilderSettings (WorkspaceSettingsFile(Self)) sName sValue
+    End_Procedure
 
     // The groups the the box under '4. Run tests' choice sChoice stands for: none, one, or all of pasOnRequestGroups.
     Function AlsoRunGroups String sChoice Returns String[]
@@ -457,17 +455,13 @@ Object oTestBuilder is a cRDCView
     Procedure RefreshAlsoRun
         tBuilderResult Analysis
         String[] asGroups
-        String sKey sSaved sChoice
+        String sSaved sChoice
         Integer iItem iCount
 
         Get pResult to Analysis
         Get OnRequestTestGroups of oBuilder Analysis (ExistingTestProgram(oBuilder, Analysis)) to asGroups
         Set pasOnRequestGroups to asGroups
-        Get AlsoRunKey to sKey
-        Move "" to sSaved
-        If (sKey <> "") Begin
-            Get ReadString of ghoApplication CS_BuilderSettings sKey "" to sSaved
-        End
+        Get WorkspaceText CS_BuilderAlsoRunSetting "" to sSaved
         // A choice saved under the old names (until 2026-12-12)
         If (Left(sSaved, 7) = "Group: ") Begin
             Move (CS_BuilderAlsoRunGroup + Mid(sSaved, (Length(sSaved) - 7), 8)) to sSaved
@@ -492,13 +486,8 @@ Object oTestBuilder is a cRDCView
 
     // New stubs go shows the analysed workspace's saved answer.
     Procedure RefreshKeepTests
-        String sKey
         Integer iSaved
-        Get KeepTestsKey to sKey
-        Move 0 to iSaved
-        If (sKey <> "") Begin
-            Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
-        End
+        Get WorkspaceNumber CS_BuilderKeepTestsSetting 0 to iSaved
         Set Value of oKeepTests_cf to (If((iSaved = 1), CS_BuilderKeepYes, If((iSaved = 2), CS_BuilderKeepNo, CS_BuilderKeepAsk)))
     End_Procedure
 
@@ -507,11 +496,10 @@ Object oTestBuilder is a cRDCView
     // to the workspace file, and the root fixture sRoot gets a Use line for each test file. No: the stubs go to the
     // Stubs folder, replaced at each run, to be copied into the test program by hand.
     Function KeepTestsWanted tBuilderResult Analysis String sRoot Returns Boolean
-        String sCRLF sKey
+        String sCRLF
         Integer iSaved iAnswer
 
-        Get KeepTestsKey to sKey
-        Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
+        Get WorkspaceNumber CS_BuilderKeepTestsSetting 0 to iSaved
         If (iSaved <> 0) Begin
             Function_Return (iSaved = 1)
         End
@@ -520,7 +508,7 @@ Object oTestBuilder is a cRDCView
             "Yes: every test file goes there. New stubs are written to " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + " and stay - a new run never removes or replaces them. Once a stub file is filled in, Run tests moves it up, into the test file of the same name when there is one. Both folders are added to the workspace's source folders (" + Analysis.WS.sSwsFile + ", the old file kept beside it), and " + sRoot + " gets a Use line for each test file, so the test program runs them at once. You are asked next whether to move the tests the workspace has already." + sCRLF + sCRLF + ;
             "No: the stubs are written to " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + ", replaced at each run, and you copy the ones you want into the test program yourself." + sCRLF + sCRLF + ;
             "The answer is kept for this workspace: change it under New stubs go.") "Write test stubs" MB_DEFBUTTON1 to iAnswer
-        Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((iAnswer = MBR_Yes), 1, 2))
+        Send SaveWorkspaceNumber CS_BuilderKeepTestsSetting (If((iAnswer = MBR_Yes), 1, 2))
         Send RefreshKeepTests
         Function_Return (iAnswer = MBR_Yes)
     End_Function
@@ -696,7 +684,7 @@ Object oTestBuilder is a cRDCView
             Function_Return False
         End
         Set psFillInCommand to (Trim(sCommand))
-        Send WriteString of ghoApplication CS_BuilderSettings "FillInCommand" (Trim(sCommand))
+        Send SaveUserSettingText of oBuilderSettings "FillInCommand" (Trim(sCommand))
         Function_Return True
     End_Function
 
@@ -894,7 +882,7 @@ Object oTestBuilder is a cRDCView
         End
 
         // Kept tests: the stubs filled in since the last run move up to the other tests first
-        Move (KeepTestsKey(Self) <> "" and ReadInteger(ghoApplication, CS_BuilderSettings, KeepTestsKey(Self), 0) = 1) to bKept
+        Move (WorkspaceNumber(Self, CS_BuilderKeepTestsSetting, 0) = 1) to bKept
         If (bKept) Begin
             Get RootFixtureFile of oBuilder Analysis sProgram to sRoot
             If (sRoot <> "") Begin
@@ -908,8 +896,8 @@ Object oTestBuilder is a cRDCView
         // The run panel shows what runs and how long it has run, against the last time (saved per test program)
         Get LastRunTestCount of oBuilder Analysis sProgram to iTestsBefore
         Get TestProgramExe of oBuilder sProgram to sExe
-        Set piExpectedBuildSeconds of oBuilder to (ReadInteger(ghoApplication, CS_BuilderSettings, ("BuildSeconds " + sProgram), 0))
-        Set piExpectedTestSeconds  of oBuilder to (ReadInteger(ghoApplication, CS_BuilderSettings, ("TestSeconds " + sProgram), 0))
+        Set piExpectedBuildSeconds of oBuilder to (UserSettingNumber(oBuilderSettings, ("BuildSeconds " + sProgram), 0))
+        Set piExpectedTestSeconds  of oBuilder to (UserSettingNumber(oBuilderSettings, ("TestSeconds " + sProgram), 0))
         Set phoRunPanel of oBuilder to oBuilderRunPanel
         Send ShowRunStep of oBuilderRunPanel "Run tests" ("Compiling the test program, " + sExe + " (df-cli)...") ""
         Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
@@ -942,12 +930,12 @@ Object oTestBuilder is a cRDCView
             End
         End
         If (bOk) Begin
-            Send WriteInteger of ghoApplication CS_BuilderSettings ("BuildSeconds " + sProgram) (piBuildSeconds(oBuilder))
+            Send SaveUserSettingNumber of oBuilderSettings ("BuildSeconds " + sProgram) (piBuildSeconds(oBuilder))
             Send ShowRunStep of oBuilderRunPanel "Run tests" ("Running the tests of " + sExe + "...") ;
                 (If((iTestsBefore > 0), (String(iTestsBefore) + " tests at the last run"), ""))
             Get RunTestProgram of oBuilder Analysis sProgram (&asLog) to sResults
             If (sResults <> "") Begin
-                Send WriteInteger of ghoApplication CS_BuilderSettings ("TestSeconds " + sProgram) (piTestSeconds(oBuilder))
+                Send SaveUserSettingNumber of oBuilderSettings ("TestSeconds " + sProgram) (piTestSeconds(oBuilder))
             End
             If (sResults <> "") Begin
                 // Each failure with its file and line, and marked when it is a known bug
@@ -1109,7 +1097,7 @@ Object oTestBuilder is a cRDCView
         Get RootFixtureFile of oBuilder Analysis sProgram to sRoot
         Move 2 to iSaved
         If (sRoot <> "") Begin
-            Get ReadInteger of ghoApplication CS_BuilderSettings (KeepTestsKey(Self)) 0 to iSaved
+            Get WorkspaceNumber CS_BuilderKeepTestsSetting 0 to iSaved
         End
         If (iSaved = 0) Begin
             Procedure_Return
@@ -1401,19 +1389,15 @@ Object oTestBuilder is a cRDCView
 
     // The choices under button 2 made again from the last analysis: only the numbers below the methods worth a
     // test it found, then "All N methods worth a test" - a workspace with 17 gets that one choice, as 20 or 100
-    // would give the same 17. The workspace's saved choice (TopKey: the number, -1 = All) is shown again; without
-    // one, the choice made stays when it is still there. A number no longer offered is All.
+    // would give the same 17. The workspace's saved choice (CS_BuilderTopSetting: the number, -1 = All) is shown
+    // again; without one, the choice made stays when it is still there. A number no longer offered is All.
     Procedure RefreshTopChoices
-        String sOld sChoice sKey
+        String sOld sChoice
         Integer iItem iCount iSaved iOld iPick
 
         Get Value of oTop_cf to sOld
         Get TopChoiceNumber sOld to iOld
-        Get TopKey to sKey
-        Move 0 to iSaved
-        If (sKey <> "") Begin
-            Get ReadInteger of ghoApplication CS_BuilderSettings sKey 0 to iSaved
-        End
+        Get WorkspaceNumber CS_BuilderTopSetting 0 to iSaved
         If (iSaved > 0) Begin
             Move iSaved to iOld
         End
@@ -1661,16 +1645,15 @@ Object oTestBuilder is a cRDCView
         End_Procedure
 
         // The report follows the choice, once there is one, and the choice is saved for the analysed workspace
-        // (TopKey): the number, -1 for All
+        // (CS_BuilderTopSetting): the number, -1 for All
         Procedure OnChange
-            String sKey sValue
+            String sValue
             If (psAnalyzed(oTestBuilder) = "" or pbFillingTop(oTestBuilder)) Begin
                 Procedure_Return
             End
-            Get TopKey of oTestBuilder to sKey
             Get Value to sValue
-            If (sKey <> "" and Trim(sValue) <> "") Begin
-                Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((Left(Trim(sValue), 3) = "All"), -1, Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1)))))
+            If (Trim(sValue) <> "") Begin
+                Send SaveWorkspaceNumber of oTestBuilder CS_BuilderTopSetting (If((Left(Trim(sValue), 3) = "All"), -1, Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1)))))
             End
             Send ShowReport
             Send RefreshNewStubs of oTestBuilder
@@ -1705,12 +1688,12 @@ Object oTestBuilder is a cRDCView
             String sSaved
             Forward Send End_Construct_Object
             Send Combo_Fill_List
-            Get ReadString of ghoApplication CS_BuilderSettings "FillInTool" CS_BuilderAIToolClaude to sSaved
+            Get UserSettingText of oBuilderSettings "FillInTool" CS_BuilderAIToolClaude to sSaved
             If (SearchArray(sSaved, AIToolNames(oBuilder)) = -1) Begin
                 Move CS_BuilderAIToolClaude to sSaved
             End
             Set psFillInTool of oTestBuilder to sSaved
-            Set psFillInCommand of oTestBuilder to (ReadString(ghoApplication, CS_BuilderSettings, "FillInCommand", ""))
+            Set psFillInCommand of oTestBuilder to (UserSettingText(oBuilderSettings, "FillInCommand", ""))
             Set pbFillingFillIn of oTestBuilder to True
             Set Value to sSaved
             Set pbFillingFillIn of oTestBuilder to False
@@ -1733,7 +1716,7 @@ Object oTestBuilder is a cRDCView
                 End
             End
             Set psFillInTool of oTestBuilder to sValue
-            Send WriteString of ghoApplication CS_BuilderSettings "FillInTool" sValue
+            Send SaveUserSettingText of oBuilderSettings "FillInTool" sValue
             Send UpdateSteps of oTestBuilder
         End_Procedure
     End_Object
@@ -1767,16 +1750,13 @@ Object oTestBuilder is a cRDCView
 
         // A choice is saved for the analysed workspace at once, and the builder runs those groups from now on
         Procedure OnChange
-            String sKey sValue
+            String sValue
             If (pbFillingAlsoRun(oTestBuilder)) Begin
                 Procedure_Return
             End
             Get Value to sValue
             Set pasAlsoRunGroups of oBuilder to (AlsoRunGroups(oTestBuilder, sValue))
-            Get AlsoRunKey of oTestBuilder to sKey
-            If (sKey <> "") Begin
-                Send WriteString of ghoApplication CS_BuilderSettings sKey sValue
-            End
+            Send SaveWorkspaceText of oTestBuilder CS_BuilderAlsoRunSetting sValue
         End_Procedure
     End_Object
 
@@ -1851,11 +1831,10 @@ Object oTestBuilder is a cRDCView
 
         // A choice is saved for the analysed workspace at once
         Procedure OnChange
-            String sKey sValue
-            Get KeepTestsKey of oTestBuilder to sKey
-            If (sKey <> "") Begin
+            String sValue
+            If (WorkspaceSettingsFile(oTestBuilder) <> "") Begin
                 Get Value to sValue
-                Send WriteInteger of ghoApplication CS_BuilderSettings sKey (If((sValue = CS_BuilderKeepYes), 1, If((sValue = CS_BuilderKeepNo), 2, 0)))
+                Send SaveWorkspaceNumber of oTestBuilder CS_BuilderKeepTestsSetting (If((sValue = CS_BuilderKeepYes), 1, If((sValue = CS_BuilderKeepNo), 2, 0)))
                 Send RefreshNoStubNames of oTestBuilder
                 Send RefreshTopChoices of oTestBuilder
                 Send RefreshNewStubs of oTestBuilder
@@ -1867,7 +1846,7 @@ Object oTestBuilder is a cRDCView
     Procedure End_Construct_Object
         String sSws
         Forward Send End_Construct_Object
-        Get ReadString of ghoApplication CS_BuilderSettings CS_BuilderWorkspace "" to sSws
+        Get UserSettingText of oBuilderSettings CS_BuilderWorkspace "" to sSws
         Set Value of oWorkspace_fm to sSws
         Set Value of oReport_edt to (HowItWorksText(Self))
         // Before the first analysis only the workspace and the four steps show
