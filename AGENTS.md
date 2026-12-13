@@ -139,8 +139,9 @@ and run it with `-c`. Never on someone's own workspace without asking.
 
 ## House rules
 
-- Source files (`.src`, `.pkg`, `.vw`, `.cfg`) keep **CRLF** line endings; `DFUnitTestBuilder.src` keeps its BOM.
-  Markdown files are LF.
+- Source files (`.src`, `.pkg`, `.vw`, `.cfg`) keep **CRLF** line endings. A source file the DataFlex 26 Studio has
+  saved starts with the UTF-8 byte order mark it writes: commit it with the mark (2026-12-13). A new source file
+  starts with the mark too. Markdown files are LF, without a mark.
 - Comments and every text a user sees: plain words, whole sentences.
 - No one-letter variable names (`tBuilderResult R`, `Integer i`): at least two or three characters that say what
   it holds - `Analysis`, `Failure`, `iItem`.

@@ -1,4 +1,4 @@
-// BuilderResultDialog.dg - the window that shows what Write test stubs wrote: a line per file, and the folder.
+﻿// BuilderResultDialog.dg - the window that shows what Write test stubs wrote: a line per file, and the folder.
 //
 // It can be long - a line per stub file, and a run for every method worth a test writes hundreds - so it is a
 // window to resize, with the text in a read-only edit that scrolls, not a message box: FTInfoBox's box has a fixed

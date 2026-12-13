@@ -56,6 +56,7 @@ Object oMain is a Panel
 
     Object oCommandBarSystem is a cRDCCJCommandBarSystem
         Set peVisualTheme to (FTCJTheme())    // Visual Studio 2022 Light, or 2017 Dark (RDCFlexTron)
+        Set peRestoreLayout to rlSaveRestoreLayout
 
         Object oMenuBar is a cCJMenuBar
 
@@ -194,6 +195,7 @@ Object oMain is a Panel
         // The window that shows what Write test stubs wrote - one to resize (oTestBuilder.vw)
         Use BuilderResultDialog.dg
         Use BuilderMethodsDialog.dg     // the lists of methods, opened with Show methods...
+        Use BuilderFoundBugsDialog.dg   // the found bugs and their tests' code, opened with Found bugs...
 
         Use oTestBuilder.vw
 

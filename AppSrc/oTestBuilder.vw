@@ -1,4 +1,4 @@
-// oTestBuilder.vw - DFUnitTestBuilder's one page: pick a workspace, Analyze it, read the report, and write test stubs
+﻿// oTestBuilder.vw - DFUnitTestBuilder's one page: pick a workspace, Analyze it, read the report, and write test stubs
 // for its riskiest methods.
 //
 // The four steps are numbered on the buttons, 1. Analyze to 4. Run tests, and the Next line under them says what to
@@ -62,8 +62,10 @@ Object oTestBuilder is a cRDCView
     Property Integer piWrittenTop 0
     Property Integer piWaitingStubs 0
     Property Integer piLastFailed -1
-    // The last Run tests' known bugs: failing tests marked // Shows a bug: - not counted in piLastFailed
+    // The last Run tests' known bugs: failing tests marked // Shows a bug: - not counted in piLastFailed - and those
+    // tests, for 'Found bugs...' (FoundBugs)
     Property Integer piKnownBugs 0
+    Property tBuilderTestFailure[] paFoundBugs
     Property String psStubsWritten ""
     // For the Next line: step 3 started an AI tool since the last analysis or Run tests - which, and for what ("" = not)
     Property String psAIStarted ""
@@ -124,6 +126,7 @@ Object oTestBuilder is a cRDCView
     Function AnalyzeWorkspace Returns Boolean
         tBuilderWorkspace WS
         tBuilderResult Analysis
+        tBuilderTestFailure[] aNoBugs
         String[] asNone
         String sSws
         Integer iSeconds
@@ -153,6 +156,7 @@ Object oTestBuilder is a cRDCView
             Set pasTestResults to asNone
             Set piLastFailed to -1
             Set piKnownBugs to 0
+            Set paFoundBugs to aNoBugs
             Set pasCompileErrors of oBuilder to asNone
             Set psCompileMoved of oBuilder to ""
         End
@@ -1021,6 +1025,7 @@ Object oTestBuilder is a cRDCView
             Get KnownBugCount of oBuilder aFailures to iKnown
             Set piLastFailed to (ToCheckCount(oBuilder, aFailures))
             Set piKnownBugs to iKnown
+            Set paFoundBugs to (FoundBugs(oBuilder, aFailures))
         End
         Move (AppendArray(asResults, asLog)) to asResults
         Move (InsertInArray(asResults, 0, ("---- Run tests, " + String(CurrentDateTime()) + " - " + sProgram))) to asResults
@@ -1351,8 +1356,8 @@ Object oTestBuilder is a cRDCView
         Move "" to asLines[SizeOfArray(asLines)]
         Move "4. Run tests compiles the test program, runs the tests, shows which pass, and analyzes again: the methods the" to asLines[SizeOfArray(asLines)]
         Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: the AI tool fixes a test" to asLines[SizeOfArray(asLines)]
-        Move "   that is wrong, and marks one that shows a bug in the code - listed under Found bugs from then on. Open in" to asLines[SizeOfArray(asLines)]
-        Move "   Studio opens the workspace, to step through a failing test." to asLines[SizeOfArray(asLines)]
+        Move "   that is wrong, and marks one that shows a bug in the code - listed under Found bugs from then on, and shown with" to asLines[SizeOfArray(asLines)]
+        Move "   its test's code in Found bugs... Open in Studio opens the workspace, to step through a failing test." to asLines[SizeOfArray(asLines)]
         Move "" to asLines[SizeOfArray(asLines)]
         Move "When every test passes, step 3 becomes Add more tests: for methods with many branches, few tests - a test calls" to asLines[SizeOfArray(asLines)]
         Move "them, but they have more If, Case and loop branches than tests. The AI tool adds tests for the branches - then 4 again." to asLines[SizeOfArray(asLines)]
@@ -1594,6 +1599,25 @@ Object oTestBuilder is a cRDCView
 
         Procedure OnClick
             Send ShowBuilderMethods oBuilder (pResult(oTestBuilder)) (TopWanted(oTestBuilder))
+        End_Procedure
+    End_Object
+
+    // The found bugs of the last Run tests, in a window of their own: each one's test, file, bug, and its test's code
+    Object oFoundBugs_btn is a cRDCButton
+        Set Size to 13 70
+        Set Location to 119 569
+        Set Label to "Found bugs..."
+        Set peAnchors to anTopRight
+        Set psToolTip to "Show the tests of the last run that found a bug in the code under test: each one's file and line, the bug, how it fails, and its test's code - with a button that shows its file in Windows Explorer. Only for looking - nothing is written"
+
+        Function IsEnabled Returns Boolean
+            Function_Return (SizeOfArray(paFoundBugs(oTestBuilder)) > 0)
+        End_Function
+
+        Procedure OnClick
+            tBuilderResult Analysis
+            Get pResult of oTestBuilder to Analysis
+            Send ShowFoundBugs oBuilder (paFoundBugs(oTestBuilder)) Analysis.WS.sHome
         End_Procedure
     End_Object
 

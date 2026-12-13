@@ -1,0 +1,217 @@
+﻿// BuilderFoundBugsDialog.dg - the found bugs of the last '4. Run tests': the tests marked // Shows a bug:, which fail
+// until the code under test is fixed. The list on top; under it, the one chosen - its test, file, bug and how it
+// fails - and its test's code, with its line numbers. 'Show in Explorer' opens its test file's folder, the file
+// selected. Read only.
+//
+// Main access message:  'Send ShowFoundBugs'
+Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
+Use cTextEdit.pkg
+Use cRDCButton.pkg
+Use cCJGrid.pkg
+Use cCJGridColumn.pkg
+Use vWin32fh.pkg                    // vShellExecute
+Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid, FTInfoBox
+Use cTestBuilder.pkg
+
+Object oBuilderFoundBugsDialog is a cRDCModalPanel
+    Set Label to "Found bugs"
+    Set Size to 300 640
+    Set piMinSize to 150 320
+    Set Location to 2 2
+    Set Locate_Mode to Center_On_Panel
+    Set Border_Style to Border_Thick
+    Set Icon to "Default.ico"
+
+    // The found bugs shown (FoundBugs), the builder object that reads their code, and the workspace's home folder,
+    // which their files are shown from
+    Property tBuilderTestFailure[] paBugs
+    Property Handle phoBuilder 0
+    Property String psHome ""
+
+    // The found bug the grid's row is: its rows are in the order of paBugs - the header does not sort. -1: none.
+    Function SelectedBug Returns Integer
+        Handle hoDataSource
+        Integer iRow
+        If (not(IsComObjectCreated(oBugs_grd))) Begin
+            Function_Return -1
+        End
+        Get phoDataSource of oBugs_grd to hoDataSource
+        Get SelectedRow of hoDataSource to iRow
+        If (iRow >= SizeOfArray(paBugs(Self))) Begin
+            Function_Return -1
+        End
+        Function_Return iRow
+    End_Function
+
+    // The found bug iBug of paBugs in the box under the list: its test, file, bug, how it fails, and its test's code
+    // (FoundBugLines). Empty for none.
+    Procedure ShowBug Integer iBug
+        tBuilderTestFailure[] aBugs
+        String[] asLines
+        Get paBugs to aBugs
+        If (iBug >= 0 and iBug < SizeOfArray(aBugs) and phoBuilder(Self) <> 0) Begin
+            Get FoundBugLines of (phoBuilder(Self)) aBugs[iBug] (psHome(Self)) to asLines
+        End
+        Set Value of oCode_edt to (StrJoinFromArray(asLines, (Character(13) + Character(10))))
+    End_Procedure
+
+    Object oBugs_grd is a cCJGrid
+        Set Size to 96 628
+        Set Location to 6 6
+        Set peAnchors to anTopLeftRight
+        Set pbReadOnly to True
+        Set pbFocusSubItems to False
+        Set pbSelectionEnable to True
+
+        Object oTest_col is a cCJGridColumn
+            Set piWidth to 330
+            Set psCaption to "Test"
+        End_Object
+
+        Object oFile_col is a cCJGridColumn
+            Set piWidth to 250
+            Set psCaption to "File"
+        End_Object
+
+        Object oLine_col is a cCJGridColumn
+            Set piWidth to 60
+            Set psCaption to "Line"
+            Set peDataType to Mask_Numeric_Window
+            Set peTextAlignment to xtpAlignmentRight
+        End_Object
+
+        Object oBug_col is a cCJGridColumn
+            Set piWidth to 600
+            Set psCaption to "Bug"
+        End_Object
+
+        // A row a found bug, in the order of paBugs: its test, the leaf name of its file, its line, and the bug
+        Procedure LoadBugs
+            tBuilderTestFailure[] aBugs
+            tDataSourceRow[] TheData
+            String sFile
+            Integer iItem iTest iFile iLine iBug
+
+            If (not(IsComObjectCreated(Self))) Begin
+                Procedure_Return
+            End
+            Get paBugs of oBuilderFoundBugsDialog to aBugs
+            Get piColumnId of oTest_col to iTest
+            Get piColumnId of oFile_col to iFile
+            Get piColumnId of oLine_col to iLine
+            Get piColumnId of oBug_col to iBug
+            For iItem from 0 to (SizeOfArray(aBugs) - 1)
+                Move aBugs[iItem].sFile to sFile
+                Move (Right(sFile, (Length(sFile) - RightPos("\", sFile)))) to sFile
+                Move aBugs[iItem].sTest to TheData[iItem].sValue[iTest]
+                Move sFile              to TheData[iItem].sValue[iFile]
+                Move aBugs[iItem].iLine to TheData[iItem].sValue[iLine]
+                Move aBugs[iItem].sBug  to TheData[iItem].sValue[iBug]
+            Loop
+            Send InitializeData TheData
+        End_Procedure
+
+        // Another row chosen: its bug in the box under the list
+        Procedure OnRowChanged Integer iOldRow Integer iNewSelectedRow
+            Forward Send OnRowChanged iOldRow iNewSelectedRow
+            Send ShowBug iNewSelectedRow
+        End_Procedure
+
+        Procedure Activating
+            Forward Send Activating
+            Send LoadBugs
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send BuilderDarkGrid Self
+        End_Procedure
+    End_Object
+
+    // The chosen found bug: its test, file, bug, how it fails, and its test's code with line numbers
+    Object oCode_edt is a cTextEdit
+        Set Size to 170 628
+        Set Location to 106 6
+        Set Read_Only_State to True
+        Set psTypeFace to "Consolas"
+        Set piFontSize to (10 * 20)
+        Set peAnchors to anAll
+    End_Object
+
+    // The chosen test's file in Windows Explorer, selected - to open from there in the Studio. Opening it in the
+    // Studio from here failed whenever the Studio had the workspace open, which locks it (2026-12-13).
+    Object oExplorer_btn is a cRDCButton
+        Set Label to "Show in Explorer"
+        Set Size to 14 70
+        Set Location to 280 508
+        Set peAnchors to anBottomRight
+        Set psToolTip to "Open the folder of the chosen test's file in Windows Explorer, with the file selected - to open it from there in the Studio. Its line number is in the box above: Ctrl+G in the Studio goes to it."
+
+        Procedure OnClick
+            tBuilderTestFailure[] aBugs
+            Integer iBug
+
+            Get SelectedBug to iBug
+            Get paBugs to aBugs
+            If (iBug < 0) Begin
+                Send FTInfoBox "Choose a found bug in the list first." "Show in Explorer"
+                Procedure_Return
+            End
+            If (aBugs[iBug].sFile = "") Begin
+                Send FTInfoBox "Its test was not found in the test files, so there is no file to show." "Show in Explorer"
+                Procedure_Return
+            End
+            If (vFilePathExists(aBugs[iBug].sFile) = 0) Begin
+                Send FTInfoBox (aBugs[iBug].sFile + " is not there any more.") "Show in Explorer"
+                Procedure_Return
+            End
+            Send vShellExecute "open" "explorer.exe" ('/select,"' + aBugs[iBug].sFile + '"') ""
+        End_Procedure
+    End_Object
+
+    Object oClose_btn is a cRDCButton
+        Set Label to "Close"
+        Set Size to 14 50
+        Set Location to 280 584
+        Set Default_State to True
+        Set peAnchors to anBottomRight
+
+        Procedure OnClick
+            Send Close_Panel
+        End_Procedure
+    End_Object
+
+    On_Key Key_Escape Send Close_Panel
+
+    // In the dark theme the title bar is dark too - once the window exists. The first found bug shows, as its row is
+    // the one chosen.
+    Procedure Page Integer iPageObject
+        tBuilderTestFailure[] aBugs
+        Forward Send Page iPageObject
+        Get paBugs to aBugs
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+        Set Label to ("Found bugs - " + String(SizeOfArray(aBugs)) + If((SizeOfArray(aBugs) = 1), " test that found a bug", " tests that found a bug") + ;
+            " in the code under test - they fail until the code is fixed")
+        Send ShowBug (If((SelectedBug(Self) >= 0), SelectedBug(Self), 0))
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+    End_Procedure
+
+End_Object
+
+// MAIN ACCESS METHOD:
+// The window with the found bugs aBugs (FoundBugs) of the workspace whose home folder is sHome - their code read by
+// hoBuilder (its FoundBugLines) - until Close or Esc.
+Procedure ShowFoundBugs Handle hoBuilder tBuilderTestFailure[] aBugs String sHome
+    Handle ho
+
+    Get Popup_Handle of oBuilderFoundBugsDialog to ho
+    Set phoBuilder of ho to hoBuilder
+    Set paBugs     of ho to aBugs
+    Set psHome     of ho to sHome
+
+    Send Popup of ho
+End_Procedure

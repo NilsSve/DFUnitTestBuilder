@@ -1,4 +1,4 @@
-// BuilderMethodsDialog.dg - the methods of the last analysis, one list at a time: Test first (worth a test, and no
+﻿// BuilderMethodsDialog.dg - the methods of the last analysis, one list at a time: Test first (worth a test, and no
 // test calls them, riskiest first), Need more tests (many branches, few tests) and Hard to test (in views, dialogs
 // and programs). Read only: a click on a column's header sorts by it, again the other way round.
 //

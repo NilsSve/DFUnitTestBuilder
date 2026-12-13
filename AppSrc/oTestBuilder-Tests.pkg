@@ -144,12 +144,12 @@
         // has called Recalc; Total is the method to test first; Short is not worth a test.
         {Published = True}
         Procedure TestBuilder_IniWorkspaceRun
-            String sRoot sFolder sAll
+            String sRoot sFolder sAll sBreak
             String[] asLines asReport asLog asStub
             tBuilderWorkspace WS
             tBuilderResult Analysis
             Integer iWritten
-            Boolean bOk
+            Boolean bOk bBom
 
             Move (_Root(Self) + "Ini\") to sRoot
             Move "[WorkspacePaths]" to asLines[0]
@@ -206,13 +206,53 @@
             Move (rfReadEncodedFileAsStringArray(sFolder + "oOrder-Tests.pkg")) to asStub
             Move (StrJoinFromArray(asStub, Character(10))) to sAll
             Send Assert (sAll contains "Procedure Test_Total") "the stub"
+            // a .sws that does not say its release is taken for one before DataFlex 25: no byte order mark
+            Send AssertSAreEqual "" WS.sDfVersion
+            Get TextLinesKeepingForm of oBuilder (sFolder + "oOrder-Tests.pkg") (&bBom) (&sBreak) to asStub
+            Send AssertFalse bBom "no mark before DataFlex 25"
 
             // a second run replaces the file; no numbered copy beside it
             Move (ResizeArray(asLog, 0)) to asLog
             Get WriteStubs of oBuilder Analysis 20 sFolder (&asLog) to iWritten
             Send AssertIAreEqual 1 iWritten
             Send AssertFalse (vFilePathExists(sFolder + "oOrder-Tests2.pkg")) "no number for the second run"
+
+            // DataFlex 25, as [Properties] says: the stub gets the byte order mark
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "[Properties]" to asLines[0]
+            Move "Version=25.0" to asLines[1]
+            Move "[WorkspacePaths]" to asLines[2]
+            Move "ConfigFile=.\Programs\Config.ws" to asLines[3]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Send AssertSAreEqual "25.0" WS.sDfVersion
+            Get Analyze of oBuilder WS to Analysis
+            Move (ResizeArray(asLog, 0)) to asLog
+            Get WriteStubs of oBuilder Analysis 20 sFolder (&asLog) to iWritten
+            Get TextLinesKeepingForm of oBuilder (sFolder + "oOrder-Tests.pkg") (&bBom) (&sBreak) to asStub
+            Send Assert bBom "the mark for DataFlex 25"
             Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // A source file the builder writes gets a UTF-8 byte order mark only for DataFlex 25 and later, as its .sws
+        // says: an earlier DataFlex reads the mark as text
+        {Published = True}
+        Procedure TestBuilder_SourceBom
+            tBuilderWorkspace WS
+            Move "26.0" to WS.sDfVersion
+            Send Assert (SourceBom(oBuilder, WS)) "26.0"
+            Move "25.0" to WS.sDfVersion
+            Send Assert (SourceBom(oBuilder, WS)) "25.0"
+            Move "25" to WS.sDfVersion
+            Send Assert (SourceBom(oBuilder, WS)) "25"
+            Move "24.0" to WS.sDfVersion
+            Send AssertFalse (SourceBom(oBuilder, WS)) "24.0"
+            Move "19.1" to WS.sDfVersion
+            Send AssertFalse (SourceBom(oBuilder, WS)) "19.1"
+            Move "" to WS.sDfVersion
+            Send AssertFalse (SourceBom(oBuilder, WS)) "not said: taken for an earlier one"
+            Move "x" to WS.sDfVersion
+            Send AssertFalse (SourceBom(oBuilder, WS)) "not a number"
         End_Procedure
 
         // A program in a folder of its own under AppSrc, as the .sws names it ("Grids/Grids.src"): that folder is
@@ -305,11 +345,11 @@
         // coverage file, so every method counts as untested.
         {Published = True}
         Procedure TestBuilder_JsonWorkspaceRun
-            String sRoot sAll
+            String sRoot sAll sBreak
             String[] asLines asReport asLog
             tBuilderWorkspace WS
             tBuilderResult Analysis
-            Boolean bOk
+            Boolean bOk bBom
 
             Move (_Root(Self) + "Json\") to sRoot
             Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc", "Shared" ] } }' to asLines[0]
@@ -336,6 +376,12 @@
             Send Assert (vFilePathExists(sRoot + "Run\Deep\" + CS_BuilderReportFile)) "the report file"
             Send Assert (vFilePathExists(sRoot + "Run\Deep\oOrder-Tests.pkg")) "the stub file"
             Send AssertIAreEqual 3 (SizeOfArray(asLog)) "the report, the stub file, the count"
+            // DataFlex 26: a source file with the byte order mark, as the Studio writes it; the report without one
+            Get TextLinesKeepingForm of oBuilder (sRoot + "Run\Deep\oOrder-Tests.pkg") (&bBom) (&sBreak) to asLines
+            Send Assert bBom "the stub: UTF-8 with the mark"
+            Send AssertSAreEqual (Character(13) + Character(10)) sBreak "CRLF"
+            Get TextLinesKeepingForm of oBuilder (sRoot + "Run\Deep\" + CS_BuilderReportFile) (&bBom) (&sBreak) to asLines
+            Send AssertFalse bBom "the report: no mark"
 
             // the next run clears the last one's files first: a stub left from it is gone; a file of another kind stays
             Send _WriteFile (sRoot + "Run\Deep\oOld-Tests.pkg") asLines
@@ -1048,6 +1094,98 @@
             End
         End_Procedure
 
+        // A long text broken at spaces to fit, a word longer than the width on a line of its own; under a label, the
+        // lines after the first line up with the text
+        {Published = True}
+        Procedure TestBuilder_WrappedLines
+            String[] asLines
+
+            Get WrappedLines of oBuilder "one two three four" 9 to asLines
+            Send AssertIAreEqual 3 (SizeOfArray(asLines))
+            If (SizeOfArray(asLines) = 3) Begin
+                Send AssertSAreEqual "one two" asLines[0]
+                Send AssertSAreEqual "three" asLines[1] "three four is 10: over 9"
+                Send AssertSAreEqual "four" asLines[2]
+            End
+            Get WrappedLines of oBuilder "a C:\a-very-long-folder-name\file.pkg b" 9 to asLines
+            Send AssertIAreEqual 3 (SizeOfArray(asLines)) "the long word on a line of its own"
+            Get WrappedLines of oBuilder "  " 9 to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "nothing to wrap"
+
+            Get LabelledLines of oBuilder "Bug: " (Repeat("word ", 30)) to asLines
+            Send AssertIAreEqual 2 (SizeOfArray(asLines)) "150 characters: two lines"
+            If (SizeOfArray(asLines) = 2) Begin
+                Send AssertSAreEqual "Bug: word" (Left(asLines[0], 9))
+                Send AssertSAreEqual "     word" (Left(asLines[1], 9)) "lined up under the text"
+                Send Assert (Length(asLines[0]) <= CI_BuilderWrapWidth) "fits"
+            End
+            Get LabelledLines of oBuilder "Bug: " "" to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no text, no label"
+        End_Procedure
+
+        // A found bug's test, to read in 'Found bugs...': the comments, a /* */ block and the meta-tag above it, then
+        // the procedure to its End_Procedure, numbered - under its test, file, bug and how it fails
+        {Published = True}
+        Procedure TestBuilder_FoundBugCode
+            String[] asCode asLines
+            tBuilderTestFailure[] aFailures aBugs
+            tBuilderTestFailure Bug
+            String sRoot
+            Boolean bOk
+
+            Move "Object oX_Tests is a cTestFixture" to asCode[0]
+            Move "" to asCode[1]
+            Move "    /* why it is" to asCode[2]
+            Move "       here */" to asCode[3]
+            Move "    // Shows a bug: the limit refuses its own maximum" to asCode[4]
+            Move "    { Published = True }" to asCode[5]
+            Move "    Procedure Test_Limit" to asCode[6]
+            Move "        Send AssertIAreEqual 1 1" to asCode[7]
+            Move "    End_Procedure" to asCode[8]
+            Move "" to asCode[9]
+            Move "End_Object" to asCode[10]
+            Get TestCodeLines of oBuilder asCode 7 to asLines
+            Send AssertIAreEqual 7 (SizeOfArray(asLines)) "the block comment to End_Procedure"
+            If (SizeOfArray(asLines) = 7) Begin
+                Send AssertSAreEqual "3      /* why it is" asLines[0] "numbered from 1"
+                Send AssertSAreEqual "5      // Shows a bug: the limit refuses its own maximum" asLines[2]
+                Send AssertSAreEqual "9      End_Procedure" asLines[6]
+            End
+            Get TestCodeLines of oBuilder asCode 0 to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no line"
+            Get TestCodeLines of oBuilder asCode 12 to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "past the end"
+
+            Move "x" to aFailures[0].sTest
+            Move "Test Limit" to aFailures[1].sTest
+            Move "the limit refuses its own maximum" to aFailures[1].sBug
+            Move "y" to aFailures[2].sBug
+            Move True to aFailures[2].bSkipped
+            Get FoundBugs of oBuilder aFailures to aBugs
+            Send AssertIAreEqual 1 (SizeOfArray(aBugs)) "not a failure to check, not a skipped one"
+
+            Move (_Root(Self) + "Found\") to sRoot
+            Send _WriteFile (sRoot + "oX-Tests.pkg") asCode
+            Move aBugs[0] to Bug
+            Move "Shop / oX_Tests" to Bug.sFixture
+            Move "999 refused" to Bug.sMessage
+            Move (sRoot + "oX-Tests.pkg") to Bug.sFile
+            Move 7 to Bug.iLine
+            Get FoundBugLines of oBuilder Bug sRoot to asLines
+            Send AssertIAreEqual 12 (SizeOfArray(asLines)) "test, file, bug, how it fails, a blank line, its code"
+            If (SizeOfArray(asLines) = 12) Begin
+                Send AssertSAreEqual "Test:       Shop / oX_Tests / Test Limit" asLines[0]
+                Send AssertSAreEqual "File:       oX-Tests.pkg, line 7" asLines[1] "from the workspace"
+                Send AssertSAreEqual "Bug:        the limit refuses its own maximum" asLines[2]
+                Send AssertSAreEqual "Fails with: 999 refused" asLines[3]
+                Send AssertSAreEqual "7      Procedure Test_Limit" asLines[9]
+            End
+            Move "" to Bug.sFile
+            Get FoundBugLines of oBuilder Bug sRoot to asLines
+            Send Assert (asLines[SizeOfArray(asLines) - 1] contains "was not found") "no file: says so"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_LocateFailures
             tBuilderTestFailure[] aFailures
@@ -1103,14 +1241,19 @@
             Send AssertFalse (IsToCheck(oBuilder, aFailures, 2)) "nor a stub"
 
             Get ResultLines of oBuilder 4 aFailures (_Root(Self) + "Locate\") to asLines
-            Send AssertIAreEqual 6 (SizeOfArray(asLines)) "the count, the failure, the stubs in one line, a blank line, then the found bugs under what they are"
-            If (SizeOfArray(asLines) = 6) Begin
+            Send AssertIAreEqual 11 (SizeOfArray(asLines)) "the count, the failure, the stubs in one line, a blank line, then the found bugs under what they are"
+            If (SizeOfArray(asLines) = 11) Begin
                 Send AssertSAreEqual "Tests run: 4, passed: 1, failed: 3 (1 bug found, 1 stub not filled in yet)." asLines[0]
                 Send AssertSAreEqual "    FAILED  Shop / oOther_Tests / Test Tax: expected 25  (Tests\oOrder-Tests.pkg, line 13)" asLines[1] "where it is, from the workspace"
                 Send AssertSAreEqual "    + 1 stub not filled in yet: it fails until the TODOs are filled in - step 3." asLines[2]
                 Send AssertSAreEqual "" asLines[3] "a blank line above the found bugs"
-                Send Assert (asLines[4] contains "Found bugs - a test that found a bug in the code under test, marked // Shows a bug: in its test file. It fails until the code is fixed") "what a known bug is"
-                Send AssertSAreEqual "      Shop / oOrder_Tests / Test Limit Is Allowed  (Tests\oOrder-Tests.pkg, line 9) - the limit refuses its own maximum (it fails with: 999,999 refused)" asLines[5]
+                Send AssertSAreEqual "    Found bugs - a test that found a bug in the code under test, marked // Shows a bug: in its test" asLines[4] "what a found bug is"
+                Send AssertSAreEqual "    file. It fails until the code is fixed - it needs to be changed from the Studio:" asLines[5] "wrapped"
+                Send AssertSAreEqual "" asLines[6] "a blank line under the heading"
+                Send AssertSAreEqual "      Shop / oOrder_Tests / Test Limit Is Allowed" asLines[7] "the test"
+                Send AssertSAreEqual "        File:       Tests\oOrder-Tests.pkg, line 9" asLines[8] "where it is, from the workspace"
+                Send AssertSAreEqual "        Bug:        the limit refuses its own maximum" asLines[9]
+                Send AssertSAreEqual "        Fails with: 999,999 refused" asLines[10]
             End
 
             Send Assert (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "Read UnitTests\AGENTS.md and check the failing tests it lists first") "the prompt to check them"
@@ -1641,60 +1784,6 @@
         End_Procedure
 
         // Kept tests on disk: the tests the workspace had moved in and back; filled-in stubs moved up and merged
-        // What '4. Run tests' runs, in the overview: every test in the test program - the kept test files, and the
-        // stub files waiting in Stubs with how many stubs are not filled in yet
-        {Published = True}
-        Procedure TestBuilder_RunTestsLine
-            String sRoot sLine
-            String[] asLines
-            tBuilderWorkspace WS
-            tBuilderResult Analysis
-            Boolean bOk
-
-            Move (_Root(Self) + "RunLine\") to sRoot
-            Move (rfRemoveFolderTree(sRoot)) to bOk
-            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
-            Send _WriteFile (sRoot + "Shop.sws") asLines
-            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
-            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
-            Get Analyze of oBuilder WS to Analysis
-            Get RunTestsLine of oBuilder Analysis to sLine
-            Send AssertSAreEqual "" sLine "no test program: nothing to say"
-
-            Move (ResizeArray(asLines, 0)) to asLines
-            Move "Object oTestApplication is a cDFUnitTestApplication" to asLines[0]
-            Move "End_Object" to asLines[1]
-            Send _WriteFile (sRoot + "AppSrc\UnitTests.src") asLines
-            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
-            Get Analyze of oBuilder WS to Analysis
-            Get RunTestsLine of oBuilder Analysis to sLine
-            Send Assert (sLine contains "until you copy them in") "not kept: copied in by hand"
-
-            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc", "DFUnitTests", "DFUnitTests/Stubs" ] } }' to asLines[0]
-            Move (ResizeArray(asLines, 1)) to asLines
-            Send _WriteFile (sRoot + "Shop.sws") asLines
-            Move (ResizeArray(asLines, 0)) to asLines
-            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
-            Move "    Procedure Test_Total" to asLines[1]
-            Move "    End_Procedure" to asLines[2]
-            Move "End_Object" to asLines[3]
-            Send _WriteFile (sRoot + "DFUnitTests\oOrder-Tests.pkg") asLines
-            Move "Object oTax_Tests is a cTestFixture" to asLines[0]
-            Move "    Procedure Test_Tax" to asLines[1]
-            Move '        Send Skip "Tax: TODO - not filled in yet"' to asLines[2]
-            Move "    End_Procedure" to asLines[3]
-            Move "    Procedure Test_Rate" to asLines[4]
-            Move '        Send Skip "Rate: TODO - not filled in yet"' to asLines[5]
-            Move "    End_Procedure" to asLines[6]
-            Move "End_Object" to asLines[7]
-            Send _WriteFile (sRoot + "DFUnitTests\Stubs\oTax-Tests.pkg") asLines
-            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
-            Get Analyze of oBuilder WS to Analysis
-            Get RunTestsLine of oBuilder Analysis to sLine
-            Send Assert (sLine contains "1 test file in DFUnitTests, and 1 stub file in DFUnitTests\Stubs (2 stubs not filled in yet)") sLine
-            Send Assert (sLine contains "whatever the box under button 2 says") "not the combo's choice"
-        End_Procedure
-
         {Published = True}
         Procedure TestBuilder_MoveAndPromote
             String sRoot sKept
