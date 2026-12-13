@@ -65,6 +65,8 @@ Object oTestBuilder is a cRDCView
     // The last Run tests' known bugs: failing tests marked // Shows a bug: - not counted in piLastFailed
     Property Integer piKnownBugs 0
     Property String psStubsWritten ""
+    // For the Next line: step 3 started an AI tool since the last analysis or Run tests - which, and for what ("" = not)
+    Property String psAIStarted ""
     // True while RefreshTopChoices refills the box under button 2 - its OnChange then saves nothing
     Property Boolean pbFillingTop False
     // The analysed workspace's test groups that run only when asked for (OnRequestTestGroups), and True while
@@ -158,6 +160,7 @@ Object oTestBuilder is a cRDCView
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
         Set psStubsWritten to ""
+        Set psAIStarted to ""
         Set piWrittenTop to 0
         Set piWaitingStubs to 0
         If (WS.sError = "") Begin
@@ -843,6 +846,10 @@ Object oTestBuilder is a cRDCView
             Move "cmd.exe" to sComSpec
         End
         Send vShellExecute "open" (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome
+        // Nothing the Next line reads changes until the tests run again: say what is going on, and what comes next
+        // (2026-12-13: it went on saying "Click 3. Add more tests" while the round ran, and after)
+        Set psAIStarted to (AIToolSubject(Self) + " was started in its own window, to " + Lowercase(sTitle) + ".")
+        Send UpdateSteps
     End_Procedure
 
     // The test program compiled (df-cli) and its tests run; their results - how many passed, and each failure's
@@ -867,6 +874,8 @@ Object oTestBuilder is a cRDCView
         If (Analysis.WS.sError <> "") Begin
             Procedure_Return
         End
+        // what an AI tool did shows from this run on - also when it ends before the analysis, on a compile error
+        Set psAIStarted to ""
         // The run panel shows at once: finding the test program and moving the filled-in stubs take a moment too
         Send Cursor_Wait of Cursor_Control
         Send ShowRunStep of oBuilderRunPanel "Run tests" "Getting ready to run the tests..." ""
@@ -1196,6 +1205,13 @@ Object oTestBuilder is a cRDCView
         End
         If (psAnalyzed(Self) <> "" and Analysis.WS.sError <> "") Begin
             Function_Return "choose a workspace that can be read - the report says what went wrong."
+        End
+        // Step 3 started an AI tool: what it changed shows only once the tests run again
+        If (psAIStarted(Self) <> "") Begin
+            If (pbHasTestProgram(Self)) Begin
+                Function_Return (psAIStarted(Self) + " When it has finished, click 4. Run tests: it compiles the test program, runs the tests and analyzes again - then this line says what is next.")
+            End
+            Function_Return (psAIStarted(Self) + " When it has finished, click 1. Analyze - then this line says what is next.")
         End
         If (pbHasTestProgram(Self) = False) Begin
             Function_Return "click 2. Set up test program - the workspace has no unit tests yet. It writes a test program, with a stub for each of the riskiest methods."
