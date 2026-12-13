@@ -67,6 +67,8 @@ Object oTestBuilder is a cRDCView
     Property String psStubsWritten ""
     // For the Next line: step 3 started an AI tool since the last analysis or Run tests - which, and for what ("" = not)
     Property String psAIStarted ""
+    // True when no choice under button 2 writes a new stub, not even All (RefreshTopChoices): the box is greyed out
+    Property Boolean pbTopWritesNone False
     // True while RefreshTopChoices refills the box under button 2 - its OnChange then saves nothing
     Property Boolean pbFillingTop False
     // The analysed workspace's test groups that run only when asked for (OnRequestTestGroups), and True while
@@ -229,7 +231,7 @@ Object oTestBuilder is a cRDCView
         If (sKept <> "") Begin
             Get AddKeptTestsToSws of oBuilder Analysis.WS (&asLog) to bOk
             If (bOk = False) Begin
-                Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))))
+                Send ShowBuilderResult "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))))
                 Procedure_Return
             End
             Get MoveExistingTests Analysis sProgram sRoot (&asLog) to bMoved
@@ -278,7 +280,7 @@ Object oTestBuilder is a cRDCView
         Send RefreshNewStubs
         Send UpdateSteps
         // A window to resize: a run for every method writes a line for each of hundreds of files
-        Send ShowBuilderResult of oBuilderResultDialog "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + If((sKept <> ""), sKept, sFolder))
+        Send ShowBuilderResult "Write test stubs" (StrJoinFromArray(asLog, (Character(13) + Character(10))) + Character(13) + Character(10) + Character(13) + Character(10) + "Folder: " + If((sKept <> ""), sKept, sFolder))
     End_Procedure
 
     // The test program sProgram compiled and its tests run, the run panel showing sStep; aFailures gets the failed
@@ -1194,7 +1196,7 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
-        String sDone sBugs sMoreDone
+        String sDone sBugs sMoreDone sMore
         Integer iPending iFailed
 
         Get pResult to Analysis
@@ -1256,9 +1258,16 @@ Object oTestBuilder is a cRDCView
             Function_Return (Step2Advice(Self) + " " + sDone + sBugs)
         End
         If (IsMoreTestsStep(Self)) Begin
-            // step 2 has nothing to do here (Step2HasWork is False): say why, or "no new stubs" under it looks like a contradiction
-            Function_Return ("Click 3. Add more tests: " + AIToolShown(Self) + " adds tests to the tested methods with many branches and few tests. " + sDone + ;
-                " No new stubs to write: each of the riskiest methods that no test calls already has a test or a stub." + sBugs)
+            // step 2 has nothing to do here (Step2HasWork is False): why comes first, then step 3 - "no new stubs" under
+            // 2, and Add more tests on 3, read as a contradiction when the reason came last (2026-12-13)
+            Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to the methods tests call that have many branches and few tests.") to sMore
+            If (pbTopWritesNone(Self)) Begin
+                Function_Return (sDone + " Step 2 has no new stubs to write: every method worth a test has a test or a stub. Click " + sMore + sBugs)
+            End
+            If (Step2Advice(Self) <> "") Begin
+                Function_Return (sDone + " " + Step2Advice(Self) + " Or click " + sMore + sBugs)
+            End
+            Function_Return (sDone + " Click " + sMore + sBugs)
         End
         If (Step2Advice(Self) <> "") Begin
             Function_Return (sDone + " " + Step2Advice(Self) + sBugs)
@@ -1412,6 +1421,9 @@ Object oTestBuilder is a cRDCView
         Send Combo_Fill_List of oTop_cf
         Get Combo_Item_Count of oTop_cf to iCount
         Move (Combo_Value(oTop_cf, (iCount - 1))) to sChoice
+        // Greyed out when even the last choice, All, writes no new stub: a list of choices that each say "- no new
+        // stubs" looked like choices that do nothing (2026-12-13). Set up test program always writes stubs.
+        Set pbTopWritesNone to (pbHasTestProgram(Self) and pbNoStubKnown(Self) and iCount > 0 and NewStubsFor(Self, TopWantedOf(Self, sChoice)) = 0)
         // No choice saved: the smallest that writes a stub - not 20 riskiest that all have one
         If (iSaved = 0 and pbNoStubKnown(Self) and pbPickTop(Self)) Begin
             Move -1 to iPick
@@ -1541,7 +1553,7 @@ Object oTestBuilder is a cRDCView
         Set Size to 13 112
         Set Location to 88 288
         Set Label to "3. Fill in stubs..."
-        Set psToolTip to "Start the AI coding tool chosen under this button in the workspace folder to fill in the test stubs, as AGENTS.md beside them says - the prompt goes on the clipboard too, for any other AI tool. It checks failing tests when a test fails, and adds more tests when every test passes"
+        Set psToolTip to "Starts the AI coding tool chosen under this button, in a window of its own in the workspace folder, told to read AGENTS.md. Its job follows the last test run, and the button says which: Fill in stubs - real values and results for the stubs' TODOs, for the methods no test calls; Fix compile errors; Check failing tests; or, when every test passes, Add more tests - new tests, no stubs, for the methods tests call that have many branches and few tests. The instruction goes on the clipboard too, for any other AI tool."
 
         // Disabled when there is nothing for the AI tool to do: no stub to fill in, no test failing, no test to add
         Function IsEnabled Returns Boolean
@@ -1585,7 +1597,7 @@ Object oTestBuilder is a cRDCView
         End_Function
 
         Procedure OnClick
-            Send ShowBuilderMethods of oBuilderMethodsDialog oBuilder (pResult(oTestBuilder)) (TopWanted(oTestBuilder))
+            Send ShowBuilderMethods oBuilder (pResult(oTestBuilder)) (TopWanted(oTestBuilder))
         End_Procedure
     End_Object
 
@@ -1593,7 +1605,8 @@ Object oTestBuilder is a cRDCView
         Set Size to 13 140
         Set Location to 103 144
         Set Entry_State to False
-        Set psToolTip to "Under 2: how many of the riskiest methods it writes stubs for, and how many new stubs that is - a method with a test or a stub already gets none. The riskiest methods that no test calls yet, counted again after each test run: as tests come to call the ones filled in, the next riskiest move up, and new stubs appear. A stub is an empty unit test for one method, for the AI tool or you to fill in. How many stubs the next '2. Write test stubs' writes, for the riskiest methods that have no test - a method that already has a stub waiting gets no second one. It does not change what '4. Run tests' runs: that is every test in the test program. Views, dialogs and programs get no stubs - DFUnit cannot test them well. Saved per workspace."
+        Set psToolTip to "Under 2: how many of the riskiest methods that no test calls get a stub, and how many new stubs that is - a method with a test or a stub already gets none. A stub is an empty unit test for one method, for the AI tool or you to fill in. Counted again after each test run: as tests come to call the ones filled in, the next riskiest move up. Greyed out when not even All writes a new stub - then step 3 adds more tests instead. Views, dialogs and programs get no stubs - DFUnit cannot test them well. It does not change what '4. Run tests' runs. Saved per workspace."
+        Set pbAutoEnable to True
 
         // Before an analysis: the usual choices. After one (RefreshTopChoices): only the numbers below the methods
         // worth a test it found, and All with their number.
@@ -1643,6 +1656,11 @@ Object oTestBuilder is a cRDCView
             Send RefreshNewStubs of oTestBuilder
             Send UpdateSteps of oTestBuilder
         End_Procedure
+
+        // Greyed out, through pbAutoEnable, when not even All writes a new stub (pbTopWritesNone)
+        Function IsEnabled Returns Boolean
+            Function_Return (pbTopWritesNone(oTestBuilder) = False)
+        End_Function
     End_Object
 
     // The AI coding tool '3. Fill in' starts: a command-line one (AIToolNames), or Other... - its command line typed

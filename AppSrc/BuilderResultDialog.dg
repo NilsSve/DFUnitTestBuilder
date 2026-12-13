@@ -2,7 +2,9 @@
 //
 // It can be long - a line per stub file, and a run for every method worth a test writes hundreds - so it is a
 // window to resize, with the text in a read-only edit that scrolls, not a message box: FTInfoBox's box has a fixed
-// size, as Windows' own message box has. Esc and OK close it. ShowBuilderResult fills it and pops it up.
+// size, as Windows' own message box has. Esc and OK close it.
+//
+// Main access message:  'Send ShowBuilderResult'
 Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
 Use cTextEdit.pkg
 Use cRDCButton.pkg
@@ -16,6 +18,10 @@ Object oBuilderResultDialog is a cRDCModalPanel
     Set Locate_Mode to Center_On_Panel
     Set Border_Style to Border_Thick 
     Set Icon to "default.ico"
+
+    // What ShowBuilderResult shows: the title, and the text - lines joined with CR LF
+    Property String psTitle ""
+    Property String psText ""
 
     Object oResult_edt is a cTextEdit
         Set Size to 192 428
@@ -40,21 +46,29 @@ Object oBuilderResultDialog is a cRDCModalPanel
 
     On_Key Key_Escape Send Close_Panel
 
-    // In the dark theme the title bar is dark too - once the window exists.
+    // In the dark theme the title bar is dark too - once the window exists. The title and text ShowBuilderResult set.
     Procedure Page Integer iPageObject
         Forward Send Page iPageObject
         Send BuilderDarkTitleBar (Window_Handle(Self))
+        Set Label to (psTitle(Self))
+        Set Value of oResult_edt to (psText(Self))
     End_Procedure
 
     Procedure End_Construct_Object
         Forward Send End_Construct_Object
         Send BuilderDarkView Self
     End_Procedure
-
-    // The window, titled sTitle, with sText in it - lines joined with CR LF - until OK or Esc.
-    Procedure ShowBuilderResult String sTitle String sText
-        Set Label to sTitle
-        Set Value of oResult_edt to sText
-        Send Popup
-    End_Procedure
 End_Object
+
+// MAIN ACCESS METHOD:
+// The window, titled sTitle, with sText in it - lines joined with CR LF - until OK or Esc. Through Popup_Handle, so
+// it works also for a dialog not created until it is first popped up (CD_Popup_Object).
+Procedure ShowBuilderResult String sTitle String sText
+    Handle ho
+
+    Get Popup_Handle of oBuilderResultDialog to ho
+    Set psTitle of ho to sTitle
+    Set psText  of ho to sText
+
+    Send Popup of ho
+End_Procedure

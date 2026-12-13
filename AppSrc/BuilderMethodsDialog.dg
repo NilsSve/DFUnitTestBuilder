@@ -2,9 +2,7 @@
 // test calls them, riskiest first), Need more tests (many branches, few tests) and Hard to test (in views, dialogs
 // and programs). Read only: a click on a column's header sorts by it, again the other way round.
 //
-// In a window of its own, opened with 'Show methods...', so the main view holds the steps and the report only
-// (2026-12-12). Modal: no step runs while it is open, so it never shows a list older than the analysis. The list
-// chosen stays chosen for the next time. ShowBuilderMethods fills it and pops it up.
+// Main access message:  'Send ShowBuilderMethods'
 Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
 Use cRDCComboForm.pkg
 Use cTextEdit.pkg
@@ -54,7 +52,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
 
     // How many methods each list holds, and the methods in none (ListCountLines)
     Object oCounts_edt is a cTextEdit
-        Set Size to 45 628
+        Set Size to 58 628
         Set Location to 6 6
         Set Read_Only_State to True
         Set psTypeFace to "Consolas"
@@ -65,7 +63,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
     // Which list the grid shows (ShowList)
     Object oList_cf is a cRDCComboForm
         Set Size to 13 260
-        Set Location to 56 54
+        Set Location to 70 54
         Set Label to "Show in grid:"
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
@@ -102,8 +100,8 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
     End_Object
 
     Object oMethods_grd is a cCJGrid
-        Set Size to 202 628
-        Set Location to 74 6
+        Set Size to 191 628
+        Set Location to 86 6
         Set peAnchors to anAll
         Set pbReadOnly to True
         Set pbFocusSubItems to False
@@ -117,24 +115,29 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
+
         Object oFile_col is a cCJGridColumn
             Set piWidth to 264
             Set psCaption to "File"
         End_Object
+
         Object oLine_col is a cCJGridColumn
             Set piWidth to 66
             Set psCaption to "Line"
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
+
         Object oMethod_col is a cCJGridColumn
             Set piWidth to 449
             Set psCaption to "Method"
         End_Object
+
         Object oClass_col is a cCJGridColumn
             Set piWidth to 185
             Set psCaption to "Class"
         End_Object
+
         Object oDecisions_col is a cCJGridColumn
             Set piWidth to 86
             Set psCaption to "Decisions"
@@ -142,6 +145,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
+
         Object oLines_col is a cCJGridColumn
             Set piWidth to 66
             Set psCaption to "Lines"
@@ -149,6 +153,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
+
         Object oCallers_col is a cCJGridColumn
             Set piWidth to 79
             Set psCaption to "Callers"
@@ -156,6 +161,7 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
             Set peDataType to Mask_Numeric_Window
             Set peTextAlignment to xtpAlignmentRight
         End_Object
+
         Object oNote_col is a cCJGridColumn
             Set piWidth to 319
             Set psCaption to "Note"
@@ -188,13 +194,12 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
                 Move aRows[iItem].iCallers   to TheData[iItem].sValue[iCallers]
                 Move aRows[iItem].sNote      to TheData[iItem].sValue[iNote]
             Loop
-            If (SizeOfArray(TheData) > 0) Begin
-                Send ReInitializeData TheData False
-                Send MoveToFirstRow
-            End
-            Else Begin
-                Send InitializeData TheData
-            End
+            Send InitializeData TheData
+        End_Procedure    
+        
+        Procedure Activating
+            Forward Send Activating
+            Send ShowList
         End_Procedure
 
         Procedure End_Construct_Object
@@ -219,29 +224,40 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
 
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject
+        Integer iTop eList
+        tBuilderResult Analysis
+        Handle hoBuilder
+        
         Forward Send Page iPageObject
+        Get phoBuilder to hoBuilder
+        Get piTop to iTop
+        Get pResult to Analysis
         Send BuilderDarkTitleBar (Window_Handle(Self))
-    End_Procedure
-
-    Procedure End_Construct_Object
-        Forward Send End_Construct_Object
-        Send BuilderDarkView Self
-    End_Procedure
-
-    // The window with the lists of the analysis Analysis, made by hoBuilder (its ListRows), iTop riskiest methods
-    // getting a stub - the list chosen the last time shown first - until Close or Esc.
-    Procedure ShowBuilderMethods Handle hoBuilder tBuilderResult Analysis Integer iTop
-        Integer eList
-        Get ListWanted to eList
-        Set phoBuilder to hoBuilder
-        Set pResult to Analysis
-        Set piTop to iTop
         Set Label to ("Methods - " + Analysis.WS.sSwsFile)
         Set Value of oCounts_edt to (StrJoinFromArray(ListCountLines(hoBuilder, Analysis, iTop), (Character(13) + Character(10))))
         Send Combo_Delete_Data of oList_cf
-        Send Combo_Fill_List of oList_cf
+        Send Combo_Fill_List   of oList_cf
+        Get ListWanted to eList  
         Set Value of oList_cf to (Combo_Value(oList_cf, eList))
-        Send ShowList
-        Send Popup
-    End_Procedure
+    End_Procedure  
+    
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+    End_Procedure 
+    
 End_Object
+    
+// MAIN ACCESS METHOD:
+// The window with the lists of the analysis Analysis, made by hoBuilder (its ListRows), iTop riskiest methods
+// getting a stub - the list chosen the last time shown first - until Close or Esc.
+Procedure ShowBuilderMethods Handle hoBuilder tBuilderResult Analysis Integer iTop
+    Handle ho
+    
+    Get Popup_Handle of oBuilderMethodsDialog to ho
+    Set phoBuilder of ho to hoBuilder
+    Set pResult    of ho to Analysis
+    Set piTop      of ho to iTop
+    
+    Send Popup of ho
+End_Procedure

@@ -38,9 +38,6 @@ End_Object
 Use oEditContextMenu.pkg
 // The window that shows while Run tests compiles and runs the test program (oTestBuilder.vw)
 Use BuilderRunPanel.pkg
-// The window that shows what Write test stubs wrote - one to resize (oTestBuilder.vw)
-Use BuilderResultDialog.dg
-Use BuilderMethodsDialog.dg          // the lists of methods, opened with Show methods...
 // The box that asks for a line of text - Fill in stubs: Other...'s command line (oTestBuilder.vw)
 Use FTInputBox.dg
 
@@ -191,6 +188,12 @@ Object oMain is a Panel
 
     Object oClientArea is a ClientArea
         Use FTStdAbout.pkg              // the About dialog as a FlexTron page (RDCFlexTron); Help\About.html is its file
+
+        // The dialogs, Used here as the view is: every window object at the same level. Each is reached through
+        // its main access message at the bottom of its file (Popup_Handle), never by its object name.
+        // The window that shows what Write test stubs wrote - one to resize (oTestBuilder.vw)
+        Use BuilderResultDialog.dg
+        Use BuilderMethodsDialog.dg     // the lists of methods, opened with Show methods...
 
         Use oTestBuilder.vw
 
