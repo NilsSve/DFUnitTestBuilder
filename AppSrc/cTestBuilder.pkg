@@ -621,6 +621,26 @@ Class cTestBuilder is a cObject
         Function_Return iItem
     End_Function
 
+    // How much is left for 3. Add more tests, in words: the iLeft methods the Need more tests list still has, and the
+    // rounds of CI_BuilderMoreTop that makes - "about", as a method a round adds no test for gets a second one, and a
+    // method a new test calls can join the list. "" when none are left. So a long list reads as long, not as a loop
+    // that never ends (2026-12-13: 1500 methods, about 150 rounds, looked like one). Pure.
+    Function MoreTestsLeft Integer iLeft Returns String
+        Integer iRounds
+        If (iLeft <= 0) Begin
+            Function_Return ""
+        End
+        If (iLeft <= CI_BuilderMoreTop) Begin
+            Function_Return (If((iLeft = 1), "1 method left: the last round.", (String(iLeft) + " methods left: the last round.")))
+        End
+        Move ((iLeft - Mod(iLeft, CI_BuilderMoreTop)) / CI_BuilderMoreTop) to iRounds
+        If (Mod(iLeft, CI_BuilderMoreTop) > 0) Begin
+            Increment iRounds
+        End
+        Function_Return (String(iLeft) + " methods left: about " + String(iRounds) + " rounds of " + String(CI_BuilderMoreTop) + ;
+            " - stop when the tests are enough.")
+    End_Function
+
     // The file an Add more tests round's methods wait in (CS_BuilderMoreRound), beside the record sRecord
     // (MoreRecordFile). Pure.
     Function MoreRoundFile String sRecord Returns String
@@ -3956,7 +3976,7 @@ Class cTestBuilder is a cObject
             If (bOk = False) Begin
                 Function_Return False
             End
-            Move ("The workspace file now names the DFUnit library. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Move ("The workspace file now names the DFUnit library: RDC DFUnit " + CS_BuilderDFUnitVersion + ", " + CS_BuilderDFUnitPage + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
         End
         Get InstallPackages Analysis.WS (&asLog) to bOk
         Function_Return bOk

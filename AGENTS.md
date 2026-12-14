@@ -20,8 +20,8 @@ methods and commands) and a `CLAUDE.md` that brings it in. Read that file first 
 together.
 
 Where they are: after Set up test program, in `<workspace>\UnitTests\` (`o<File>-Tests.pkg`, already `Use`d by
-`oUnit_Tests.pkg`); after Write test stubs, in `<workspace>\DFUnitTestBuilder\`, with `TestCoverageReport.txt`. The
-report names each method's file and line, and why it is risky - read it first.
+`oUnit_Tests.pkg`); after Write test stubs, in `<workspace>\DFUnitTests\Stubs\`, with `TestCoverageReport.txt` in
+`<workspace>\DFUnitTests\`. The report names each method's file and line, and why it is risky - read it first.
 
 What a stub is: a `{ Published = True }` procedure that declares the method's parameters as locals, calls the method,
 and fails with `Send Assert False "...: TODO ..."`. A class's method is called on an object the stub creates
@@ -38,8 +38,9 @@ How to fill one in:
    a copy of the data, never the live database.
 4. Never change the code under test to make a test pass. A test that shows a bug stays failing; report it.
 5. Delete stubs not worth a test (`Construct_Object`, `End_Construct_Object`, event handlers the runtime sends).
-6. Stubs from `<workspace>\DFUnitTestBuilder\`: copy the file into the test program's folder and add a `Use` line for
-   it to `oUnit_Tests.pkg`.
+6. Stubs in `<workspace>\DFUnitTests\Stubs\`: when the workspace keeps its tests in `DFUnitTests` (New stubs go:
+   kept with the tests), the test program compiles them where they are, and Run tests moves each one up once it is
+   filled in. Else copy the file into the test program's folder and add a `Use` line for it to `oUnit_Tests.pkg`.
 7. Compile the test program and run it from `Programs\`: `UnitTests64.exe -c`. Every test either passes or fails for
    a reason you can name.
 

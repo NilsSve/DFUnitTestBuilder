@@ -7,8 +7,9 @@
 //
 // Analyze reads the workspace and shows an overview below; 'Show methods...' opens its lists of methods, one at a
 // time, in a window of their own (BuilderMethodsDialog.dg); nothing is written. Write test stubs writes the whole report
-// and the stubs into the workspace's DFUnitTestBuilder folder - the last run's files there go to the Recycle Bin
-// first - and changes no source file; the folder shows under the buttons, and Open shows it in Explorer. The combo says how many of the
+// into the workspace's DFUnitTests folder and the stubs into its Stubs folder - the last run's files there go to the
+// Recycle Bin first, unless the workspace keeps its tests there - and changes no source file; the folder shows under
+// the buttons, and Open shows it in Explorer. The combo says how many of the
 // riskiest methods are named first in the report and get a stub. Set up test program gives a workspace without a
 // DFUnit test program one, ready to build, after a Yes: it changes the workspace file. Both write AGENTS.md beside the
 // stubs, and Fill in stubs starts the AI coding tool chosen under it on them, after a Yes. The last workspace
@@ -530,15 +531,15 @@ Object oTestBuilder is a cRDCView
 
         If (iState = CI_DFUnitNotInstalled) Begin
             Move "The workspace file names DFUnit, but DFUnit is not installed: the workspace's DfPkg folder does not have it." to sWhat
-            Move ("Yes: DataFlex's df-cli installs DFUnit " + CS_BuilderDFUnitVersion + " into the workspace now.") to sYes
+            Move ("Yes: DataFlex's df-cli installs RDC DFUnit " + CS_BuilderDFUnitVersion + " (" + CS_BuilderDFUnitPage + ") into the workspace now.") to sYes
         End
         Else If (bDfCli) Begin
             Move "The workspace does not have DFUnit - neither as a library nor as a package." to sWhat
-            Move ("Yes: DFUnit " + CS_BuilderDFUnitVersion + " is added to the workspace file, and DataFlex's df-cli installs it into the workspace now.") to sYes
+            Move ("Yes: RDC DFUnit " + CS_BuilderDFUnitVersion + " (" + CS_BuilderDFUnitPage + ") is added to the workspace file, and DataFlex's df-cli installs it into the workspace now.") to sYes
         End
         Else Begin
             Move "The workspace does not have DFUnit - neither as a library nor as a package." to sWhat
-            Move ("Yes: DFUnit " + CS_BuilderDFUnitVersion + " is added to the workspace file. It cannot be installed now - DataFlex's df-cli.exe is not on this computer - so the Studio installs it the next time it opens the workspace.") to sYes
+            Move ("Yes: RDC DFUnit " + CS_BuilderDFUnitVersion + " (" + CS_BuilderDFUnitPage + ") is added to the workspace file. It cannot be installed now - DataFlex's df-cli.exe is not on this computer - so the Studio installs it the next time it opens the workspace.") to sYes
         End
         If (bDfCli) Begin
             Move (sYes + " If this computer does not have DFUnit yet, df-cli downloads it from GitHub first. That can take a minute.") to sYes
@@ -1252,7 +1253,9 @@ Object oTestBuilder is a cRDCView
         If (IsMoreTestsStep(Self)) Begin
             // step 2 has nothing to do here (Step2HasWork is False): its button is disabled and its box greyed out, which
             // says so - only a larger choice that would still write stubs is worth a word (2026-12-13)
-            Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to existing unit tests, that have few tests and many branches.") to sMore
+            // ...and how many methods are left for it: a long list read as a loop that never ends (2026-12-13)
+            Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to existing unit tests, that have few tests and many branches. " + ;
+                MoreTestsLeft(oBuilder, SizeOfArray(Analysis.aMore))) to sMore
             If (pbTopWritesNone(Self) = False and Step2Advice(Self) <> "") Begin
                 Function_Return (sDone + " " + Step2Advice(Self) + " Or click " + sMore)
             End

@@ -2466,4 +2466,16 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // Step 3 says how much is left of the Need more tests list: the methods, and the rounds of 10 they make -
+        // rounded up, as the last round takes the rest
+        {Published = True}
+        Procedure TestBuilder_MoreTestsLeft
+            Send AssertSAreEqual "" (MoreTestsLeft(oBuilder, 0)) "none left: nothing said"
+            Send AssertSAreEqual "1 method left: the last round." (MoreTestsLeft(oBuilder, 1))
+            Send AssertSAreEqual "10 methods left: the last round." (MoreTestsLeft(oBuilder, 10))
+            Send AssertSAreEqual "11 methods left: about 2 rounds of 10 - stop when the tests are enough." (MoreTestsLeft(oBuilder, 11))
+            Send AssertSAreEqual "20 methods left: about 2 rounds of 10 - stop when the tests are enough." (MoreTestsLeft(oBuilder, 20))
+            Send AssertSAreEqual "1458 methods left: about 146 rounds of 10 - stop when the tests are enough." (MoreTestsLeft(oBuilder, 1458))
+        End_Procedure
+
     End_Object
