@@ -1692,7 +1692,7 @@ Object oTestBuilder is a cRDCView
         Move "When every test passes, step 3 becomes Add more tests: for methods with many branches, few tests - a test calls" to asLines[SizeOfArray(asLines)]
         Move "them, but they have more If, Case and loop branches than tests. The AI tool adds tests for the branches - then 4 again." to asLines[SizeOfArray(asLines)]
         Move "" to asLines[SizeOfArray(asLines)]
-        Move "The Next line above says what to do now." to asLines[SizeOfArray(asLines)]
+        Move "The 'Instructions:' line above says what to do now." to asLines[SizeOfArray(asLines)]
         Function_Return (StrJoinFromArray(asLines, (Character(13) + Character(10))))
     End_Function
 
