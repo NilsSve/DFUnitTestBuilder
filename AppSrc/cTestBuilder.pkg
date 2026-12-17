@@ -70,8 +70,9 @@ Define CS_BuilderPromptMark    for "{prompt}"
 // sandbox; switched off (as it is until set), it runs read-only whatever --sandbox asks for - 2026-12-17, nothing got
 // written. The unelevated sandbox hung every command; the elevated one works, after a one-time setup from an
 // administrator shell: codex sandbox setup --elevated --current-user. Not `codex exec`: it asks nothing, and has no
-// --ask-for-approval.
-Define CS_BuilderCodexArguments for "-c windows.sandbox=elevated --sandbox workspace-write --ask-for-approval on-request"
+// --ask-for-approval. tui.notifications=false: in a cmd window Codex's notice that a turn is done is the BEL
+// character, the computer's beep (2026-12-17).
+Define CS_BuilderCodexArguments for "-c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request"
 
 // The subfolder of CS_BuilderFolder new stubs are written to (NewStubsFolder)
 Define CS_BuilderStubsFolder for "Stubs"

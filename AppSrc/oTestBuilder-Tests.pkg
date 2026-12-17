@@ -867,7 +867,7 @@
             Send AssertSAreEqual "gemini" (AIToolProgram(oBuilder, CS_BuilderAIToolGemini))
             Send AssertSAreEqual "copilot" (AIToolProgram(oBuilder, CS_BuilderAIToolCopilot))
             Send AssertSAreEqual "" (AIToolProgram(oBuilder, CS_BuilderAIToolOther)) "Other... has no program of its own"
-            Send AssertSAreEqual ('-c windows.sandbox=elevated --sandbox workspace-write --ask-for-approval on-request "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCodex)) "Codex: the elevated sandbox, write in the workspace, ask for more - then the instruction"
+            Send AssertSAreEqual ('-c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCodex)) "Codex: the elevated sandbox, no beep, write in the workspace, ask for more - then the instruction"
             Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolGemini)) "Gemini CLI needs -i to stay open"
             Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCopilot)) "Copilot CLI too"
             Send AssertSAreEqual "" (AIToolArguments(oBuilder, "Nobody's tool"))

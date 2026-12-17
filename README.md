@@ -17,7 +17,7 @@ It works with these command-line AI coding tools:
 | AI tool | Program | Started as |
 | --- | --- | --- |
 | Claude Code | `claude` | `claude "<instruction>"` |
-| Codex CLI (OpenAI) | `codex` | `codex -c windows.sandbox=elevated --sandbox workspace-write --ask-for-approval on-request "<instruction>"` |
+| Codex CLI (OpenAI) | `codex` | `codex -c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request "<instruction>"` |
 | Gemini CLI (Google) | `gemini` | `gemini -i "<instruction>"` |
 | Copilot CLI (GitHub) | `copilot` | `copilot -i "<instruction>"` |
 | Other... | any | the command line you type, with `{prompt}` where the instruction goes |
@@ -30,7 +30,7 @@ The AI CLI tool must be installed and signed in; DFUnitTestBuilder only starts i
 codex sandbox setup --elevated --current-user
 ```
 
-DFUnitTestBuilder then starts Codex in that sandbox: it may write in the workspace folder, and asks in its window before anything else. No `.codex\config.toml` is needed in the workspace.
+DFUnitTestBuilder then starts Codex in that sandbox: it may write in the workspace folder, and asks in its window before anything else. It also starts with Codex's notifications off: in a console window they are the computer's beep. No `.codex\config.toml` is needed in the workspace.
 
 ## What it does
 
