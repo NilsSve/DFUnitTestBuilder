@@ -501,6 +501,7 @@
             Send Assert (sAll contains ('--output-dir "' + sRoot + 'Programs"')) "into the Programs folder - no \ before the closing quote"
             Send Assert (sAll contains "Start-Process .\UnitTests64.exe -ArgumentList '-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt' -Wait") "the run command, from the current folder, waiting for it"
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
+            Send Assert (sAll contains "run df-cli and the test program outside it") "a sandboxed AI tool runs the compile and the tests as the user"
             Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
             Send Assert (sAll contains "must send `UnExpectError` itself") "DFUnit keeps an expected error until the test ends it"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"

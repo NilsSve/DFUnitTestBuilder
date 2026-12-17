@@ -5876,6 +5876,13 @@ Class cTestBuilder is a cObject
             Move (Left(sExe, (Length(sExe) - 6))) to sBase
             Move "## Compile and run" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
+            // 2026-12-17: Codex ran the test program in its elevated sandbox - as the Windows user CodexSandboxOffline,
+            // on a hidden desktop. Every run hung at a message box nobody saw (its sound was heard), and wrote no results.
+            Move "**In a sandbox (Codex CLI on Windows, say): run df-cli and the test program outside it.** Ask the user's permission" to asOut[SizeOfArray(asOut)]
+            Move "to run each of the two commands below unsandboxed (escalated). Inside the sandbox they run as another Windows user," to asOut[SizeOfArray(asOut)]
+            Move "on a desktop nobody sees: a DataFlex message box there waits for a click that never comes, the run hangs, and no" to asOut[SizeOfArray(asOut)]
+            Move "results are written. Writing the test files needs no such permission." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
             If (sDfCli <> "") Begin
                 Move ("After each file you fill in: compile the test program, from the workspace folder `" + sHome + "`:") to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
