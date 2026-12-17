@@ -145,7 +145,7 @@
         {Published = True}
         Procedure TestBuilder_IniWorkspaceRun
             String sRoot sFolder sAll sBreak sKeptBefore
-            String[] asLines asReport asLog asStub
+            String[] asLines asReport asLog asStub asNames asWhy
             tBuilderListRow[] aRows
             tBuilderWorkspace WS
             tBuilderResult Analysis
@@ -259,6 +259,19 @@
             End
             Get ListCountLines of oBuilder Analysis 20 to asReport
             Send Assert (asReport[0] contains "(and 1 no unit test can run - NotUnitTested.txt)") "counted on the Test first line"
+
+            // as Codex wrote it (2026-12-17): a heading sentence, then "Name - why"; ":" does too
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Not unit tested: the method has machine or UI effects that cannot be controlled." to asLines[0]
+            Move "" to asLines[1]
+            Move "RegistrySxSInfo - reads the installed COM registry; assertions would depend on this machine." to asLines[2]
+            Move "Run_Program: starts another program" to asLines[3]
+            Move "Total    // it opens a dialog" to asLines[4]
+            Move "Gone" to asLines[5]
+            Send _WriteFile (sRoot + "Kept\" + CS_BuilderNotTestedRecord) asLines
+            Get NotTestedEntries of oBuilder (sRoot + "Kept\" + CS_BuilderNotTestedRecord) (&asWhy) to asNames
+            Send AssertSAreEqual "registrysxsinfo|run_program|total|gone" (StrJoinFromArray(asNames, "|")) "the first word of each entry; the heading sentence is none"
+            Send AssertSAreEqual "reads the installed COM registry; assertions would depend on this machine.|starts another program|it opens a dialog|" (StrJoinFromArray(asWhy, "|")) "the reasons, after -, : or //"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 

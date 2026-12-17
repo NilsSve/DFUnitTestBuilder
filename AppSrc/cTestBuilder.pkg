@@ -692,10 +692,14 @@ Class cTestBuilder is a cObject
     // The methods the list of those no unit test can run (NotTestedFile) names, lowercase - a line each: the name,
     // then "//" and why; "//" lines and blank ones left out - and asWhy, each one's reason, "" when its line gives
     // none. Empty when there is no such file. Pure, but for reading it.
+    // 2026-12-17: Codex wrote "RegistrySxSInfo - reads the registry", under a heading sentence: the whole line was
+    // taken as a name, so no method on it left the lists, and the AI tool was sent to them again. The name is the
+    // line's first word, and "-" or ":" after it does as "//"; a line whose first word is followed by anything else
+    // is a sentence, not an entry.
     Function NotTestedEntries String sFile String[] ByRef asWhy Returns String[]
         String[] asLines asNames asNone
-        String sLine sName sWhy
-        Integer iItem iSlash
+        String sLine sName sWhy sRest sChar
+        Integer iItem iEnd
         Move asNone to asWhy
         If (sFile = "") Begin
             Function_Return asNames
@@ -706,16 +710,35 @@ Class cTestBuilder is a cObject
         Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
         For iItem from 0 to (SizeOfArray(asLines) - 1)
             Move (Trim(asLines[iItem])) to sLine
-            Move (Pos("//", sLine)) to iSlash
-            If (sLine <> "" and iSlash <> 1) Begin
-                Move sLine to sName
+            If (sLine <> "" and Left(sLine, 2) <> "//") Begin
+                // the first word: a method name's characters
+                Move 0 to iEnd
+                Move "x" to sChar
+                While (iEnd < Length(sLine) and sChar <> "")
+                    Move (Mid(sLine, 1, (iEnd + 1))) to sChar
+                    If (Pos(Lowercase(sChar), "abcdefghijklmnopqrstuvwxyz0123456789_$#@") > 0) Begin
+                        Increment iEnd
+                    End
+                    Else Begin
+                        Move "" to sChar
+                    End
+                Loop
+                Move (Left(sLine, iEnd)) to sName
+                Move (Trim(Right(sLine, (Length(sLine) - iEnd)))) to sRest
                 Move "" to sWhy
-                If (iSlash > 1) Begin
-                    Move (Trim(Left(sLine, (iSlash - 1)))) to sName
-                    Move (Trim(Mid(sLine, Length(sLine), (iSlash + 2)))) to sWhy
+                If (Left(sRest, 2) = "//") Begin
+                    Move (Trim(Right(sRest, (Length(sRest) - 2)))) to sWhy
                 End
-                Move (Lowercase(sName)) to asNames[SizeOfArray(asNames)]
-                Move sWhy to asWhy[SizeOfArray(asWhy)]
+                Else If (Left(sRest, 1) = "-" or Left(sRest, 1) = ":") Begin
+                    Move (Trim(Right(sRest, (Length(sRest) - 1)))) to sWhy
+                End
+                Else If (sRest <> "") Begin
+                    Move "" to sName
+                End
+                If (sName <> "") Begin
+                    Move (Lowercase(sName)) to asNames[SizeOfArray(asNames)]
+                    Move sWhy to asWhy[SizeOfArray(asWhy)]
+                End
             End
         Loop
         Function_Return asNames
@@ -6019,8 +6042,10 @@ Class cTestBuilder is a cObject
         Move "" to asOut[SizeOfArray(asOut)]
         // 2026-12-17: the window could not tell when the AI tool was done - the user had to watch it, then click 4
         Move ("**Last, write that same summary into `" + sDoneFile + "`** - plain text, a few lines. DFUnitTestBuilder") to asOut[SizeOfArray(asOut)]
-        Move "watches for that file: it shows the summary, and tells the user you have finished. Write it only when you are" to asOut[SizeOfArray(asOut)]
-        Move "done - not when you stop to ask the user something - and write nothing else into it." to asOut[SizeOfArray(asOut)]
+        // 2026-12-17: Codex stopped with stubs left, and wrote no file - it read "when you are done" as "when all is done"
+        Move "watches for that file: it shows the summary, and tells the user you have stopped. Write it **whenever you stop**" to asOut[SizeOfArray(asOut)]
+        Move "and hand back to the user - all done or not: with work left (stubs not filled in, say), say what is left and why." to asOut[SizeOfArray(asOut)]
+        Move "Only a question you wait for an answer to is not a stop. Write nothing else into it." to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -6188,7 +6213,7 @@ Class cTestBuilder is a cObject
     // names AGENTS.md's folder). 2026-12-17: Codex read the same line at the end of AGENTS.md, and ended without it.
     // No double quote in it. Pure.
     Function DonePromptEnd String sShown Returns String
-        Function_Return (" When you are done - not when you stop to ask something - write your summary into " + sShown + CS_BuilderAIDoneFile + ": DFUnitTestBuilder watches for that file.")
+        Function_Return (" Whenever you stop - all done or not; with work left, say what is left - write your summary into " + sShown + CS_BuilderAIDoneFile + ": DFUnitTestBuilder watches for that file. Only a question you wait for an answer to is not a stop.")
     End_Function
 
     Function FillPrompt String sFolder String sHome Returns String
