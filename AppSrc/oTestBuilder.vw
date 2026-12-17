@@ -124,6 +124,15 @@ Object oTestBuilder is a cRDCView
         Function_Return (pbHasTestProgram(Self) and piLastFailed(Self) = 0 and piPendingStubs(Self) = 0 and psStubsWritten(Self) = "" and SizeOfArray(Analysis.aMore) > 0)
     End_Function
 
+    // Whether step 3 is Fix found bugs: every failing test of the last run is a known bug (// Shows a bug:), the test
+    // program compiles, and no stub waits to be filled in or copied in. Before Add more tests: a bug found is fixed
+    // first. 2026-12-17: until then nothing helped with a found bug - the code had to be changed by hand.
+    Function IsFixBugsStep Returns Boolean
+        Boolean bCompileErrors
+        Get HasCompileErrors to bCompileErrors
+        Function_Return (pbHasTestProgram(Self) and piKnownBugs(Self) > 0 and bCompileErrors = False and piLastFailed(Self) = 0 and piPendingStubs(Self) = 0 and psStubsWritten(Self) = "")
+    End_Function
+
     // The overview in the report box - after the last Run tests' results
     Procedure ShowReport
         tBuilderResult Analysis
@@ -920,7 +929,7 @@ Object oTestBuilder is a cRDCView
         String[] asFolders asLog
         String sSws sFolder sPrompt sCommand sTool sCRLF sComSpec sGit sProgram sTestFolder sTitle sAsk sReads sAsks sStarts
         Integer iAnswer iRecorded
-        Boolean bOk bMore bStarted
+        Boolean bOk bMore bStarted bFix
         String sDone
 
         Move (Character(13) + Character(10)) to sCRLF
@@ -958,11 +967,15 @@ Object oTestBuilder is a cRDCView
         End
         // Else the builder's own folder - made for Add more tests, which needs no stubs
         Get IsMoreTestsStep to bMore
+        Get IsFixBugsStep to bFix
+        If (bFix) Begin
+            Move False to bMore
+        End
         If (sFolder = "") Begin
             Get StubFolder of oBuilder Analysis.WS.sHome to sTestFolder
             Move sTestFolder to asFolders[0]
             Get AgentsFolder of oBuilder asFolders to sFolder
-            If (sFolder = "" and bMore) Begin
+            If (sFolder = "" and (bMore or bFix)) Begin
                 Move (rfDirectoryCreateEx(sTestFolder, False)) to bOk
                 Move sTestFolder to sFolder
             End
@@ -991,6 +1004,14 @@ Object oTestBuilder is a cRDCView
             Move "Check failing tests" to sTitle
             Move (AIToolSubject(Self) + " can check the failing tests for you: fix a test that is wrong, and mark one that shows a bug in the code under test.") to sAsk
             Move " - the failing tests are listed there first - and does what it says." to sReads
+        End
+        Else If (bFix) Begin
+            Get FixBugsPrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
+            Move "Fix found bugs" to sTitle
+            Move ("Careful: this step changes the code under test - the workspace's own code, not only test files." + sCRLF + sCRLF + ;
+                AIToolSubject(Self) + " can fix the " + If((piKnownBugs(Self) = 1), "bug a test found", (String(piKnownBugs(Self)) + " bugs the tests found")) + ;
+                ": for each it changes the method under test - the smallest change that makes its test pass - and takes the test's // Shows a bug: mark away. A bug it is not sure of, it leaves. Look at each change before you keep it.") to sAsk
+            Move " - the bugs are listed there under Found bugs - and does what it says." to sReads
         End
         Else If (bMore) Begin
             Get MorePrompt of oBuilder sFolder Analysis.WS.sHome to sPrompt
@@ -1049,7 +1070,7 @@ Object oTestBuilder is a cRDCView
             "The instruction is also copied, so you can paste it into another AI coding tool instead." + sCRLF + sCRLF + ;
             "Start " + AIToolShown(Self) + " now?" + sCRLF + ;
             "Yes - start it." + sCRLF + ;
-            "No - do not start it.") sTitle (If((sGit = ""), MB_DEFBUTTON1, MB_DEFBUTTON2)) to iAnswer
+            "No - do not start it.") sTitle (If((sGit = "" and bFix = False), MB_DEFBUTTON1, MB_DEFBUTTON2)) to iAnswer
         If (iAnswer <> MBR_Yes) Begin
             Procedure_Return
         End
@@ -1496,7 +1517,7 @@ Object oTestBuilder is a cRDCView
         If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
             Function_Return False
         End
-        Function_Return (HasCompileErrors(Self) or piLastFailed(Self) > 0 or IsMoreTestsStep(Self) or piPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
+        Function_Return (HasCompileErrors(Self) or piLastFailed(Self) > 0 or IsFixBugsStep(Self) or IsMoreTestsStep(Self) or piPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
     End_Function
 
     // Whether the choice under '2.' (oTop_cf) matters now: after an analysis that found methods worth a test, unless
@@ -1618,6 +1639,9 @@ Object oTestBuilder is a cRDCView
         If (Step2HasWork(Self)) Begin
             Function_Return (Step2Advice(Self) + " " + sDone)
         End
+        If (IsFixBugsStep(Self)) Begin
+            Function_Return (sDone + " Fix the code in the Studio, or click 3. Fix found bugs: " + AIToolShown(Self) + " changes the code under test for " + If((piKnownBugs(Self) = 1), "it", "them") + " - only once you say yes.")
+        End
         If (IsMoreTestsStep(Self)) Begin
             // step 2 has nothing to do here (Step2HasWork is False): its button is disabled and its box greyed out, which
             // says so - only a larger choice that would still write stubs is worth a word (2026-12-13)
@@ -1677,6 +1701,9 @@ Object oTestBuilder is a cRDCView
         Else If (piLastFailed(Self) > 0) Begin
             Set Label of oFillIn_btn to ("3. Check " + String(piLastFailed(Self)) + If((piLastFailed(Self) = 1), " failing test...", " failing tests..."))
         End
+        Else If (IsFixBugsStep(Self)) Begin
+            Set Label of oFillIn_btn to ("3. Fix " + String(piKnownBugs(Self)) + If((piKnownBugs(Self) = 1), " found bug...", " found bugs..."))
+        End
         Else If (IsMoreTestsStep(Self)) Begin
             Set Label of oFillIn_btn to "3. Add more tests..."
         End
@@ -1715,6 +1742,8 @@ Object oTestBuilder is a cRDCView
         Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: the AI tool fixes a test" to asLines[SizeOfArray(asLines)]
         Move "   that is wrong, and marks one that shows a bug in the code - listed under Found bugs from then on, and shown with" to asLines[SizeOfArray(asLines)]
         Move "   its test's code in Found bugs... Open in Studio opens the workspace, to step through a failing test." to asLines[SizeOfArray(asLines)]
+        Move "   When only found bugs fail, step 3 becomes Fix found bugs: the AI tool changes the code under test for them -" to asLines[SizeOfArray(asLines)]
+        Move "   the one step that does, and only after you say yes." to asLines[SizeOfArray(asLines)]
         Move "" to asLines[SizeOfArray(asLines)]
         Move "When every test passes, step 3 becomes Add more tests: for methods with many branches, few tests - a test calls" to asLines[SizeOfArray(asLines)]
         Move "them, but they have more If, Case and loop branches than tests. The AI tool adds tests for the branches - then 4 again." to asLines[SizeOfArray(asLines)]
@@ -1916,7 +1945,7 @@ Object oTestBuilder is a cRDCView
         Set Size to 13 112
         Set Location to 88 288
         Set Label to "3. Fill in stubs..."
-        Set psToolTip to "Starts the AI coding tool chosen under this button, in a window of its own in the workspace folder, told to read AGENTS.md. Its job follows the last test run, and the button says which: Fill in stubs - real values and results for the stubs' TODOs, for the methods no test calls; Fix compile errors; Check failing tests; or, when every test passes, Add more tests - new tests, no stubs, added to existing unit tests that have few tests and many branches. The instruction goes on the clipboard too, for any other AI tool."
+        Set psToolTip to "Starts the AI coding tool chosen under this button, in a window of its own in the workspace folder, told to read AGENTS.md. Its job follows the last test run, and the button says which: Fill in stubs - real values and results for the stubs' TODOs, for the methods no test calls; Fix compile errors; Check failing tests; Fix found bugs - the one job that changes the code under test, after you say yes; or, when every test passes, Add more tests - new tests, no stubs, added to existing unit tests that have few tests and many branches. The instruction goes on the clipboard too, for any other AI tool."
 
         // Disabled when there is nothing for the AI tool to do: no stub to fill in, no test failing, no test to add
         Function IsEnabled Returns Boolean

@@ -544,6 +544,8 @@
             Send Assert (sAll contains "Only `Request_Save` moves the field buffer into the record buffer") "a data dictionary's save order"
             Send Assert (sAll contains "## Found bugs - leave these failing") "the known bugs apart"
             Send Assert (sAll contains "- `Test_Limit` - the limit refuses its own maximum") "...with the reason"
+            Send Assert (sAll contains "### Fixing the found bugs - only when your instruction asks for it") "how to fix them, when asked"
+            Send Assert (Pos("### Fixing the found bugs", sAll) > Pos("## Found bugs", sAll)) "under the found bugs"
             Send AssertFalse (sAll contains "`Test_Limit` - fails") "a known bug is not one to check"
             Send Assert (Pos("## Failing tests", sAll) < Pos("## The methods, riskiest first", sAll)) "before the stubs"
 
@@ -817,6 +819,11 @@
             Send Assert (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "write your summary into UnitTests\AIDone.txt") "every prompt asks for it"
             Send Assert (CompilePrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "write your summary into UnitTests\AIDone.txt")
             Send Assert (MorePrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "write your summary into UnitTests\AIDone.txt")
+            Move (FixBugsPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\")) to sPrompt
+            Send Assert (sPrompt contains "Read UnitTests\AGENTS.md and fix the bugs it lists under Found bugs") "fix the found bugs"
+            Send Assert (sPrompt contains "Fixing the found bugs") "as its section says"
+            Send Assert (sPrompt contains "write your summary into UnitTests\AIDone.txt") "the done file"
+            Send AssertIAreEqual 0 (Pos('"', sPrompt)) "no double quote: one command-line argument"
             Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (AIToolParameters(oBuilder, ('"C:\Bin\claude.exe" "' + CS_BuilderPromptMark + '"'), 'Fill "in"')) "one argument; a double quote becomes a single one"
             Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
         End_Procedure
@@ -1546,7 +1553,7 @@
                 Send AssertSAreEqual "    + 1 stub not filled in yet: it fails until the TODOs are filled in - step 3." asLines[2]
                 Send AssertSAreEqual "" asLines[3] "a blank line above the found bugs"
                 Send AssertSAreEqual "    Found bugs - a test that found a bug in the code under test, marked // Shows a bug: in its test" asLines[4] "what a found bug is"
-                Send AssertSAreEqual "    file. It fails until the code is fixed - it needs to be changed from the Studio:" asLines[5] "wrapped"
+                Send AssertSAreEqual "    file. It fails until the code is fixed - in the Studio, or by step 3, Fix found bugs:" asLines[5] "wrapped"
                 Send AssertSAreEqual "" asLines[6] "a blank line under the heading"
                 Send AssertSAreEqual "      Shop / oOrder_Tests / Test Limit Is Allowed" asLines[7] "the test"
                 Send AssertSAreEqual "        File:       Tests\oOrder-Tests.pkg, line 9" asLines[8] "where it is, from the workspace"
