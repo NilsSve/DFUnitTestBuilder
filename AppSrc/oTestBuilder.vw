@@ -81,6 +81,10 @@ Object oTestBuilder is a cRDCView
     Property String psAIDoneFile ""
     Property String psAIToolStarted ""
     Property Boolean pbAIWindowWatched False
+    // The workspace's Filelist.cfg kept aside while an AI tool runs - it runs the tests itself - and its path
+    // (SaveFilelistCopy): put back when the tool is done, if a test changed it (FilelistAfterAI)
+    Property String psAIFilelistCopy ""
+    Property String psAIFilelist ""
     // True when no choice under button 2 writes a new stub, not even All (RefreshTopChoices): the box is greyed out
     Property Boolean pbTopWritesNone False
     // True while RefreshTopChoices refills the box under button 2 - its OnChange then saves nothing
@@ -1066,6 +1070,11 @@ Object oTestBuilder is a cRDCView
         Set psAIDoneFile to sDone
         Set psAIFinished to ""
         Set psAIToolStarted to (AIToolSubject(Self))
+        // The tool runs the tests too: a test that changes Filelist.cfg must not leave the change behind. A copy
+        // left by a tool before, never looked at, is looked at first.
+        Send FilelistAfterAI
+        Set psAIFilelist to Analysis.WS.sFilelist
+        Set psAIFilelistCopy to (SaveFilelistCopy(oBuilder, Analysis.WS.sFilelist))
         // Started with its handle kept, so the window can tell when its window is closed (2026-12-17); if that
         // fails, the way it was started before - then only AIDone.txt says it is done
         Get StartProcess of oAIProcess (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome True to bStarted
@@ -1083,6 +1092,22 @@ Object oTestBuilder is a cRDCView
     // Every 2 seconds while an AI tool step 3 started runs (oAIWatch_tmr): when it has written AIDone.txt, its summary
     // goes at the top of the report and the Next line says it has finished; when its window is closed, the Next line
     // says so, and the watching stops.
+    // When an AI tool is done: the workspace's Filelist.cfg put back as it was before it started, if a test changed
+    // it - the line about it at the top of the report.
+    Procedure FilelistAfterAI
+        String sLine sReport
+
+        If (psAIFilelistCopy(Self) = "") Begin
+            Procedure_Return
+        End
+        Get PutFilelistBack of oBuilder (psAIFilelist(Self)) (psAIFilelistCopy(Self)) to sLine
+        Set psAIFilelistCopy to ""
+        If (sLine <> "") Begin
+            Get Value of oReport_edt to sReport
+            Set Value of oReport_edt to (Trim(sLine) + Character(13) + Character(10) + Character(13) + Character(10) + sReport)
+        End
+    End_Procedure
+
     Procedure CheckAIDone
         String[] asDone
         String sReport sCRLF sTool
@@ -1098,6 +1123,7 @@ Object oTestBuilder is a cRDCView
                 Set Value of oReport_edt to (StrJoinFromArray(asDone, sCRLF) + sCRLF + sReport)
             End
             Set psAIFinished to (sTool + " has finished - what it says it did is at the top of the report.")
+            Send FilelistAfterAI
             Send UpdateSteps
             If (pbAIWindowWatched(Self) = False) Begin
                 Set pbEnabled of oAIWatch_tmr to False
@@ -1111,6 +1137,7 @@ Object oTestBuilder is a cRDCView
                 Set pbEnabled of oAIWatch_tmr to False
                 If (psAIStarted(Self) <> "" and psAIFinished(Self) = "") Begin
                     Set psAIFinished to (sTool + "'s window was closed, without saying it had finished.")
+                    Send FilelistAfterAI
                     Send UpdateSteps
                 End
             End

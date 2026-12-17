@@ -1213,6 +1213,47 @@
             Move (rfDeleteFile(sFile)) to bOk
         End_Procedure
 
+        // The workspace's Filelist.cfg: where it is, and put back after a run when a test changed it - left alone
+        // when none did (2026-12-17: trial runs had left 8 entries in a workspace's real Filelist.cfg)
+        {Published = True}
+        Procedure TestBuilder_FilelistPutBack
+            String[] asWrite asRead
+            String sFile sCopy sLine sChanged
+            Boolean bOk
+            Send AssertSAreEqual "C:\WS\Data\Filelist.cfg" (FilelistPath(oBuilder, "", "C:\WS\")) "none named: Data\Filelist.cfg"
+            Send AssertSAreEqual "C:\WS\Data\Other.cfg" (FilelistPath(oBuilder, "Data/Other.cfg", "C:\WS")) "relative to Home"
+            Send AssertSAreEqual "D:\Lists\Filelist.cfg" (FilelistPath(oBuilder, "D:\Lists\Filelist.cfg", "C:\WS\")) "a full path as it is"
+            Send AssertSAreEqual "" (SaveFilelistCopy(oBuilder, (_Root(Self) + "Filelist\NoSuch.cfg"))) "no file: no copy"
+            Send AssertSAreEqual "" (PutFilelistBack(oBuilder, (_Root(Self) + "Filelist\NoSuch.cfg"), "")) "no copy: nothing to say"
+
+            Move (_Root(Self) + "Filelist\Filelist.cfg") to sFile
+            Move "slot 1 before" to asWrite[0]
+            Send _WriteFile sFile asWrite
+
+            // unchanged: nothing said, the copy gone
+            Get SaveFilelistCopy of oBuilder sFile to sCopy
+            Send Assert (sCopy <> "" and vFilePathExists(sCopy)) "the copy is made"
+            Get PutFilelistBack of oBuilder sFile sCopy to sLine
+            Send AssertSAreEqual "" sLine "no test changed it: nothing to say"
+            Send AssertFalse (vFilePathExists(sCopy)) "and the copy is gone"
+
+            // changed: put back, the changed one kept, and said
+            Get SaveFilelistCopy of oBuilder sFile to sCopy
+            Move "slot 1 AddFileToFileList_Test.dat, written by a test" to asWrite[0]
+            Send _WriteFile sFile asWrite
+            Get PutFilelistBack of oBuilder sFile sCopy to sLine
+            Send Assert (sLine contains ("A test changed " + sFile)) "the report says a test changed it"
+            Send Assert (sLine contains "It is put back as it was before the tests ran") "...and that it is put back"
+            Move (rfReadEncodedFileAsStringArray(sFile)) to asRead
+            Send AssertSAreEqual "slot 1 before" (If(SizeOfArray(asRead) > 0, asRead[0], "")) "the file is as it was before"
+            Move (Left(sCopy, (Length(sCopy) - Length(".before-tests"))) + ".changed-by-tests") to sChanged
+            Send Assert (vFilePathExists(sChanged)) "the changed one is kept"
+            Send AssertFalse (vFilePathExists(sCopy)) "the copy is gone"
+
+            Move (rfDeleteFile(sChanged)) to bOk
+            Move (rfDeleteFile(sFile)) to bOk
+        End_Procedure
+
         // the coverage line counts methods, not tests - beside "Tests run: 99" its 76 must not read as a mismatch
         {Published = True}
         Procedure TestBuilder_TestedLine

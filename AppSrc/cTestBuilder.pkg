@@ -146,6 +146,7 @@ Struct tBuilderWorkspace
     String   sHome            // the workspace's home folder, ending in "\"
     String[] asSourceFolders  // AppSrc and DDSrc folders, full paths ending in "\", each once
     String   sPrograms        // the Programs folder, ending in "\"
+    String   sFilelist        // the full path of its Filelist.cfg (FileList= / "fileList"; Data\Filelist.cfg when it names none)
     String   sDfVersion       // the DataFlex it is for, as its .sws says: "26.0"; [Properties] Version= of an INI one;
                               // "" when it does not say (SourceBom)
     String   sError           // "" when the workspace was read; else why not, in plain words
@@ -380,7 +381,21 @@ Class cTestBuilder is a cObject
         Send AddFolders (IniValue(Self, &asWs, "Workspace", "AppSrcPath")) WS.sHome (&WS.asSourceFolders)
         Send AddFolders (IniValue(Self, &asWs, "Workspace", "DDSrcPath")) WS.sHome (&WS.asSourceFolders)
         Get FullFolder (IniValue(Self, &asWs, "Workspace", "ProgramPath")) WS.sHome to WS.sPrograms
+        Get FilelistPath (IniValue(Self, &asWs, "Workspace", "FileList")) WS.sHome to WS.sFilelist
     End_Procedure
+
+    // The full path of a workspace's Filelist.cfg, from what its .sws or .ws file says (sNamed: "Data\Filelist.cfg",
+    // relative to sHome, or a full path); Data\Filelist.cfg when it says nothing. Pure.
+    Function FilelistPath String sNamed String sHome Returns String
+        Move (Trim(Replaces("/", sNamed, "\"))) to sNamed
+        If (sNamed = "") Begin
+            Move "Data\Filelist.cfg" to sNamed
+        End
+        If (Mid(sNamed, 1, 2) = ":" or Left(sNamed, 2) = "\\") Begin
+            Function_Return sNamed
+        End
+        Function_Return (rfCanonicalPath(vFolderFormat(sHome) + sNamed))
+    End_Function
 
     // The workspace a .sws file describes. WS.sError says, in plain words, why it could not be read.
     Function ReadWorkspace String sSwsFile Returns tBuilderWorkspace
@@ -440,6 +455,7 @@ Class cTestBuilder is a cObject
             If (SizeOfArray(Sws.Paths.asPrograms) > 0) Begin
                 Get FullFolder Sws.Paths.asPrograms[0] WS.sHome to WS.sPrograms
             End
+            Get FilelistPath Sws.Paths.sFileList WS.sHome to WS.sFilelist
         End
         Else Begin
             // Earlier releases: the .sws names a .ws file, which holds the paths - and the release it is for
@@ -5619,6 +5635,12 @@ Class cTestBuilder is a cObject
         Move "  DDO, `Move` the values into the table's buffer (`Move 'x' to Customer.Name`), then call the event. To test the" to asOut[SizeOfArray(asOut)]
         Move "  whole save: `Set Field_Changed_Value`, `Send Request_Save`, then check `Err` and the record - on a copy of the" to asOut[SizeOfArray(asOut)]
         Move "  data (rule 4). An event that sends `UserError` raises an error: put `ExpectError` / `UnExpectError` around it." to asOut[SizeOfArray(asOut)]
+        // 2026-12-17: trial runs of a test of a method that adds a table to the filelist left 8 entries in the
+        // workspace's real Filelist.cfg, one per run, each stopped by an error before its clean-up
+        Move "- Never let a test change the workspace's Filelist.cfg - code that adds a table to it (`Set_Attribute" to asOut[SizeOfArray(asOut)]
+        Move "  DF_FILE_ROOT_NAME`, `Structure_End` on a new slot) writes into the real file, and a run that stops on an error" to asOut[SizeOfArray(asOut)]
+        Move "  before its clean-up leaves the entry behind, once per run. Such a method is not unit tested: list it in" to asOut[SizeOfArray(asOut)]
+        Move ("  " + CS_BuilderNotTestedRecord + " with the reason. (DFUnitTestBuilder puts a changed Filelist.cfg back after a run, and says so.)") to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
@@ -6486,8 +6508,86 @@ Class cTestBuilder is a cObject
     // "" when the tests did not run: asLog then says why. The old results file is deleted first, so a run that
     // writes none is not read as this one. (The exit code tells little: -1 is both "a test failed" and "did not
     // start".)
+    // Where a copy of the workspace's Filelist.cfg is kept while tests run (SaveFilelistCopy): the builder's folder
+    // under the user's temp folder, named after the file's whole path - never in the workspace.
+    Function FilelistCopyFile String sFilelist Returns String
+        String sFolder
+        Integer iVoid
+
+        Get vGetTempPath to sFolder
+        Move (vFolderFormat(sFolder) + "DFUnitTestBuilder\") to sFolder
+        If (vFolderExists(sFolder) = 0) Begin
+            Move (vCreateDirectory(sFolder)) to iVoid
+        End
+        Function_Return (sFolder + Replaces("\", Replaces(":", sFilelist, ""), "_") + ".before-tests")
+    End_Function
+
+    // A copy of the workspace's Filelist.cfg, made before tests run - the test program's or an AI tool's trial runs:
+    // a test that changes the file (adds a table to it, say) must not leave the change behind (PutFilelistBack).
+    // Returns the copy's path; "" when there is no Filelist.cfg, or it could not be copied.
+    Function SaveFilelistCopy String sFilelist Returns String
+        String sCopy
+        Integer iFailed
+        Boolean bVoid
+
+        If (sFilelist = "" or vFilePathExists(sFilelist) = 0) Begin
+            Function_Return ""
+        End
+        Get FilelistCopyFile sFilelist to sCopy
+        Move (rfDeleteFile(sCopy)) to bVoid
+        Move (vCopyFile(sFilelist, sCopy)) to iFailed
+        If (iFailed <> 0 or vFilePathExists(sCopy) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return sCopy
+    End_Function
+
+    // Whether two files differ, by their size and the time they were last written. (A copy keeps the time of the
+    // file it was copied from; a file written to gets a new one.)
+    Function FilesDiffer String sFile1 String sFile2 Returns Boolean
+        tRFSearchResult[] aFile1 aFile2
+
+        Move (rfFileSearch(sFile1, 0, True)) to aFile1
+        Move (rfFileSearch(sFile2, 0, True)) to aFile2
+        If (SizeOfArray(aFile1) = 0 or SizeOfArray(aFile2) = 0) Begin
+            Function_Return (SizeOfArray(aFile1) <> SizeOfArray(aFile2))
+        End
+        If (rfFileSizeLive(sFile1) <> rfFileSizeLive(sFile2)) Begin
+            Function_Return True
+        End
+        Function_Return (aFile1[0].dtLastWriteDateTime <> aFile2[0].dtLastWriteDateTime)
+    End_Function
+
+    // After the tests ran: the workspace's Filelist.cfg as it was before (sCopy, from SaveFilelistCopy) when a test
+    // changed it - the changed one kept beside the copy, as ".changed-by-tests". The line the report shows when a
+    // test changed it; "" when none did. The copy is gone afterwards, unless it could not be put back.
+    Function PutFilelistBack String sFilelist String sCopy Returns String
+        String sChanged
+        Integer iFailed
+        Boolean bVoid
+
+        If (sCopy = "" or vFilePathExists(sCopy) = 0) Begin
+            Function_Return ""
+        End
+        If (FilesDiffer(Self, sFilelist, sCopy) = False) Begin
+            Move (rfDeleteFile(sCopy)) to bVoid
+            Function_Return ""
+        End
+        Move (Left(sCopy, (Length(sCopy) - Length(".before-tests"))) + ".changed-by-tests") to sChanged
+        Move (rfDeleteFile(sChanged)) to bVoid
+        Move (vCopyFile(sFilelist, sChanged)) to iFailed
+        Move (rfDeleteFile(sFilelist)) to bVoid
+        Move (vCopyFile(sCopy, sFilelist)) to iFailed
+        If (iFailed <> 0 or vFilePathExists(sFilelist) = 0) Begin
+            Function_Return ("    ! A test changed " + sFilelist + " (added a table to it, say), and it could not be put back: copy " + sCopy + " over it by hand.")
+        End
+        Move (rfDeleteFile(sCopy)) to bVoid
+        Function_Return ("    ! A test changed " + sFilelist + " (added a table to it, say). It is put back as it was before the tests ran; the changed one is kept as " + sChanged + ;
+            ". A test must leave the workspace's data as it found it - " + CS_BuilderAgentsFile + " says how.")
+    End_Function
+
     Function RunTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns String
-        String sExe sResults
+        String sExe sResults sFilelistCopy sPutBack
         Integer iExitCode iKind
         Boolean bVoid bCoverage
 
@@ -6508,8 +6608,14 @@ Class cTestBuilder is a cObject
         Else If (bCoverage = False) Begin
             Move ("The tests run without coverage: " + sProgram + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'. Add it and compile the test program, and the run also writes which methods the tests called.") to asLog[SizeOfArray(asLog)]
         End
+        // A test that changes Filelist.cfg must not leave the change behind
+        Get SaveFilelistCopy Analysis.WS.sFilelist to sFilelistCopy
         Move (RunShown(Self, sExe, (RunArguments(Self, sProgram, bCoverage) + GroupArguments(Self, pasAlsoRunGroups(Self))), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
         Set piTestSeconds to (piRunSeconds(Self))
+        Get PutFilelistBack Analysis.WS.sFilelist sFilelistCopy to sPutBack
+        If (sPutBack <> "") Begin
+            Move sPutBack to asLog[SizeOfArray(asLog)]
+        End
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
             Move ("The tests were still running after " + String(CI_BuilderTestSeconds) + " seconds, and were ended. A test may be waiting for an answer in a message box: run the tests in the Studio ('Open in Studio') to see it.") to asLog[SizeOfArray(asLog)]
             Function_Return ""
