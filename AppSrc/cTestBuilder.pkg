@@ -1613,9 +1613,9 @@ Class cTestBuilder is a cObject
     // Pure.
     Function ReportLines tBuilderResult Analysis Integer iTop Returns String[]
         String[] asOut
-        String sPath sFile sShown sRunExe sRunBase
+        String sPath sFile sShown sRunExe sRunBase sNote
         Handle hoCoverage
-        Integer iItem iLast iFileMethods iFileCalled iUIFiles
+        Integer iItem iLast iFileMethods iFileCalled iUIFiles iKind
 
         Get phoCoverage to hoCoverage
         Get TopCount Analysis iTop to iTop
@@ -1641,7 +1641,16 @@ Class cTestBuilder is a cObject
         Else Begin
             Move ("No coverage file (*.coverage.txt) was found in " + Analysis.WS.sPrograms + ", so every method counts as not tested.") to asOut[SizeOfArray(asOut)]
             Get TestProgramWithoutCoverage Analysis to sPath
-            If (sPath <> "") Begin
+            Get DFUnitKind Analysis to iKind
+            // 2026-12-17: a workspace on RDC DFUnit 0.1.2 was told to add the Define and run with --coverage - which
+            // that DFUnit cannot do: say which DFUnit records it instead
+            If (iKind = CI_DFUnitKindNoCoverage) Begin
+                Get DFUnitKindNote iKind to sNote
+                Move sNote to asOut[SizeOfArray(asOut)]
+                Move "Move the workspace to it (the DFUnit library's version in the .sws file), then the test program records it with" to asOut[SizeOfArray(asOut)]
+                Move "'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg' - '4. Run tests' offers to add that line." to asOut[SizeOfArray(asOut)]
+            End
+            Else If (sPath <> "") Begin
                 Move ("The test program records none: " + sPath + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'.") to asOut[SizeOfArray(asOut)]
                 Move "'4. Run tests' offers to add it, and its run then writes the coverage file. Or add it yourself, and:" to asOut[SizeOfArray(asOut)]
                 Get TestProgramExe sPath to sRunExe

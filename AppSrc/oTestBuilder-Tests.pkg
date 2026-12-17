@@ -1695,8 +1695,8 @@
         // and the package folder of the version the .sws names
         {Published = True}
         Procedure TestBuilder_DFUnitKind
-            String sRoot
-            String[] asLines asApp
+            String sRoot sReport
+            String[] asLines asApp asReport
             tBuilderResult Analysis
             Boolean bOk
 
@@ -1717,6 +1717,10 @@
             Send _WriteFile (sRoot + "Libs\DFUnit\AppSrc\DFUnit\Application.pkg") asApp
             Send AssertSAreEqual (sRoot + "Libs\DFUnit\AppSrc\") (DFUnitFolder(oBuilder, Analysis)) "the library's AppSrc"
             Send AssertIAreEqual CI_DFUnitKindNoCoverage (DFUnitKind(oBuilder, Analysis)) "no Coverage.pkg"
+            Get ReportLines of oBuilder Analysis 10 to asReport
+            Move (StrJoinFromArray(asReport, "|")) to sReport
+            Send Assert (sReport contains "0.1.3 or later records it") "the report names the DFUnit that records coverage"
+            Send AssertFalse (sReport contains "--coverage") "not told to run with --coverage: this DFUnit cannot"
 
             // a package, two versions installed: the one named
             Move '{ "df": 26.0, "dependencies": [ { "source": "https://github.com/NilsSve/Library-DFUnit.git", "version": "0.1.3" } ] }' to asLines[0]
