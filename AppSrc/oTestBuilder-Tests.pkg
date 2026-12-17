@@ -539,6 +539,7 @@
             Send Assert (sAll contains "1. `Test_Tax` - UnitTests\oOrder-Tests.pkg, line 12 - fails: expected 25") "each with where it is, and why it fails"
             Send Assert (sAll contains "`// Shows a bug: <why, in one line>`") "how to mark a bug in the code"
             Send Assert (sAll contains "An assert must be able to fail") "no assert that always holds"
+            Send Assert (sAll contains "Only `Request_Save` moves the field buffer into the record buffer") "a data dictionary's save order"
             Send Assert (sAll contains "## Found bugs - leave these failing") "the known bugs apart"
             Send Assert (sAll contains "- `Test_Limit` - the limit refuses its own maximum") "...with the reason"
             Send AssertFalse (sAll contains "`Test_Limit` - fails") "a known bug is not one to check"

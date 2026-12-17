@@ -5593,6 +5593,18 @@ Class cTestBuilder is a cObject
         Move "- Never hand the code under test a file or folder that does not exist - or an empty name - unless you have read" to asOut[SizeOfArray(asOut)]
         Move "  that it checks for that first: many DataFlex readers show an error box (`Filename missing`), and the run waits" to asOut[SizeOfArray(asOut)]
         Move "  for a click. Create a real scratch file in `Setup`, and delete it in `TearDown`." to asOut[SizeOfArray(asOut)]
+        // 2026-12-17: Field_Changed_Value, then Get Validate_Save - which read the empty record buffer: a test of an
+        // unquoted name passed it, and was marked as showing a bug in the data dictionary
+        Move "- A data dictionary's save events - `Backout`, `Creating`, `Update`, `Validate_Save`, `Deleting`," to asOut[SizeOfArray(asOut)]
+        Move "  `Validate_Delete` - read the table's record buffer (`Customer.Name`), not the DDO's field buffer that" to asOut[SizeOfArray(asOut)]
+        Move "  `Set Field_Changed_Value` fills. Only `Request_Save` moves the field buffer into the record buffer, in this" to asOut[SizeOfArray(asOut)]
+        Move "  order: lock and re-find the records, `Backout` (existing records), save switched parents, move the changed" to asOut[SizeOfArray(asOut)]
+        Move "  fields to the record buffers, `Creating` (new records), `Update`, `Validate_Save` (non-zero undoes it all)," to asOut[SizeOfArray(asOut)]
+        Move "  save, unlock. So `Set Field_Changed_Value` followed by `Get Validate_Save` checks an empty or old buffer, and" to asOut[SizeOfArray(asOut)]
+        Move "  passes or fails by chance - it is not a bug in the data dictionary. To test one event alone: `Send Clear` the" to asOut[SizeOfArray(asOut)]
+        Move "  DDO, `Move` the values into the table's buffer (`Move 'x' to Customer.Name`), then call the event. To test the" to asOut[SizeOfArray(asOut)]
+        Move "  whole save: `Set Field_Changed_Value`, `Send Request_Save`, then check `Err` and the record - on a copy of the" to asOut[SizeOfArray(asOut)]
+        Move "  data (rule 4). An event that sends `UserError` raises an error: put `ExpectError` / `UnExpectError` around it." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function

@@ -125,6 +125,55 @@ Object oTestBuilder is a cRDCView
         Set Value of oReport_edt to (StrJoinFromArray(asLines, (Character(13) + Character(10))))
     End_Procedure
 
+    // Back to how the window starts, before any analysis: another workspace is in the field (2026-12-17: the last
+    // workspace's analysis, step labels, report and choices stayed until Analyze). psAnalyzed first, so the choices'
+    // OnChange saves nothing into the last workspace's settings.
+    Procedure ResetForWorkspace
+        tBuilderResult NoResult
+        tBuilderTestFailure[] aNoBugs
+        String[] asNone
+        String sHowItWorks
+
+        Set psAnalyzed to ""
+        Set pResult to NoResult
+        Set pasTestResults to asNone
+        Set pbHasTestProgram to False
+        Set piPendingStubs to 0
+        Set piNewStubs to -1
+        Set pasNoStub to asNone
+        Set pbNoStubKnown to False
+        Set piWrittenTop to 0
+        Set piWaitingStubs to 0
+        Set piLastFailed to -1
+        Set piKnownBugs to 0
+        Set paFoundBugs to aNoBugs
+        Set psStubsWritten to ""
+        Set psAIStarted to ""
+        Set pbTopWritesNone to False
+        Set pasOnRequestGroups to asNone
+        Set pasCompileErrors of oBuilder to asNone
+        Set psCompileMoved of oBuilder to ""
+        Set psCompileTried of oBuilder to ""
+        Set pasUseTriedFailed of oBuilder to asNone
+        Set pasAlsoRunGroups of oBuilder to asNone
+        Set pbFillingTop to True
+        Send Combo_Delete_Data of oTop_cf
+        Send Combo_Fill_List of oTop_cf
+        Set Value of oTop_cf to (Combo_Value(oTop_cf, 0))
+        Set pbFillingTop to False
+        Set pbFillingAlsoRun to True
+        Send Combo_Delete_Data of oAlsoRun_cf
+        Send Combo_Fill_List of oAlsoRun_cf
+        Set Value of oAlsoRun_cf to CS_BuilderAlsoRunNothing
+        Set pbFillingAlsoRun to False
+        Set Value of oKeepTests_cf to CS_BuilderKeepAsk
+        Set Value of oOutput_fm to ""
+        // the Get form: HowItWorksText is defined further down
+        Get HowItWorksText to sHowItWorks
+        Set Value of oReport_edt to sHowItWorks
+        Send UpdateSteps
+    End_Procedure
+
     // The workspace in the field, analyzed; False when there is none or it could not be read (the report says why).
     Function AnalyzeWorkspace Returns Boolean
         tBuilderWorkspace WS
@@ -1653,6 +1702,15 @@ Object oTestBuilder is a cRDCView
         Set Label_Col_Offset to 2
         Set psToolTip to "The .sws file of the workspace to analyze"
         Set peAnchors to anTopLeftRight
+
+        // Another workspace: the last one's analysis no longer applies - the window goes back to how it starts
+        Procedure OnChange
+            String sValue
+            Get Value to sValue
+            If (psAnalyzed(oTestBuilder) <> "" and Lowercase(Trim(sValue)) <> Lowercase(psAnalyzed(oTestBuilder))) Begin
+                Send ResetForWorkspace of oTestBuilder
+            End
+        End_Procedure
     End_Object
 
     Object oBrowse_btn is a cRDCButton
