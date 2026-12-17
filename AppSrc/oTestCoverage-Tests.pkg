@@ -594,6 +594,60 @@
             Loop
         End_Procedure
 
+        // A Forward statement names no method to call: the message it passes on is left out, what its arguments call
+        // stays
+        {Published = True}
+        Procedure TestCoverage_WithoutForward
+            Send AssertSAreEqual "" (WithoutForward(oCoverage, "forward send construct_object")) "only the message passed on"
+            Send Assert (WithoutForward(oCoverage, "forward get value  valueof self  to svalue") contains "valueof self") "its arguments stay"
+            Send AssertFalse (WithoutForward(oCoverage, "forward get value  valueof self  to svalue") contains "value  ") "not the message"
+            Send AssertSAreEqual "send construct_object" (WithoutForward(oCoverage, "send construct_object")) "a Send as it is"
+            Send AssertSAreEqual "move forwarded to sx" (WithoutForward(oCoverage, "move forwarded to sx")) "a word that starts with forward"
+        End_Procedure
+
+        // A constructor with no decision is not worth a test, and the Forward lines of other classes' constructors do
+        // not call it; one that decides is worth a test
+        {Published = True}
+        Procedure TestCoverage_ConstructorsTrivial
+            String[] asCode asCalled asRefLines
+            tCoverageMethod[] aMethods
+            Integer iN iItem
+
+            Move "Class cOrder is a cObject" to asCode[0]
+            Move "    Procedure Construct_Object" to asCode[1]
+            Move "        Forward Send Construct_Object" to asCode[2]
+            Move "        Property Integer piTotal 0" to asCode[3]
+            Move "        Property String psName ''" to asCode[4]
+            Move "        Property String psCity ''" to asCode[5]
+            Move "    End_Procedure" to asCode[6]
+            Move "    Procedure End_Construct_Object" to asCode[7]
+            Move "        Forward Send End_Construct_Object" to asCode[8]
+            Move "        If (piTotal(Self) = 0) Begin" to asCode[9]
+            Move "            Set psName to 'none'" to asCode[10]
+            Move "        End" to asCode[11]
+            Move "    End_Procedure" to asCode[12]
+            Move "End_Class" to asCode[13]
+            Move "Class cInvoice is a cObject" to asCode[14]
+            Move "    Procedure Construct_Object" to asCode[15]
+            Move "        Forward Send Construct_Object" to asCode[16]
+            Move "        Property Integer piNumber 0" to asCode[17]
+            Move "        Property Integer piDue 30" to asCode[18]
+            Move "    End_Procedure" to asCode[19]
+            Move "End_Class" to asCode[20]
+            Get ScanFile of oCoverage (&asCode) "C:\Sample\cOrder.pkg" (&asCalled) (&aMethods) (&asRefLines) to iN
+            Send CountCallers of oCoverage (&aMethods) (&asRefLines)
+            Send AssertIAreEqual 3 iN "three methods"
+            For iItem from 0 to (SizeOfArray(aMethods) - 1)
+                Send AssertIAreEqual 0 aMethods[iItem].iCallers (aMethods[iItem].sName + ": a Forward line calls none")
+                If (aMethods[iItem].sName = "End_Construct_Object") Begin
+                    Send AssertIAreEqual CG_Logic aMethods[iItem].eGroup "it decides: worth a test"
+                End
+                Else Begin
+                    Send AssertIAreEqual CG_Trivial aMethods[iItem].eGroup (aMethods[iItem].sClass + "'s Construct_Object: no decision")
+                End
+            Loop
+        End_Procedure
+
         // A method that only writes to the screen is not worth a test; one that also changes something is
         {Published = True}
         Procedure TestCoverage_OnlyShows

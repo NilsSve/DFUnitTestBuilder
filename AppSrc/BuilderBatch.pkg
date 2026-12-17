@@ -232,6 +232,10 @@ Procedure BuilderRunBatch Global
     If (sProgram <> "") Begin
         Send BuilderConsoleLine ("The tests record no coverage, so every method counts as not tested: " + sProgram + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'. Add it, or answer Yes when '4. Run tests' asks.")
     End
+    // The builder's folder of version 1.2 and earlier: said, not removed - no one is there to ask
+    If (Analysis.sOldFolder <> "") Begin
+        Send BuilderConsoleLine (Trim(OldFolderLine(hoBuilder, Analysis)))
+    End
     If (bOk and bStubs) Begin
         Send BuilderPromptLines hoBuilder sOut WS.sHome
     End

@@ -35,8 +35,9 @@ Enum_List
     Define CG_Logic      // in a logic file, not in a window class, with a decision or more than two lines: worth a test
     Define CG_UI         // in a view, dialog, selection list, report view, web object or program, or in a window class
                          // (ApplyWindowClasses): hard to test with DFUnit
-    Define CG_Trivial    // in a logic file: no decision and at most two lines, only writes to the screen, or returns at
-                         // once so that its other lines never run - not worth a test on its own
+    Define CG_Trivial    // in a logic file: no decision and at most two lines, only writes to the screen, returns at
+                         // once so that its other lines never run, or a constructor with no decision - not worth a
+                         // test on its own
 End_Enum_List
 
 // The window a method's class is, by the DataFlex class it is based on (ClassWindowKinds).
@@ -178,6 +179,27 @@ Class cTestCoverage is a cObject
         Move (Replaces("=", sLow, " ")) to sLow
         Move (Replaces("&", sLow, " ")) to sLow
         Function_Return (Trim(sLow))
+    End_Function
+
+    // A line's words as RefWords reads them, without the message a Forward statement passes on: "forward send
+    // construct_object" names no method to call - it runs the parent class's, which the runtime has - so the six
+    // Forward Send Construct_Object lines of six classes made each class's Construct_Object "called from 6 places"
+    // (2026-12-17). The rest of such a line stays: what its arguments call. Pure.
+    Function WithoutForward String sRef Returns String
+        Integer iItem iPos
+        If (Left(sRef, 8) <> "forward ") Begin
+            Function_Return sRef
+        End
+        // forward, its verb (send, get, set) and the message: three words
+        For iItem from 1 to 3
+            Move (Trim(sRef)) to sRef
+            Move (Pos(" ", sRef)) to iPos
+            If (iPos = 0) Begin
+                Function_Return ""
+            End
+            Move (Mid(sRef, Length(sRef), (iPos + 1))) to sRef
+        Loop
+        Function_Return (Trim(sRef))
     End_Function
 
     // The first word of a line of code (lowercase, trimmed), up to a "[" or "(": "string[]" is "string", "if(x)" is
@@ -379,6 +401,7 @@ Class cTestCoverage is a cObject
                         End
                     End
                     Get RefWords sLow to sRef
+                    Get WithoutForward sRef to sRef
                     If (sRef <> "") Begin
                         Move sRef to asRefLines[SizeOfArray(asRefLines)]
                     End
@@ -397,6 +420,11 @@ Class cTestCoverage is a cObject
             // a procedure that only shows what it holds (2026-12-16: eight Dump methods got stubs, each set aside as not
             // worth a test) - a function returns what a test can check
             Else If (abShows[iAt] and abOnlyShow[iAt] and Left(aMethods[iItem].sMessage, 4) = "msg_") Begin
+                Move CG_Trivial to aMethods[iItem].eGroup
+            End
+            // a constructor with no decision: every test that makes the object runs it, and the builder's AI rules say
+            // to delete its stub (2026-12-17: five ranked, "called from 6 places" - the Forward lines - each stub deleted)
+            Else If (aMethods[iItem].iDecisions = 0 and (aMethods[iItem].sMessage = "msg_construct_object" or aMethods[iItem].sMessage = "msg_end_construct_object")) Begin
                 Move CG_Trivial to aMethods[iItem].eGroup
             End
             Else If (aMethods[iItem].iDecisions = 0 and aMethods[iItem].iLines <= 2) Begin

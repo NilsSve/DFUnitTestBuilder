@@ -22,6 +22,7 @@ Use cTextEdit.pkg
 Use cvFileDialogs.pkg               // vSelect_File (vWin32fh)
 Use BuilderTheme.pkg                // BuilderDarkView, FTInfoBox
 Use cTestBuilder.pkg
+Use RefactorFileIO.pkg              // rfFileSearchRecursive - DFSourceReader
 Use cBuilderSettings.pkg            // the settings files - oBuilderSettings is made in DFUnitTestBuilder.src
 Use Windows.pkg
 
@@ -201,15 +202,58 @@ Object oTestBuilder is a cRDCView
             Function_Return False
         End
         Send SaveUserSettingText of oBuilderSettings CS_BuilderWorkspace sSws
+        Send OfferOldFolderRemoval
         Function_Return True
     End_Function
+
+    // The builder's folder of version 1.2 and earlier, <home>\DFUnitTestBuilder\, removed after a Yes - only when
+    // nothing in it is needed (cTestBuilder's OldFolderWhyKept): the folder was renamed DFUnitTests on 2026-12-10, and
+    // the old one stayed behind with stubs never filled in (2026-12-17). To the Recycle Bin. Asked once for the
+    // workspace: a No is kept (CS_BuilderOldFolderSetting), and the report still names the folder.
+    Procedure OfferOldFolderRemoval
+        tBuilderResult Analysis
+        tRFSearchResult[] aFiles
+        String sShown sCRLF
+        Integer iAnswer iSaved
+        Boolean bGone
+
+        Get pResult to Analysis
+        If (Analysis.sOldFolder = "" or Analysis.sOldFolderKept <> "") Begin
+            Procedure_Return
+        End
+        Get WorkspaceNumber CS_BuilderOldFolderSetting 0 to iSaved
+        If (iSaved <> 0) Begin
+            Procedure_Return
+        End
+        Move (rfFileSearchRecursive((Analysis.sOldFolder + "*.*"), DIRMODE_FILES_ONLY, False)) to aFiles
+        Get ShownPath of (phoCoverage(oBuilder)) Analysis.sOldFolder Analysis.WS.sHome to sShown
+        Move (Character(13) + Character(10)) to sCRLF
+        Get FTYesNoBox ("The workspace has a folder left over from the builder's version 1.2 and earlier: " + sShown + ", with " + String(SizeOfArray(aFiles)) + If((SizeOfArray(aFiles) = 1), " file", " files") + ". The builder works in " + CS_BuilderFolder + "\ now." + sCRLF + sCRLF + ;
+            "Nothing in it is needed: each test stub in it is not filled in, or the workspace's tests have a test of its name; the other files are the builder's own report, AGENTS.md and CLAUDE.md." + sCRLF + sCRLF + ;
+            "Remove the folder now?" + sCRLF + sCRLF + ;
+            "Yes: the folder goes to the Recycle Bin, with all in it." + sCRLF + sCRLF + ;
+            "No: it stays. You are not asked again for this workspace; the report still names it.") "Analyze" MB_DEFBUTTON1 to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Send SaveWorkspaceNumber CS_BuilderOldFolderSetting 2
+            Procedure_Return
+        End
+        Get RemoveOldFolder of oBuilder Analysis.sOldFolder to bGone
+        If (bGone = False) Begin
+            Send FTInfoBox (sShown + " could not be removed: a file in it may be open in another program. Remove it yourself, or try again at the next Analyze.") "Analyze"
+            Procedure_Return
+        End
+        Send SaveWorkspaceNumber CS_BuilderOldFolderSetting 1
+        Move "" to Analysis.sOldFolder
+        Set pResult to Analysis
+        Send ShowReport
+    End_Procedure
 
     Procedure WriteTestStubs
         tBuilderResult Analysis
         String[] asLog
         String sSws sFolder sProgram sKept sRoot
         Integer iTop iAdded iPromoted iKeepSaved
-        Boolean bOk bKeep bMoved
+        Boolean bOk bKeep bMoved bFolders
 
         Get Value of oWorkspace_fm to sSws
         If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
@@ -240,9 +284,12 @@ Object oTestBuilder is a cRDCView
                     // the folders not named yet, and code that breaks once they are: asked first (not when
                     // KeepTestsWanted asked just now - its question names that code)
                     If (iKeepSaved = 1) Begin
-//                        If (KeptFoldersWanted(Self, Analysis) = False) Begin
-//                            Procedure_Return
-//                        End
+                        // the Get form: KeptFoldersWanted is defined further down, and a call as a function did not
+                        // compile (Error 4367) - so these lines were left commented out, and the question never asked
+                        Get KeptFoldersWanted Analysis to bFolders
+                        If (bFolders = False) Begin
+                            Procedure_Return
+                        End
                     End
                     Get KeptTestsFolder of oBuilder Analysis.WS.sHome to sKept
                 End

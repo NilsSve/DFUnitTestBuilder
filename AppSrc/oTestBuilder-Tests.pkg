@@ -538,6 +538,7 @@
             Send Assert (sAll contains "## Failing tests - check these first") "the failures first"
             Send Assert (sAll contains "1. `Test_Tax` - UnitTests\oOrder-Tests.pkg, line 12 - fails: expected 25") "each with where it is, and why it fails"
             Send Assert (sAll contains "`// Shows a bug: <why, in one line>`") "how to mark a bug in the code"
+            Send Assert (sAll contains "An assert must be able to fail") "no assert that always holds"
             Send Assert (sAll contains "## Found bugs - leave these failing") "the known bugs apart"
             Send Assert (sAll contains "- `Test_Limit` - the limit refuses its own maximum") "...with the reason"
             Send AssertFalse (sAll contains "`Test_Limit` - fails") "a known bug is not one to check"
@@ -1092,6 +1093,7 @@
             Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "## Methods that need more tests") "the section"
+            Send Assert (sAll contains "never fill it with an assert that cannot fail") "no assert that always holds to fill a round"
             Send Assert (sAll contains "1. `Tax` (class cShop) - AppSrc\cShop.pkg, line 10 - 4 decisions, 1 test calls it - its tests: `UnitTests\oShop-Tests.pkg`") "named by a test first, with where its tests are"
             Send Assert (sAll contains "2. `Deep` (class cShop) - AppSrc\cShop.pkg, line 40 - 6 decisions, no test calls it by name") "then one reached through others"
             Get MorePrompt of oBuilder (sRoot + "UnitTests") sRoot to sPrompt
@@ -1898,6 +1900,40 @@
             Send AssertSAreEqual "    End_Object" asOut[SizeOfArray(asOut) - 1] "its End_Object last"
             Send AssertSAreEqual "    Use cTax.pkg" asOut[1] "its other Use above"
             Send AssertIAreEqual 15 (Length(sAll) - Length(Replaces("Procedure Setup", sAll, ""))) "its code once"
+
+            // a second and a third Add more tests round, in whole: the object numbered past every name the test file
+            // has - not only its first fixture's - and the stub's head comment left out
+            Move (ResizeArray(asTarget, 0)) to asTarget
+            Move "Use cOrder.pkg" to asTarget[0]
+            Move "Object oOrder_Tests is a cTestFixture" to asTarget[1]
+            Move "End_Object" to asTarget[2]
+            Move "Object oOrder_MoreTests is a cTestFixture" to asTarget[3]
+            Move "    Procedure Setup" to asTarget[4]
+            Move "    End_Procedure" to asTarget[5]
+            Move "End_Object" to asTarget[6]
+            Move (ResizeArray(asStub, 0)) to asStub
+            Move "// Unit test stubs for AppSrc\cOrder.pkg, written by DFUnitTestBuilder." to asStub[0]
+            Move "// Fill in each TODO." to asStub[1]
+            Move "Use cOrder.pkg" to asStub[2]
+            Move "" to asStub[3]
+            Move "Object oOrder_MoreTests is a cTestFixture" to asStub[4]
+            Move "    Procedure Setup" to asStub[5]
+            Move "    End_Procedure" to asStub[6]
+            Move "    // the order's tax" to asStub[7]
+            Move "    Procedure Test_Tax" to asStub[8]
+            Move "    End_Procedure" to asStub[9]
+            Move "End_Object" to asStub[10]
+            Get MergedTestLines of oBuilder asTarget asStub to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send Assert (sAll contains "Object oOrder_MoreTests2 is a cTestFixture") "a name the second fixture has: numbered"
+            Send AssertFalse (sAll contains "written by DFUnitTestBuilder") "the stub's head comment left out"
+            Send AssertFalse (sAll contains "Fill in each TODO") "all of it"
+            Send Assert (sAll contains "    // the order's tax") "a comment inside the fixture kept"
+            Move asOut to asTarget
+            Get MergedTestLines of oBuilder asTarget asStub to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send Assert (sAll contains "Object oOrder_MoreTests3 is a cTestFixture") "a third round: 3"
+            Send AssertIAreEqual 1 ((Length(sAll) - Length(Replaces("oOrder_MoreTests2 ", sAll, ""))) / 18) "the second round's object once"
         End_Procedure
 
         // The root fixture's Use line of a file: renamed, its folder taken off, or taken out
@@ -2785,6 +2821,156 @@
             If (SizeOfArray(asOut) = 2) Begin
                 Send AssertSAreEqual "add" asOut[0] "the first"
                 Send AssertSAreEqual "dosave" asOut[1] "the second"
+            End
+        End_Procedure
+
+        // A file of the builder's folder of version 1.2 and earlier is not needed when the builder wrote it: its report,
+        // its AGENTS.md, a stub each of whose tests still has its TODO - or has a test of its name in the workspace's
+        // tests. Any other file is needed.
+        {Published = True}
+        Procedure TestBuilder_OldFileWhyKept
+            String[] asLines asNone asKept
+            String sWhy
+
+            Send AssertSAreEqual "" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\TestCoverageReport.txt", &asNone, asNone)) "the report"
+            Move "<!-- Written by DFUnitTestBuilder 2026-12-06. -->" to asLines[0]
+            Send AssertSAreEqual "" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\AGENTS.md", &asLines, asNone)) "its AGENTS.md"
+            Move "# Our own notes" to asLines[0]
+            Send AssertSAreEqual "the builder did not write it" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\AGENTS.md", &asLines, asNone)) "someone else's AGENTS.md"
+            Send AssertSAreEqual "the builder did not write it" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\Notes.txt", &asLines, asNone)) "a file of someone else's"
+
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "// Unit test stubs for AppSrc\cOrder.pkg, written by DFUnitTestBuilder 2026-12-06." to asLines[0]
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[1]
+            Move "    { Published = True }" to asLines[2]
+            Move "    Procedure Test_Tax" to asLines[3]
+            Move '        Send AssertIAreEqual 0 iResult "Tax"   // TODO: the expected value' to asLines[4]
+            Move "    End_Procedure" to asLines[5]
+            Move "    { Published = True }" to asLines[6]
+            Move "    Procedure Test_Total" to asLines[7]
+            Move "        Send AssertIAreEqual 0 iResult  // TODO: the expected value" to asLines[8]
+            Move "    End_Procedure" to asLines[9]
+            Move "End_Object" to asLines[10]
+            Send AssertSAreEqual "" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\oOrder-Tests.pkg", &asLines, asNone)) "a stub never filled in"
+            Move '        Send AssertIAreEqual 25 iResult "Tax"' to asLines[4]
+            Get OldFileWhyKept of oBuilder "C:\Shop\DFUnitTestBuilder\oOrder-Tests.pkg" (&asLines) asNone to sWhy
+            Send Assert (sWhy contains "Test_tax is filled in") ("a filled-in test no other file has: " + sWhy)
+            Move "tax" to asKept[0]
+            Send AssertSAreEqual "" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\oOrder-Tests.pkg", &asLines, asKept)) "...but the workspace's tests have it"
+            // a kept test file of 2026-12-09, its head comment gone: each of its tests must be in the workspace's tests
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
+            Move "        Send AssertIAreEqual 0 iResult  // TODO: the expected value" to asLines[4]
+            Get OldFileWhyKept of oBuilder "C:\Shop\DFUnitTestBuilder\Tests\oOrder-Tests.pkg" (&asLines) asKept to sWhy
+            Send Assert (sWhy contains "Test_total is not a stub the builder wrote") ("not the builder's stub: its TODO does not count - " + sWhy)
+            Move "total" to asKept[1]
+            Send AssertSAreEqual "" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\Tests\oOrder-Tests.pkg", &asLines, asKept)) "every test of it is kept"
+            Move (ResizeArray(asLines, 1)) to asLines
+            Move "Use cOrder.pkg" to asLines[0]
+            Send AssertSAreEqual "the builder did not write it" (OldFileWhyKept(oBuilder, "C:\Shop\DFUnitTestBuilder\cOrder.pkg", &asLines, asKept)) "a package with no test"
+        End_Procedure
+
+        // The builder's folder of version 1.2 and earlier: found, offered only when nothing in it is needed - not when
+        // the workspace file names a folder in it, nor with a file of someone else's - and removed
+        {Published = True}
+        Procedure TestBuilder_OldBuilderFolder
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            String[] asLines asNone
+            String sHome sOld sWhy
+            Boolean bGone
+
+            Move (_Root(Self) + "OldFolder\") to sHome
+            Move (sHome + "DFUnitTestBuilder\") to sOld
+            If (OldBuilderFolder(oBuilder, sHome) <> "") Begin
+                Get RemoveOldFolder of oBuilder sOld to bGone
+            End
+            Send AssertSAreEqual "" (OldBuilderFolder(oBuilder, sHome)) "none yet"
+            Move "Test coverage of Shop" to asLines[0]
+            Send _WriteFile (sOld + "TestCoverageReport.txt") asLines
+            Move "// Unit test stubs for AppSrc\cOrder.pkg, written by DFUnitTestBuilder 2026-12-06." to asLines[0]
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[1]
+            Move "    Procedure Test_Tax" to asLines[2]
+            Move "        Send AssertIAreEqual 0 iResult  // TODO: the expected value" to asLines[3]
+            Move "    End_Procedure" to asLines[4]
+            Move "End_Object" to asLines[5]
+            Send _WriteFile (sOld + "oOrder-Tests.pkg") asLines
+            Send _WriteFile (sOld + "Tests\oOrder-Tests.pkg") asLines
+            Send AssertSAreEqual sOld (OldBuilderFolder(oBuilder, sHome)) "found"
+
+            Move sHome to WS.sHome
+            Move (sHome + "AppSrc\") to WS.asSourceFolders[0]
+            Send AssertSAreEqual "" (OldFolderWhyKept(oBuilder, WS, sOld, asNone)) "nothing in it is needed"
+            Move (sHome + "DFUnitTestBuilder\Tests\") to WS.asSourceFolders[1]
+            Get OldFolderWhyKept of oBuilder WS sOld asNone to sWhy
+            Send Assert (sWhy contains "the workspace file names DFUnitTestBuilder\Tests\") ("its tests are compiled from there: " + sWhy)
+            Move (ResizeArray(WS.asSourceFolders, 1)) to WS.asSourceFolders
+            Move "our notes" to asLines[0]
+            Move (ResizeArray(asLines, 1)) to asLines
+            Send _WriteFile (sOld + "Tests\Notes.txt") asLines
+            Get OldFolderWhyKept of oBuilder WS sOld asNone to sWhy
+            Send AssertSAreEqual "DFUnitTestBuilder\Tests\Notes.txt: the builder did not write it" sWhy "a file of someone else's, in a folder in it"
+
+            Move WS to Analysis.WS
+            Move sOld to Analysis.sOldFolder
+            Move sWhy to Analysis.sOldFolderKept
+            Send Assert (OldFolderLine(oBuilder, Analysis) contains "Not offered for removal, as DFUnitTestBuilder\Tests\Notes.txt: the builder did not write it.") "the report says why it stays"
+            Move "" to Analysis.sOldFolderKept
+            Send Assert (OldFolderLine(oBuilder, Analysis) contains "Analyze in the window offers to remove it") "...or that it can go"
+
+            Get RemoveOldFolder of oBuilder sOld to bGone
+            Send Assert bGone "removed, a folder in it too"
+            Send AssertSAreEqual "" (OldBuilderFolder(oBuilder, sHome)) "gone"
+        End_Procedure
+
+        // The tests DFUnit does not run - no { Published = True }: Published = False, or none - each with its line and
+        // the comment right above it; the report names them, and counts them in its summary
+        {Published = True}
+        Procedure TestBuilder_SwitchedOffTests
+            String[] asCode
+            String sAll
+            tBuilderSwitchedOff[] aOff
+            tBuilderResult Analysis
+
+            Move "Object oTheme_Tests is a cTestFixture" to asCode[0]
+            Move "    { Published = True }" to asCode[1]
+            Move "    Procedure Test_Name" to asCode[2]
+            Move "    End_Procedure" to asCode[3]
+            Move "" to asCode[4]
+            Move "    // ---- the editor ----" to asCode[5]
+            Move "" to asCode[6]
+            Move "    // ToDo: off - it crashes the debugger." to asCode[7]
+            Move "    // Look at it later." to asCode[8]
+            Move "    { Published = False }" to asCode[9]
+            Move "    Procedure Test_TextEdit" to asCode[10]
+            Move "    End_Procedure" to asCode[11]
+            Move "    Procedure Test_NoTag" to asCode[12]
+            Move "    End_Procedure" to asCode[13]
+            Move "    // Procedure Test_CommentedOut" to asCode[14]
+            Move "    {Published=True}" to asCode[15]
+            Move "    { Description = 'a test' }" to asCode[16]
+            Move "    procedure test_Spaced" to asCode[17]
+            Move "    End_Procedure" to asCode[18]
+            Move "End_Object" to asCode[19]
+            Move (SwitchedOffTests(oBuilder, &asCode)) to aOff
+            Send AssertIAreEqual 2 (SizeOfArray(aOff)) "two switched off"
+            If (SizeOfArray(aOff) = 2) Begin
+                Send AssertSAreEqual "Test_TextEdit" aOff[0].sName
+                Send AssertIAreEqual 11 aOff[0].iLine "its Procedure line"
+                Send AssertSAreEqual "ToDo: off - it crashes the debugger. Look at it later." aOff[0].sNote "the comment right above it, not the section's"
+                Send AssertSAreEqual "Test_NoTag" aOff[1].sName "no meta-tag at all"
+                Send AssertSAreEqual "" aOff[1].sNote "no comment"
+
+                Move "C:\Shop\" to Analysis.WS.sHome
+                Move "C:\Shop\DFUnitTests\oTheme-Tests.pkg" to aOff[0].sFile
+                Move "C:\Shop\DFUnitTests\oTheme-Tests.pkg" to aOff[1].sFile
+                Move aOff to Analysis.aSwitchedOff
+                Move (StrJoinFromArray(ReportLines(oBuilder, Analysis, 20), Character(10))) to sAll
+                Send Assert (sAll contains "TESTS SWITCHED OFF") "a section"
+                Send Assert (sAll contains "  DFUnitTests\oTheme-Tests.pkg  Ln 11  Test_TextEdit") "each, from the home folder"
+                Send Assert (sAll contains "       ToDo: off - it crashes the debugger.") "with why"
+                Send Assert (sAll contains "Tests switched off (no { Published = True }), so not run: 2") "counted in the summary"
+                Move (StrJoinFromArray(OverviewLines(oBuilder, Analysis, 20), Character(10))) to sAll
+                Send Assert (sAll contains "2 tests are switched off") "said in the window too"
             End
         End_Procedure
 
