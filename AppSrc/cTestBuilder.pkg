@@ -1613,7 +1613,7 @@ Class cTestBuilder is a cObject
     // Pure.
     Function ReportLines tBuilderResult Analysis Integer iTop Returns String[]
         String[] asOut
-        String sPath sFile sShown
+        String sPath sFile sShown sRunExe sRunBase
         Handle hoCoverage
         Integer iItem iLast iFileMethods iFileCalled iUIFiles
 
@@ -1644,7 +1644,9 @@ Class cTestBuilder is a cObject
             If (sPath <> "") Begin
                 Move ("The test program records none: " + sPath + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'.") to asOut[SizeOfArray(asOut)]
                 Move "'4. Run tests' offers to add it, and its run then writes the coverage file. Or add it yourself, and:" to asOut[SizeOfArray(asOut)]
-                Move "  1. Compile the test program, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+                Get TestProgramExe sPath to sRunExe
+                Get TestProgramBase sPath to sRunBase
+                Move ("  1. Compile the test program, and run it from the Programs folder:  " + sRunExe + " -c --coverage " + sRunBase + ".coverage.txt") to asOut[SizeOfArray(asOut)]
                 Move "  2. Click '1. Analyze' again." to asOut[SizeOfArray(asOut)]
             End
             Else Begin
@@ -4667,18 +4669,49 @@ Class cTestBuilder is a cObject
 
     // ---- Filling in the stubs: the instructions for an AI coding tool ------------------------------------------
 
-    // The test program's compiled file: <name>64.exe in the Programs folder (UnitTests.cfg's 64BitSuffix). Pure.
-    Function TestProgramExe String sProgram Returns String
+    // Whether the test program sProgram is 32-bit: its .cfg beside it says Platform=x86. 2026-12-17: a workspace
+    // whose programs are 32-bit (COM controls) has a 32-bit test program, UnitTests.exe with UnitTests.exe.manifest;
+    // compiled 64-bit anyway, it looked for UnitTests64.exe.manifest and failed to link.
+    Function TestProgramIs32Bit String sProgram Returns Boolean
+        String[] asLines
+        String sBreak sLine
+        Boolean bBom
+        Integer iLine
+        If (Lowercase(Right(sProgram, 4)) <> ".src") Begin
+            Function_Return False
+        End
+        Get TextLinesKeepingForm (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") (&bBom) (&sBreak) to asLines
+        For iLine from 0 to (SizeOfArray(asLines) - 1)
+            Move (Lowercase(Replaces(" ", asLines[iLine], ""))) to sLine
+            If (sLine = "platform=x86") Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The test program's name without its folder and .src: UnitTests. Pure.
+    Function TestProgramBase String sProgram Returns String
         String sBase
         Move (Mid(sProgram, Length(sProgram), (RightPos("\", sProgram) + 1))) to sBase
         If (Lowercase(Right(sBase, 4)) = ".src") Begin
             Move (Left(sBase, (Length(sBase) - 4))) to sBase
         End
-        Function_Return (sBase + "64.exe")
+        Function_Return sBase
     End_Function
 
-    // The arguments for df-cli that compile the test program sProgram into the Programs folder, 64-bit: build-file,
-    // the workspace, and the program's .cfg when it has one. Pure, but for whether the .cfg is there.
+    // The test program's compiled file in the Programs folder: <name>64.exe (UnitTests.cfg's 64BitSuffix), or
+    // <name>.exe when it is 32-bit (TestProgramIs32Bit).
+    Function TestProgramExe String sProgram Returns String
+        If (TestProgramIs32Bit(Self, sProgram)) Begin
+            Function_Return (TestProgramBase(Self, sProgram) + ".exe")
+        End
+        Function_Return (TestProgramBase(Self, sProgram) + "64.exe")
+    End_Function
+
+    // The arguments for df-cli that compile the test program sProgram into the Programs folder: build-file, the
+    // workspace, the program's .cfg when it has one, and the 64-bit toolchain - the 32-bit one when the .cfg says
+    // Platform=x86 (TestProgramIs32Bit). Pure, but for reading the .cfg.
     Function BuildArguments tBuilderResult Analysis String sProgram Returns String
         String sCfg sOutDir
         Move (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") to sCfg
@@ -4687,14 +4720,12 @@ Class cTestBuilder is a cObject
         If (Right(sOutDir, 1) = "\") Begin
             Move (Left(sOutDir, (Length(sOutDir) - 1))) to sOutDir
         End
-        Function_Return ('build-file "' + sProgram + '" --workspace "' + Analysis.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-64 --output-dir "' + sOutDir + '"')
+        Function_Return ('build-file "' + sProgram + '" --workspace "' + Analysis.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-' + If(TestProgramIs32Bit(Self, sProgram), "32", "64") + ' --output-dir "' + sOutDir + '"')
     End_Function
 
     // The test program's results file, <name>.results.xml, beside it in the Programs folder (a file name). Pure.
     Function TestResultsName String sProgram Returns String
-        String sExe
-        Get TestProgramExe sProgram to sExe
-        Function_Return (Left(sExe, (Length(sExe) - 6)) + ".results.xml")
+        Function_Return (TestProgramBase(Self, sProgram) + ".results.xml")
     End_Function
 
     // The arguments that run the tests of the test program sProgram: on the console with no window (-c), the
@@ -4702,9 +4733,8 @@ Class cTestBuilder is a cObject
     // coverage. Without it no --coverage: a test program compiled without DFUNIT_ENABLE_COVERAGE (RecordsCoverage)
     // ends at once with exit code -1 when it is given one, and writes no results. Pure.
     Function RunArguments String sProgram Boolean bCoverage Returns String
-        String sExe sBase
-        Get TestProgramExe sProgram to sExe
-        Move (Left(sExe, (Length(sExe) - 6))) to sBase
+        String sBase
+        Get TestProgramBase sProgram to sBase
         If (bCoverage = False) Begin
             Function_Return ("-c -o " + sBase + ".results.xml")
         End
@@ -5899,7 +5929,7 @@ Class cTestBuilder is a cObject
 
         If (sProgram <> "") Begin
             Get TestProgramExe sProgram to sExe
-            Move (Left(sExe, (Length(sExe) - 6))) to sBase
+            Get TestProgramBase sProgram to sBase
             Move "## Compile and run" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             // 2026-12-17: Codex ran the test program in its elevated sandbox - as the Windows user CodexSandboxOffline,

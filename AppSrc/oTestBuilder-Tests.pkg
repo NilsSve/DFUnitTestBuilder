@@ -1175,6 +1175,36 @@
                 (BuildArguments(oBuilder, Analysis, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"
         End_Procedure
 
+        // A 32-bit test program (Platform=x86 in its .cfg): UnitTests.exe, compiled by the 32-bit toolchain - 64-bit,
+        // the build looked for UnitTests64.exe.manifest, which a 32-bit test project does not have
+        {Published = True}
+        Procedure TestBuilder_32BitTestProgram
+            tBuilderResult Analysis
+            String sRoot sProgram
+            String[] asCfg
+            Boolean bOk
+            Move (_Root(Self) + "Bits32\") to sRoot
+            Move (rfDirectoryCreateEx(sRoot, False)) to bOk
+            Move (sRoot + "UnitTests.src") to sProgram
+            Move "C:\WS\Programs\" to Analysis.WS.sPrograms
+            Move "C:\WS\Shop.sws" to Analysis.WS.sSwsFile
+            Move "[Application]" to asCfg[0]
+            Move "EmbedManifestFile=1" to asCfg[1]
+            Move "[Compiler]" to asCfg[2]
+            Move "Platform = x86" to asCfg[3]
+            Move (WriteLines(oBuilder, (sRoot + "UnitTests.cfg"), asCfg)) to bOk
+            Send Assert (TestProgramIs32Bit(oBuilder, sProgram)) "Platform=x86, spaces or not"
+            Send AssertSAreEqual "UnitTests.exe" (TestProgramExe(oBuilder, sProgram)) "no 64 suffix"
+            Send AssertSAreEqual "-c -o UnitTests.results.xml" (RunArguments(oBuilder, sProgram, False))
+            Send Assert (BuildArguments(oBuilder, Analysis, sProgram) contains "--toolchain 26.0.0+windows-32 ") "the 32-bit toolchain"
+            Move "Platform=x64" to asCfg[3]
+            Move (WriteLines(oBuilder, (sRoot + "UnitTests.cfg"), asCfg)) to bOk
+            Send AssertFalse (TestProgramIs32Bit(oBuilder, sProgram)) "x64"
+            Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, sProgram))
+            Send Assert (BuildArguments(oBuilder, Analysis, sProgram) contains "--toolchain 26.0.0+windows-64 ") "the 64-bit toolchain"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // The AI tool's done file: beside AGENTS.md, and its summary as report lines - none for no file or a blank one
         {Published = True}
         Procedure TestBuilder_AIDone
