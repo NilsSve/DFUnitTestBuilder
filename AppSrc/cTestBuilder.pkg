@@ -1564,8 +1564,10 @@ Class cTestBuilder is a cObject
         Function_Return (Right((Repeat(" ", iWidth) + String(iItem + 1)), iWidth) + ". " + sShown + "  Ln " + String(Analysis.aRisk[iItem].iLine) + "  " + Analysis.aRisk[iItem].sDecl + If((Analysis.aRisk[iItem].sClass = ""), "", ("   [class " + Analysis.aRisk[iItem].sClass + "]")))
     End_Function
 
-    // How much of the logic code is tested, in one sentence: "63% tested: tests call 1794 of the 2837 methods worth
-    // a test (coverage file written 2026-12-06)." - or that there is no coverage file yet. "" with no logic code. Pure.
+    // How much of the logic code is tested, in one sentence: "63% tested: the tests call 1794 of the 2837 methods
+    // worth a test - a method can have more than one test (coverage file written 2026-12-06)." - or that there is
+    // no coverage file yet. "" with no logic code. Pure. It counts methods, and "Tests run:" counts test procedures:
+    // 2026-12-17, 99 tests run beside 76 of 76 methods read as two counts that disagree.
     Function TestedLine tBuilderResult Analysis Returns String
         DateTime dtWritten
         If (Analysis.iLogic = 0) Begin
@@ -1575,7 +1577,7 @@ Class cTestBuilder is a cObject
             Function_Return ("No coverage file yet, so no method counts as tested: " + String(Analysis.iLogic) + " methods worth a test.")
         End
         Move Analysis.aCoverageFiles[0].dtLastWriteDateTime to dtWritten
-        Function_Return (String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "% tested: tests call " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test (coverage file written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ").")
+        Function_Return (String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "% tested: the tests call " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test - a method can have more than one test (coverage file written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ").")
     End_Function
 
     // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the

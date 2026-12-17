@@ -1170,6 +1170,26 @@
                 (BuildArguments(oBuilder, Analysis, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"
         End_Procedure
 
+        // the coverage line counts methods, not tests - beside "Tests run: 99" its 76 must not read as a mismatch
+        {Published = True}
+        Procedure TestBuilder_TestedLine
+            tBuilderResult Analysis
+            String sLine
+            Move 76 to Analysis.iLogic
+            Move 76 to Analysis.iLogicCalled
+            DateTime dtWritten
+            Move (CurrentDateTime()) to dtWritten
+            Move (DateSetDay(DateSetMonth(DateSetYear(dtWritten, 2026), 12), 17)) to Analysis.aCoverageFiles[0].dtLastWriteDateTime
+            Get TestedLine of oBuilder Analysis to sLine
+            Send AssertSAreEqual "100% tested: the tests call 76 of the 76 methods worth a test - a method can have more than one test (coverage file written 2026-12-17)." sLine
+            Move (ResizeArray(Analysis.aCoverageFiles, 0)) to Analysis.aCoverageFiles
+            Get TestedLine of oBuilder Analysis to sLine
+            Send Assert (sLine contains "No coverage file yet") "no coverage file"
+            Move 0 to Analysis.iLogic
+            Get TestedLine of oBuilder Analysis to sLine
+            Send AssertSAreEqual "" sLine "no logic code: no line"
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_TestResultLines
             String[] asLines
