@@ -15,8 +15,6 @@ Object oBuilderResultDialog is a cRDCModalPanel
     Set Size to 230 460
     Set piMinSize to 120 240
     Set Location to 2 2
-    Set Locate_Mode to Center_On_Panel
-    Set Border_Style to Border_Thick 
     Set Icon to "default.ico"
 
     // What ShowBuilderResult shows: the title, and the text - lines joined with CR LF
