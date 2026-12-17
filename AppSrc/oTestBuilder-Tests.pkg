@@ -813,6 +813,10 @@
             Send AssertFalse (sPrompt contains '"') "no double quote: it is one argument on a command line"
             Get FillPrompt of oBuilder "D:\Elsewhere\" "C:\WS" to sPrompt
             Send Assert (sPrompt contains "Read D:\Elsewhere\AGENTS.md") "in full, outside the workspace"
+            Send Assert (sPrompt contains "write your summary into D:\Elsewhere\AIDone.txt") "when done, the done file - beside AGENTS.md"
+            Send Assert (CheckPrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "write your summary into UnitTests\AIDone.txt") "every prompt asks for it"
+            Send Assert (CompilePrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "write your summary into UnitTests\AIDone.txt")
+            Send Assert (MorePrompt(oBuilder, "C:\WS\UnitTests", "C:\WS\") contains "write your summary into UnitTests\AIDone.txt")
             Send AssertSAreEqual ('/k ""C:\Bin\claude.exe" ' + '"Fill ' + "'" + 'in' + "'" + '""') (AIToolParameters(oBuilder, ('"C:\Bin\claude.exe" "' + CS_BuilderPromptMark + '"'), 'Fill "in"')) "one argument; a double quote becomes a single one"
             Send AssertSAreEqual "UnitTests64.exe" (TestProgramExe(oBuilder, "C:\WS\UnitTests\UnitTests.src"))
         End_Procedure

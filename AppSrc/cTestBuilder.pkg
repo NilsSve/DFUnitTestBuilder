@@ -6105,11 +6105,18 @@ Class cTestBuilder is a cObject
 
     // The first prompt for an AI coding tool started in the workspace folder sHome: read AGENTS.md in sFolder, and
     // fill in the stubs. No double quote in it: it goes on a command line as one argument. Pure.
+    // The prompts' last sentence: write the summary into the done file, sShown + AIDone.txt (sShown as the prompt
+    // names AGENTS.md's folder). 2026-12-17: Codex read the same line at the end of AGENTS.md, and ended without it.
+    // No double quote in it. Pure.
+    Function DonePromptEnd String sShown Returns String
+        Function_Return (" When you are done - not when you stop to ask something - write your summary into " + sShown + CS_BuilderAIDoneFile + ": DFUnitTestBuilder watches for that file.")
+    End_Function
+
     Function FillPrompt String sFolder String sHome Returns String
         String sShown
         Move (vFolderFormat(sFolder)) to sFolder
         Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
-        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fill in the DFUnit test stubs it lists, riskiest first: one stub file at a time, compiling and running the tests after each file as it says. Do not change the code under test.")
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fill in the DFUnit test stubs it lists, riskiest first: one stub file at a time, compiling and running the tests after each file as it says. Do not change the code under test." + DonePromptEnd(Self, sShown))
     End_Function
 
     // The first prompt when the last run had failing tests: check those first, as AGENTS.md in sFolder says, then
@@ -6118,7 +6125,7 @@ Class cTestBuilder is a cObject
         String sShown
         Move (vFolderFormat(sFolder)) to sFolder
         Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
-        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and check the failing tests it lists first, as it says: fix a test that is wrong, and mark one that shows a bug in the code under test. Then fill in any DFUnit test stubs it lists, riskiest first, compiling and running the tests as it says. Do not change the code under test.")
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and check the failing tests it lists first, as it says: fix a test that is wrong, and mark one that shows a bug in the code under test. Then fill in any DFUnit test stubs it lists, riskiest first, compiling and running the tests as it says. Do not change the code under test." + DonePromptEnd(Self, sShown))
     End_Function
 
     // The first prompt when the test program does not compile (pasCompileErrors): fix that first, as AGENTS.md in
@@ -6127,7 +6134,7 @@ Class cTestBuilder is a cObject
         String sShown
         Move (vFolderFormat(sFolder)) to sFolder
         Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
-        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fix the compile errors it lists first, in the test files - not the code under test - compiling until the test program compiles, as it says. Then run the tests, and fill in any DFUnit test stubs it lists, riskiest first. Do not change the code under test.")
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and fix the compile errors it lists first, in the test files - not the code under test - compiling until the test program compiles, as it says. Then run the tests, and fill in any DFUnit test stubs it lists, riskiest first. Do not change the code under test." + DonePromptEnd(Self, sShown))
     End_Function
 
     // The first prompt when every test passes and some tested methods decide more than their tests try: add tests
@@ -6136,7 +6143,7 @@ Class cTestBuilder is a cObject
         String sShown
         Move (vFolderFormat(sFolder)) to sFolder
         Get ShownPath of (phoCoverage(Self)) sFolder (vFolderFormat(sHome)) to sShown
-        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and add tests for the methods it lists under Methods that need more tests, as it says: a test for each way through a method that no test takes yet, beside its tests now, compiling and running the tests after each method. Do not write or fill in stubs, and do not change the code under test.")
+        Function_Return ("Read " + sShown + CS_BuilderAgentsFile + " and add tests for the methods it lists under Methods that need more tests, as it says: a test for each way through a method that no test takes yet, beside its tests now, compiling and running the tests after each method. Do not write or fill in stubs, and do not change the code under test." + DonePromptEnd(Self, sShown))
     End_Function
 
     // The AI coding tools step 3 can start in a console window, with its first instruction: the command-line ones,
