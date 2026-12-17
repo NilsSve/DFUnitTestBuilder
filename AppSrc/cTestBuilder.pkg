@@ -66,6 +66,12 @@ Define CS_BuilderAIToolCopilot for "Copilot CLI"
 Define CS_BuilderAIToolOther   for "Other..."
 // Where an AI tool's command line takes the first instruction
 Define CS_BuilderPromptMark    for "{prompt}"
+// Codex CLI's arguments before the instruction. On Windows, Codex can write in the workspace only through its Windows
+// sandbox; switched off (as it is until set), it runs read-only whatever --sandbox asks for - 2026-12-17, nothing got
+// written. The unelevated sandbox hung every command; the elevated one works, after a one-time setup from an
+// administrator shell: codex sandbox setup --elevated --current-user. Not `codex exec`: it asks nothing, and has no
+// --ask-for-approval.
+Define CS_BuilderCodexArguments for "-c windows.sandbox=elevated --sandbox workspace-write --ask-for-approval on-request"
 
 // The subfolder of CS_BuilderFolder new stubs are written to (NewStubsFolder)
 Define CS_BuilderStubsFolder for "Stubs"
@@ -6094,7 +6100,8 @@ Class cTestBuilder is a cObject
     // The program an AI tool of AIToolNames starts with - claude, codex, gemini, copilot - and how it is given its
     // first instruction (CS_BuilderPromptMark) and then stays open for the user's answers, as each tool's own
     // documentation says: Gemini CLI and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
-    // is. "" for Other... and an unknown name. Pure.
+    // is - Codex after the arguments that let it write in the workspace (CS_BuilderCodexArguments). "" for Other...
+    // and an unknown name. Pure.
     Function AIToolProgram String sTool Returns String
         Case Begin
             Case (sTool = CS_BuilderAIToolClaude)
@@ -6112,6 +6119,9 @@ Class cTestBuilder is a cObject
     Function AIToolArguments String sTool Returns String
         If (sTool = CS_BuilderAIToolGemini or sTool = CS_BuilderAIToolCopilot) Begin
             Function_Return ('-i "' + CS_BuilderPromptMark + '"')
+        End
+        If (sTool = CS_BuilderAIToolCodex) Begin
+            Function_Return (CS_BuilderCodexArguments + ' "' + CS_BuilderPromptMark + '"')
         End
         If (AIToolProgram(Self, sTool) <> "") Begin
             Function_Return ('"' + CS_BuilderPromptMark + '"')
