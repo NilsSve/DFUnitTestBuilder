@@ -426,4 +426,246 @@
             Move (rfDeleteFile(sRoot + "Two.coverage.txt")) to bOk
         End_Procedure
 
+        // The class a Class line bases its class on: the word after "is a" or "is an", as written
+        {Published = True}
+        Procedure TestCoverage_ClassBase
+            Send AssertSAreEqual "cBar" (ClassBase(oCoverage, "Class cFoo is a cBar")) "is a"
+            Send AssertSAreEqual "Array" (ClassBase(oCoverage, "Class cList is an Array")) "is an"
+            Send AssertSAreEqual "Grid" (ClassBase(oCoverage, "class  cX   IS   A   Grid")) "spaces and capitals"
+            Send AssertSAreEqual "" (ClassBase(oCoverage, "Class cFoo")) "no base"
+        End_Procedure
+
+        // A DataFlex window class by its name; a library's by the end of its name
+        {Published = True}
+        Procedure TestCoverage_WindowKind
+            Send AssertIAreEqual CW_Window (WindowKind(oCoverage, "dbComboForm")) "a data-aware combo form"
+            Send AssertIAreEqual CW_Window (WindowKind(oCoverage, "Button")) "a button"
+            Send AssertIAreEqual CW_Window (WindowKind(oCoverage, "dbContainer3d")) "a container"
+            Send AssertIAreEqual CW_Window (WindowKind(oCoverage, "cCJGrid")) "the CodeJock grid, a COM control"
+            Send AssertIAreEqual CW_Window (WindowKind(oCoverage, "cWebForm")) "a web class"
+            Send AssertIAreEqual CW_List (WindowKind(oCoverage, "Grid")) "a Grid"
+            Send AssertIAreEqual CW_List (WindowKind(oCoverage, "treeview")) "a TreeView, any case"
+            Send AssertIAreEqual CW_None (WindowKind(oCoverage, "DataDictionary")) "a data dictionary is logic"
+            Send AssertIAreEqual CW_None (WindowKind(oCoverage, "cObject")) "cObject"
+            Send AssertIAreEqual CW_None (WindowKind(oCoverage, "Array")) "Array"
+            Send AssertIAreEqual CW_None (WindowKind(oCoverage, "")) "no name"
+            Send AssertIAreEqual CW_None (WindowKind(oCoverage, "Forms")) "a whole name only"
+            Send AssertIAreEqual CW_None (WindowKind(oCoverage, "cWinControl")) "a control of its own can be well tested"
+
+            Send AssertIAreEqual CW_Window (SuffixWindowKind(oCoverage, "cRDCDbComboForm")) "ends in ComboForm"
+            Send AssertIAreEqual CW_Window (SuffixWindowKind(oCoverage, "cRDCCJGrid")) "ends in CJGrid: a window, not a list"
+            Send AssertIAreEqual CW_Window (SuffixWindowKind(oCoverage, "cRDCButton")) "ends in Button"
+            Send AssertIAreEqual CW_Window (SuffixWindowKind(oCoverage, "cRDCForm")) "Form as a word of its own"
+            Send AssertIAreEqual CW_Window (SuffixWindowKind(oCoverage, "cMyView")) "View as a word of its own"
+            Send AssertIAreEqual CW_List (SuffixWindowKind(oCoverage, "cRdsTreeView")) "ends in TreeView"
+            Send AssertIAreEqual CW_List (SuffixWindowKind(oCoverage, "cMyGrid")) "ends in Grid"
+            Send AssertIAreEqual CW_None (SuffixWindowKind(oCoverage, "cTransform")) "form not as a word"
+            Send AssertIAreEqual CW_None (SuffixWindowKind(oCoverage, "cPreview")) "view not as a word"
+            Send AssertIAreEqual CW_None (SuffixWindowKind(oCoverage, "cCredit")) "edit not as a word"
+            Send AssertIAreEqual CW_None (SuffixWindowKind(oCoverage, "cSynchronize")) "no window"
+        End_Procedure
+
+        // A window class's methods are hard to test, through a class in another file too; a Grid's keep their group,
+        // marked as a list's; a data dictionary's and a cObject's stay logic
+        {Published = True}
+        Procedure TestCoverage_ApplyWindowClasses
+            String[] asCode asOther asCalled asRefLines asClasses asBases
+            tCoverageMethod[] aMethods
+            Integer iN iItem
+
+            Move "Class cBasePage is a dbContainer3d" to asOther[0]
+            Move "End_Class" to asOther[1]
+            Get ScanFileAndClasses of oCoverage (&asOther) "C:\Sample\cBasePage.pkg" (&asCalled) (&aMethods) (&asRefLines) (&asClasses) (&asBases) to iN
+
+            Move "Class cSync is a cObject" to asCode[0]
+            Move "    Procedure DoSync Integer iA" to asCode[1]
+            Move "        If (iA > 1) Begin" to asCode[2]
+            Move "        End" to asCode[3]
+            Move "    End_Procedure" to asCode[4]
+            Move "End_Class" to asCode[5]
+            Move "Class cPick is a cRDCDbComboForm" to asCode[6]
+            Move "    Procedure DoFill Integer iA" to asCode[7]
+            Move "        If (iA > 1) Begin" to asCode[8]
+            Move "        End" to asCode[9]
+            Move "    End_Procedure" to asCode[10]
+            Move "End_Class" to asCode[11]
+            Move "Class cRows is a Grid" to asCode[12]
+            Move "    Procedure DoRows Integer iA" to asCode[13]
+            Move "        If (iA > 1) Begin" to asCode[14]
+            Move "        End" to asCode[15]
+            Move "    End_Procedure" to asCode[16]
+            Move "End_Class" to asCode[17]
+            Move "Class cMorePage is a cBasePage" to asCode[18]
+            Move "    Procedure DoPage Integer iA" to asCode[19]
+            Move "        If (iA > 1) Begin" to asCode[20]
+            Move "        End" to asCode[21]
+            Move "    End_Procedure" to asCode[22]
+            Move "End_Class" to asCode[23]
+            Move "Class Order_DataDictionary is a DataDictionary" to asCode[24]
+            Move "    Procedure Field_Defaults" to asCode[25]
+            Move "        If (1 > 0) Begin" to asCode[26]
+            Move "        End" to asCode[27]
+            Move "    End_Procedure" to asCode[28]
+            Move "End_Class" to asCode[29]
+            Get ScanFileAndClasses of oCoverage (&asCode) "C:\Sample\Sample.pkg" (&asCalled) (&aMethods) (&asRefLines) (&asClasses) (&asBases) to iN
+            Send AssertIAreEqual 5 iN "five methods"
+            Send AssertIAreEqual 6 (SizeOfArray(asClasses)) "six classes, both files"
+            Send ApplyWindowClasses of oCoverage (&aMethods) asClasses asBases
+            For iItem from 0 to (SizeOfArray(aMethods) - 1)
+                If (aMethods[iItem].sName = "DoSync" or aMethods[iItem].sName = "Field_Defaults") Begin
+                    Send AssertIAreEqual CG_Logic aMethods[iItem].eGroup (aMethods[iItem].sName + ": logic")
+                    Send AssertIAreEqual CW_None aMethods[iItem].eWindow (aMethods[iItem].sName + ": no window")
+                End
+                Else If (aMethods[iItem].sName = "DoRows") Begin
+                    Send AssertIAreEqual CG_Logic aMethods[iItem].eGroup "a Grid's method keeps its group"
+                    Send AssertIAreEqual CW_List aMethods[iItem].eWindow "a Grid's method is a list's"
+                End
+                Else Begin
+                    Send AssertIAreEqual CG_UI aMethods[iItem].eGroup (aMethods[iItem].sName + ": a window class's")
+                    Send AssertIAreEqual CW_Window aMethods[iItem].eWindow (aMethods[iItem].sName + ": a window")
+                End
+            Loop
+        End_Procedure
+
+        // A list window's method counts a quarter
+        {Published = True}
+        Procedure TestCoverage_ListRanksLower
+            tCoverageMethod MethodInfo
+            Integer iPlain iList
+
+            Move 40 to MethodInfo.iLines
+            Move 4 to MethodInfo.iDecisions
+            Move 2 to MethodInfo.iCallers
+            Get Score of oCoverage MethodInfo to iPlain
+            Move CW_List to MethodInfo.eWindow
+            Get Score of oCoverage MethodInfo to iList
+            Send Assert (iList > 0) "still ranked"
+            Send Assert (iList < ((iPlain / 3) + 1)) ("a quarter: " + String(iList) + " of " + String(iPlain))
+        End_Procedure
+
+        // A method that returns at once, so that its other lines never run, is not worth a test; one that returns
+        // after a decision, or after an #IFDEF, or only at its end, is
+        {Published = True}
+        Procedure TestCoverage_ReturnsAtOnce
+            String[] asCode asCalled asRefLines
+            tCoverageMethod[] aMethods
+            Integer iN iItem
+
+            Move "Procedure DoOld" to asCode[0]
+            Move "    String sName" to asCode[1]
+            Move "    // no longer used" to asCode[2]
+            Move "    Procedure_Return" to asCode[3]
+            Move '    Move "x" to sName' to asCode[4]
+            Move '    If (sName = "y") Begin' to asCode[5]
+            Move "        Send Foo" to asCode[6]
+            Move "    End" to asCode[7]
+            Move "End_Procedure" to asCode[8]
+            Move "Procedure GuardFirst Integer iA" to asCode[9]
+            Move "    If (iA = 0) Begin" to asCode[10]
+            Move "        Procedure_Return" to asCode[11]
+            Move "    End" to asCode[12]
+            Move "    Send Foo" to asCode[13]
+            Move "End_Procedure" to asCode[14]
+            Move "Function Compute Returns Integer" to asCode[15]
+            Move "    Integer iA" to asCode[16]
+            Move "    Move 5 to iA" to asCode[17]
+            Move "    Function_Return iA" to asCode[18]
+            Move "End_Function" to asCode[19]
+            Move "Function Versioned Returns Integer" to asCode[20]
+            Move "#IFDEF SOME_FLAG" to asCode[21]
+            Move "    Function_Return 1" to asCode[22]
+            Move "#ENDIF" to asCode[23]
+            Move "    Function_Return 0" to asCode[24]
+            Move "End_Function" to asCode[25]
+            Move "Function IsOneOf String sLow Returns Boolean" to asCode[26]
+            Move '    Function_Return (sLow = "a" or ;' to asCode[27]
+            Move '                     sLow = "b" or ;' to asCode[28]
+            Move '                     sLow = "c")' to asCode[29]
+            Move "End_Function" to asCode[30]
+            Get ScanFile of oCoverage (&asCode) "C:\Sample\Sample.pkg" (&asCalled) (&aMethods) (&asRefLines) to iN
+            Send AssertIAreEqual 5 iN "five methods"
+            For iItem from 0 to (SizeOfArray(aMethods) - 1)
+                If (aMethods[iItem].sName = "DoOld") Begin
+                    Send AssertIAreEqual CG_Trivial aMethods[iItem].eGroup "returns at once: the rest never runs"
+                End
+                Else Begin
+                    Send AssertIAreEqual CG_Logic aMethods[iItem].eGroup (aMethods[iItem].sName + ": returns later")
+                End
+            Loop
+        End_Procedure
+
+        // A method that only writes to the screen is not worth a test; one that also changes something is
+        {Published = True}
+        Procedure TestCoverage_OnlyShows
+            String[] asCode asCalled asRefLines
+            tCoverageMethod[] aMethods
+            Integer iN iItem
+
+            Move "Procedure Dump" to asCode[0]
+            Move "    Integer iCount iItem" to asCode[1]
+            Move "    Get Item_Count to iCount" to asCode[2]
+            Move '    Showln "Items: " iCount' to asCode[3]
+            Move "    For iItem from 0 to (iCount - 1)" to asCode[4]
+            Move '        Showln iItem ": " (Value(Self, iItem))' to asCode[5]
+            Move "    Loop" to asCode[6]
+            Move '    Showln ""' to asCode[7]
+            Move "End_Procedure" to asCode[8]
+            Move "Procedure DumpAndClear" to asCode[9]
+            Move "    Integer iCount" to asCode[10]
+            Move "    Get Item_Count to iCount" to asCode[11]
+            Move "    Showln iCount" to asCode[12]
+            Move "    Send Delete_Data" to asCode[13]
+            Move "End_Procedure" to asCode[14]
+            Move "Procedure CountUp" to asCode[15]
+            Move "    Integer iCount iItem" to asCode[16]
+            Move "    For iItem from 0 to 9" to asCode[17]
+            Move "        Increment iCount" to asCode[18]
+            Move "    Loop" to asCode[19]
+            Move "End_Procedure" to asCode[20]
+            Move "Procedure ShowWhenAsked Boolean bShow" to asCode[21]
+            Move "    Integer iCount" to asCode[22]
+            Move '    If (bShow) Showln "shown"' to asCode[23]
+            Move "    Increment iCount" to asCode[24]
+            Move "End_Procedure" to asCode[25]
+            Move "Procedure WriteReport Integer iCh String[] asLines" to asCode[26]
+            Move "    Integer iItem" to asCode[27]
+            Move "    For iItem from 0 to (SizeOfArray(asLines) - 1)" to asCode[28]
+            Move "        Writeln channel iCh asLines[iItem]" to asCode[29]
+            Move "    Loop" to asCode[30]
+            Move "End_Procedure" to asCode[31]
+            Move "Function CountShown Returns Integer" to asCode[32]
+            Move "    Integer iCount" to asCode[33]
+            Move "    Get Item_Count to iCount" to asCode[34]
+            Move "    Showln iCount" to asCode[35]
+            Move "    Function_Return iCount" to asCode[36]
+            Move "End_Function" to asCode[37]
+            Get ScanFile of oCoverage (&asCode) "C:\Sample\Sample.pkg" (&asCalled) (&aMethods) (&asRefLines) to iN
+            Send AssertIAreEqual 6 iN "six methods"
+            For iItem from 0 to (SizeOfArray(aMethods) - 1)
+                If (aMethods[iItem].sName = "Dump") Begin
+                    Send AssertIAreEqual CG_Trivial aMethods[iItem].eGroup "only shows what it holds"
+                End
+                Else Begin
+                    Send AssertIAreEqual CG_Logic aMethods[iItem].eGroup (aMethods[iItem].sName + ": does more than show")
+                End
+            Loop
+        End_Procedure
+
+        // A list window's stub says to give the list its items first
+        {Published = True}
+        Procedure TestCoverage_ListStubHint
+            tCoverageMethod MethodInfo
+            String sAll
+
+            Move "Procedure DoRows Integer iA" to MethodInfo.sDecl
+            Move "DoRows" to MethodInfo.sName
+            Move "cRows" to MethodInfo.sClass
+            Move CW_List to MethodInfo.eWindow
+            Move (StrJoinFromArray(TestStub(oCoverage, MethodInfo), Character(10))) to sAll
+            Send Assert (sAll contains "Line_Width") "the hint"
+            Move CW_None to MethodInfo.eWindow
+            Move (StrJoinFromArray(TestStub(oCoverage, MethodInfo), Character(10))) to sAll
+            Send AssertFalse (sAll contains "Line_Width") "no hint for another class"
+        End_Procedure
+
     End_Object

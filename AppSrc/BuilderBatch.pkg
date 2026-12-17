@@ -7,6 +7,8 @@
 // with the stubs for the N riskiest methods (20 when /stubs does not say), and named in the workspace file - the old
 // one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). A workspace without DFUnit gets it, installed
 // by df-cli - also one that has a test program already, which is not set up again (exit code 4). Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
+// When the workspace's code takes its list of source folders as one folder (psAppSrcPath with no PathAtIndex), which
+// the new test folder breaks, the console names those places (FolderListWarningLines); the exit code stays the same.
 //
 // With the stubs it writes AGENTS.md and CLAUDE.md beside them - how an AI coding tool fills them in - and the console
 // ends with the prompt to give that tool.
@@ -117,8 +119,8 @@ End_Procedure
 // ---- The run --------------------------------------------------------------------------------------------------------
 
 Procedure BuilderRunBatch Global
-    String[] asArgs asLog
-    String sArg sSws sOut sStubs
+    String[] asArgs asLog asWarning
+    String sArg sSws sOut sStubs sProgram
     Handle hoBuilder
     Integer iItem iTop iCode
     Boolean bStubs bOk bOwnFolder bProgram bAgents
@@ -197,6 +199,15 @@ Procedure BuilderRunBatch Global
             Send BuilderConsoleLine asLog[iItem]
         Loop
         If (iCode = CI_BuilderSetUpDone or iCode = CI_BuilderSetUpNotInstalled) Begin
+            // No one to ask: the code that takes the source folders as one folder - and now breaks, the test folder
+            // being one of them - is named after what was done
+            Get FolderListWarningLines of hoBuilder Analysis CS_BuilderTestFolder to asWarning
+            If (SizeOfArray(asWarning) > 0) Begin
+                Send BuilderConsoleLine ""
+                For iItem from 0 to (SizeOfArray(asWarning) - 1)
+                    Send BuilderConsoleLine asWarning[iItem]
+                Loop
+            End
             Send BuilderPromptLines hoBuilder (TestFolder(hoBuilder, WS.sHome)) WS.sHome
         End
         Send BuilderExit (If((iCode = CI_BuilderSetUpDone), 0, If((iCode = CI_BuilderSetUpRefused), 4, If((iCode = CI_BuilderSetUpNotInstalled), 5, 2))))
@@ -216,6 +227,11 @@ Procedure BuilderRunBatch Global
     For iItem from 0 to (SizeOfArray(asLog) - 1)
         Send BuilderConsoleLine asLog[iItem]
     Loop
+    // A test program that records no coverage: said, not changed - no one is there to ask
+    Get TestProgramWithoutCoverage of hoBuilder Analysis to sProgram
+    If (sProgram <> "") Begin
+        Send BuilderConsoleLine ("The tests record no coverage, so every method counts as not tested: " + sProgram + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'. Add it, or answer Yes when '4. Run tests' asks.")
+    End
     If (bOk and bStubs) Begin
         Send BuilderPromptLines hoBuilder sOut WS.sHome
     End

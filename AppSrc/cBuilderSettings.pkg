@@ -33,6 +33,7 @@ Define CS_BuilderKeepTestsSetting for "KeepTests"      // 0 ask, 1 kept with the
 Define CS_BuilderMoveTestsSetting for "MoveTests"      // 0 not asked yet, 1 moved, 2 not wanted
 Define CS_BuilderAlsoRunSetting   for "AlsoRun"        // the box under '4. Run tests'
 Define CS_BuilderTopSetting       for "StubsToWrite"   // the choice under button 2: the number, -1 = All
+Define CS_BuilderCoverageSetting  for "AddCoverage"    // the coverage line for the test program: 0 not asked yet, 1 added, 2 not wanted
 
 // A setting as the registry had it, up to 1.3.0
 Struct tBuilderOldSetting

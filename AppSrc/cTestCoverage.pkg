@@ -15,11 +15,36 @@ Use cEncodingHelpers.pkg     // rfReadEncodedFileAsStringArray (CalledNames) - D
 
 Define CI_CoverageTopCount for 20      // the methods to test first, each with a test stub
 
+// The DataFlex classes a window is made of, lowercase (WindowKind): a list window's, and the other window classes a
+// workspace bases its classes on - forms, edits, buttons, check boxes, containers, panels, views, COM controls. Not
+// cWinControl: a control of its own built on it can be well tested (2026-12-17: a code editor's, 172 methods tested).
+Define CS_CoverageListClasses    for "grid,dbgrid,list,dblist,treeview,abstracttreeview"
+Define CS_CoverageWindowClasses1 for "form,dbform,comboform,dbcomboform,spinform,dbspinform,edit,dbedit,ctextedit,cdbtextedit,crichedit,cdbrichedit,checkbox,dbcheckbox"
+Define CS_CoverageWindowClasses2 for "radio,dbradio,radiogroup,dbradiogroup,button,textbox,bitmapcontainer,cimagecontainer,linecontrol,statusbar,ccjstatusbar,cprogressbar"
+Define CS_CoverageWindowClasses3 for "container3d,dbcontainer3d,group,dbgroup,tabdialog,dbtabdialog,tabpage,dbtabpage,cscrollingcontainer,cdbscrollingcontainer,cscrollingclientarea,cdbscrollingclientarea"
+Define CS_CoverageWindowClasses4 for "modalpanel,dbmodalpanel,panel,dbpanel,toolpanel,floatingpanel,view,dbview,ccjgrid,cdbcjgrid,ccjgridpromptlist,cdbcjgridpromptlist,ccomactivexcontrol,dfcomactivexcontrol,ccjcommandbarsystem"
+
+// The first words of a line of code (FirstWord) that only writes to the screen (IsShowLine), and of one that only
+// reads or steers (IsQuietLine): a loop's or a block's line, Get, Move, a return, a local variable's declaration
+Define CS_CoverageShowWords  for "showln,show,writeln,write"
+Define CS_CoverageQuietWords for "for,loop,while,repeat,until,begin,end,case,get,move,increment,decrement,procedure_return,function_return"
+Define CS_CoverageTypeWords  for "string,integer,boolean,number,handle,date,datetime,real,bigint,uinteger,ubigint,short,ushort,char,uchar,pointer,address,variant,rowid,timespan,decimal,float,time"
+
 // The group a method falls in.
 Enum_List
-    Define CG_Logic      // in a logic file, with a decision or more than two lines: worth a test
-    Define CG_UI         // in a view, dialog, selection list, report view, web object or program: hard to test with DFUnit
-    Define CG_Trivial    // in a logic file, no decision and at most two lines: not worth a test on its own
+    Define CG_Logic      // in a logic file, not in a window class, with a decision or more than two lines: worth a test
+    Define CG_UI         // in a view, dialog, selection list, report view, web object or program, or in a window class
+                         // (ApplyWindowClasses): hard to test with DFUnit
+    Define CG_Trivial    // in a logic file: no decision and at most two lines, only writes to the screen, or returns at
+                         // once so that its other lines never run - not worth a test on its own
+End_Enum_List
+
+// The window a method's class is, by the DataFlex class it is based on (ClassWindowKinds).
+Enum_List
+    Define CW_None       // not known as a window class, or the method is in no class
+    Define CW_Window     // a form, edit, button, check box, container, panel, view, COM control or web object: its
+                         // methods are hard to test with DFUnit (CG_UI)
+    Define CW_List       // a Grid, List or TreeView: a test has to give it its items first - ranked lower (Score)
 End_Enum_List
 
 // One method, as ScanFile reads it.
@@ -36,6 +61,7 @@ Struct tCoverageMethod
     Integer iScore       // its risk without a test (Score)
     Integer eGroup       // CG_
     Boolean bCalled      // in the coverage files
+    Integer eWindow      // CW_: the window its class is (ApplyWindowClasses); CW_None in no class
 End_Struct
 
 Class cTestCoverage is a cObject
@@ -154,24 +180,94 @@ Class cTestCoverage is a cObject
         Function_Return (Trim(sLow))
     End_Function
 
+    // The first word of a line of code (lowercase, trimmed), up to a "[" or "(": "string[]" is "string", "if(x)" is
+    // "if". Pure.
+    Function FirstWord String sLow Returns String
+        Integer iPos
+        Move (Pos(" ", sLow)) to iPos
+        If (iPos > 0) Begin
+            Move (Left(sLow, (iPos - 1))) to sLow
+        End
+        Move (Pos("[", sLow)) to iPos
+        If (iPos > 0) Begin
+            Move (Left(sLow, (iPos - 1))) to sLow
+        End
+        Move (Pos("(", sLow)) to iPos
+        If (iPos > 0) Begin
+            Move (Left(sLow, (iPos - 1))) to sLow
+        End
+        Function_Return sLow
+    End_Function
+
+    // True when a line of code (lowercase, trimmed, code only; sWord its FirstWord) writes to the screen: Showln, Show,
+    // Writeln or Write - not "Writeln channel iCh ...", which writes a file. Pure.
+    Function IsShowLine String sLow String sWord Returns Boolean
+        If (sWord = "" or Pos(" channel ", (sLow + " ")) > 0) Begin
+            Function_Return False
+        End
+        Function_Return (Pos(("," + sWord + ","), ("," + CS_CoverageShowWords + ",")) > 0)
+    End_Function
+
+    // True when a line of code (lowercase, trimmed, code only; sWord its FirstWord) only reads or steers, changing
+    // nothing a test could check: a local variable's declaration, Get ... to, Move ... to, Increment, Decrement, a
+    // loop's or a block's line (For, Loop, While, Repeat, Until, Begin, End, Case), a return - and an If or Else line
+    // only when it opens a block: "If (x) Send Foo" does something. Pure.
+    Function IsQuietLine String sLow String sWord Returns Boolean
+        If (sWord = "") Begin
+            Function_Return False
+        End
+        If (sWord = "if" or sWord = "else") Begin
+            Function_Return (sLow = "else" or Right(sLow, 6) = " begin")
+        End
+        Function_Return (Pos(("," + sWord + ","), ("," + CS_CoverageQuietWords + "," + CS_CoverageTypeWords + ",")) > 0)
+    End_Function
+
+    // The class a Class line (code only, trimmed) bases its class on, as written: the word after "is a" or "is an";
+    // "" when there is none. Pure.
+    Function ClassBase String sCode Returns String
+        String[] asSplit asWord
+        Integer iItem
+        Move (StrSplitToArray(sCode, " ")) to asSplit
+        For iItem from 0 to (SizeOfArray(asSplit) - 1)
+            If (asSplit[iItem] <> "") Begin
+                Move asSplit[iItem] to asWord[SizeOfArray(asWord)]
+            End
+        Loop
+        For iItem from 1 to (SizeOfArray(asWord) - 3)
+            If (Lowercase(asWord[iItem]) = "is" and (Lowercase(asWord[iItem + 1]) = "a" or Lowercase(asWord[iItem + 1]) = "an")) Begin
+                Function_Return asWord[iItem + 2]
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
     // The methods one file declares, measured: a tCoverageMethod each, appended to aMethods -
     // its declaration, class, body size (code lines, the End_ line not counted), decisions (IsDecision),
     // whether a test called it (asCalled: the coverage file's names, lowercase and SORTED - it is binary-searched)
-    // and its group (FileGroup, then CG_Trivial for a logic method with no decision and at most two lines).
-    // Every other code line is appended to asRefLines as RefWords reads it, for CountCallers.
+    // and its group: FileGroup, then for a logic method CG_Trivial when it returns at once - a Procedure_Return or
+    // Function_Return before any decision or #IF, with lines after it (and its own continued with ";") that never
+    // run - when it is a procedure that only writes to the screen (IsShowLine; the other lines only read or steer:
+    // IsQuietLine), or when it has no decision and at most two lines.
+    // Every other code line is appended to asRefLines as RefWords reads it, for CountCallers. Each class the file
+    // declares goes onto asClasses, lowercase, and the class it is based on, as written, onto asBases - for
+    // ApplyWindowClasses, once every file is read.
     // Returns how many methods it added - or -1 for a test file (one that makes a DFUnit fixture - cDFUnitFixture or
     // its cTestFixture - or test program), which adds nothing: its methods are the tests, not the code they test.
     // Code only: comments, strings, block comments, #HEADER regions and macro code (#COMMAND bodies) are skipped. Pure.
-    Function ScanFile String[] ByRef asCode String sFile String[] ByRef asCalled tCoverageMethod[] ByRef aMethods String[] ByRef asRefLines Returns Integer
+    Function ScanFileAndClasses String[] ByRef asCode String sFile String[] ByRef asCalled tCoverageMethod[] ByRef aMethods ;
+        String[] ByRef asRefLines String[] ByRef asClasses String[] ByRef asBases Returns Integer
         tLineInfo[] aInfo
         tCoverageMethod MethodInfo MEmpty
-        String sCode sLow sMessage sClass sBase sRef
-        Integer iItem iLast iPos iCur iFirst iFirstRef iFileGroup
-        Boolean bDecision bContinued bSkip
+        Integer[] aiReturnAt
+        Boolean[] abBranched abOnlyShow abShows
+        String sCode sLow sMessage sClass sBase sRef sWord
+        Integer iItem iLast iPos iCur iFirst iFirstRef iFirstClass iFileGroup iAt
+        Boolean bDecision bContinued bSkip bReturnGoesOn
 
         Move False to bContinued
         Move (SizeOfArray(aMethods)) to iFirst
         Move (SizeOfArray(asRefLines)) to iFirstRef
+        Move (SizeOfArray(asClasses)) to iFirstClass
         Get FileGroup sFile to iFileGroup
         Move -1 to iCur
         Move "" to sClass
@@ -185,6 +281,8 @@ Class cTestCoverage is a cObject
                 If (sLow contains "cdfunitfixture" or sLow contains "ctestfixture" or sLow contains "cdfunittestapplication") Begin
                     Move (ResizeArray(aMethods, iFirst)) to aMethods
                     Move (ResizeArray(asRefLines, iFirstRef)) to asRefLines
+                    Move (ResizeArray(asClasses, iFirstClass)) to asClasses
+                    Move (ResizeArray(asBases, iFirstClass)) to asBases
                     Function_Return -1
                 End
                 Move "" to sMessage
@@ -203,6 +301,10 @@ Class cTestCoverage is a cObject
                     Move (Pos(" ", sClass)) to iPos
                     If (iPos > 0) Begin
                         Move (Left(sClass, (iPos - 1))) to sClass
+                    End
+                    If (sClass <> "") Begin
+                        Move (Lowercase(sClass)) to asClasses[SizeOfArray(asClasses)]
+                        Move (ClassBase(Self, sCode)) to asBases[SizeOfArray(asBases)]
                     End
                 End
                 Else If (Left(sLow, 9) = "end_class") Begin
@@ -231,6 +333,12 @@ Class cTestCoverage is a cObject
                     Move (BinarySearchArray(sMessage, asCalled) >= 0) to MethodInfo.bCalled
                     Move (SizeOfArray(aMethods)) to iCur
                     Move MethodInfo to aMethods[iCur]
+                    Move (iCur - iFirst) to iAt
+                    Move 0 to aiReturnAt[iAt]
+                    Move False to abBranched[iAt]
+                    Move True to abOnlyShow[iAt]
+                    Move False to abShows[iAt]
+                    Move False to bReturnGoesOn
                 End
                 Else If (sLow <> "" and bSkip = False) Begin
                     // (a blank line, or one with only a comment, is no line of code)
@@ -244,6 +352,30 @@ Class cTestCoverage is a cObject
                             If (bDecision) Begin
                                 Move (aMethods[iCur].iDecisions + 1) to aMethods[iCur].iDecisions
                             End
+                            Move (iCur - iFirst) to iAt
+                            Get FirstWord sLow to sWord
+                            // Returns at once: a return before any decision or compiler directive (#IF) - not
+                            // "If (x) Begin / Procedure_Return". A return continued with ";" goes on to its last line.
+                            If (bReturnGoesOn) Begin
+                                Move aMethods[iCur].iLines to aiReturnAt[iAt]
+                                Move (Right(sLow, 1) = ";") to bReturnGoesOn
+                            End
+                            Else If (bDecision or Left(sWord, 1) = "#") Begin
+                                Move True to abBranched[iAt]
+                            End
+                            Else If (abBranched[iAt] = False and aiReturnAt[iAt] = 0 and (sWord = "procedure_return" or sWord = "function_return")) Begin
+                                Move aMethods[iCur].iLines to aiReturnAt[iAt]
+                                Move (Right(sLow, 1) = ";") to bReturnGoesOn
+                            End
+                            // Only writes to the screen, as a Dump of what an object holds
+                            If (abOnlyShow[iAt]) Begin
+                                If (IsShowLine(Self, sLow, sWord)) Begin
+                                    Move True to abShows[iAt]
+                                End
+                                Else If (IsQuietLine(Self, sLow, sWord) = False) Begin
+                                    Move False to abOnlyShow[iAt]
+                                End
+                            End
                         End
                     End
                     Get RefWords sLow to sRef
@@ -254,8 +386,18 @@ Class cTestCoverage is a cObject
             End
         Loop
         For iItem from iFirst to (SizeOfArray(aMethods) - 1)
+            Move (iItem - iFirst) to iAt
             If (iFileGroup = CG_UI) Begin
                 Move CG_UI to aMethods[iItem].eGroup
+            End
+            // its first lines return, and the rest never runs (2026-12-16: "Procedure_Return" first, then old code)
+            Else If (aiReturnAt[iAt] > 0 and aiReturnAt[iAt] < aMethods[iItem].iLines) Begin
+                Move CG_Trivial to aMethods[iItem].eGroup
+            End
+            // a procedure that only shows what it holds (2026-12-16: eight Dump methods got stubs, each set aside as not
+            // worth a test) - a function returns what a test can check
+            Else If (abShows[iAt] and abOnlyShow[iAt] and Left(aMethods[iItem].sMessage, 4) = "msg_") Begin
+                Move CG_Trivial to aMethods[iItem].eGroup
             End
             Else If (aMethods[iItem].iDecisions = 0 and aMethods[iItem].iLines <= 2) Begin
                 Move CG_Trivial to aMethods[iItem].eGroup
@@ -267,13 +409,152 @@ Class cTestCoverage is a cObject
         Function_Return (SizeOfArray(aMethods) - iFirst)
     End_Function
 
+    // The methods one file declares, measured, as ScanFileAndClasses reads them - without the classes. Pure.
+    Function ScanFile String[] ByRef asCode String sFile String[] ByRef asCalled tCoverageMethod[] ByRef aMethods String[] ByRef asRefLines Returns Integer
+        String[] asClasses asBases
+        Integer iCount
+        Get ScanFileAndClasses (&asCode) sFile (&asCalled) (&aMethods) (&asRefLines) (&asClasses) (&asBases) to iCount
+        Function_Return iCount
+    End_Function
+
+    // The window a DataFlex class is by its name alone, any case: CW_List for a Grid, List or TreeView
+    // (CS_CoverageListClasses); CW_Window for the other window classes a workspace bases its classes on
+    // (CS_CoverageWindowClasses1-4), any web class (cWeb...) and any DataFlex base class (DfBase...); else CW_None -
+    // no window class, or not one known by its name. Pure.
+    Function WindowKind String sClass Returns Integer
+        String sList
+        Move ("," + Lowercase(Trim(sClass)) + ",") to sClass
+        If (sClass = ",,") Begin
+            Function_Return CW_None
+        End
+        If (Pos(sClass, ("," + CS_CoverageListClasses + ",")) > 0) Begin
+            Function_Return CW_List
+        End
+        If (Left(sClass, 5) = ",cweb" or Left(sClass, 7) = ",dfbase") Begin
+            Function_Return CW_Window
+        End
+        Move ("," + CS_CoverageWindowClasses1 + "," + CS_CoverageWindowClasses2 + "," + CS_CoverageWindowClasses3 + "," + CS_CoverageWindowClasses4 + ",") to sList
+        If (Pos(sClass, sList) > 0) Begin
+            Function_Return CW_Window
+        End
+        Function_Return CW_None
+    End_Function
+
+    // The window a class is by the end of its name - for a class the workspace does not declare, a library's such as
+    // cRDCDbComboForm or cRDCCJGrid, when WindowKind does not know it: a name that ends in CJGrid (the CodeJock grid, a
+    // COM control) is a window, one in TreeView or Grid a list window; one in ComboForm, SpinForm, DbForm, Button,
+    // CheckBox, Container3d, Container, TabPage, TabDialog, ModalPanel, TextEdit, RichEdit, RadioGroup, TextBox,
+    // StatusBar or ActiveXControl, any case, a window. Form, View, Panel and Edit count only as a word of their own,
+    // with a capital: cRDCForm and cMyView, not cTransform, cPreview or cCredit. Else CW_None. Pure.
+    Function SuffixWindowKind String sClass Returns Integer
+        String[] asEnd
+        String sLow
+        Integer iItem iLength iFirst
+
+        Move (Trim(sClass)) to sClass
+        Move (Lowercase(sClass)) to sLow
+        If (Right(sLow, 6) = "cjgrid") Begin
+            Function_Return CW_Window
+        End
+        If (Right(sLow, 8) = "treeview" or Right(sLow, 4) = "grid") Begin
+            Function_Return CW_List
+        End
+        Move (StrSplitToArray("comboform,spinform,dbform,button,checkbox,container3d,container,tabpage,tabdialog,modalpanel,textedit,richedit,radiogroup,textbox,statusbar,activexcontrol", ",")) to asEnd
+        For iItem from 0 to (SizeOfArray(asEnd) - 1)
+            If (Right(sLow, Length(asEnd[iItem])) = asEnd[iItem]) Begin
+                Function_Return CW_Window
+            End
+        Loop
+        Move (StrSplitToArray("form,view,panel,edit", ",")) to asEnd
+        For iItem from 0 to (SizeOfArray(asEnd) - 1)
+            Move (Length(asEnd[iItem])) to iLength
+            If (Length(sLow) > iLength and Right(sLow, iLength) = asEnd[iItem]) Begin
+                // its first letter a capital (A-Z)
+                Move (Ascii(Mid(sClass, 1, (Length(sClass) - iLength + 1)))) to iFirst
+                If (iFirst >= 65 and iFirst <= 90) Begin
+                    Function_Return CW_Window
+                End
+            End
+        Loop
+        Function_Return CW_None
+    End_Function
+
+    // The window each class of asClasses is (lowercase names; asBases holds the class each one is based on, as
+    // written - ScanFileAndClasses): by its own name or that of a class it is based on, the nearest first, as
+    // WindowKind knows it, following asClasses up; at the first class not in asClasses - a library's - by the end of
+    // its name as well (SuffixWindowKind). A CW_ each, in asClasses' order. Pure.
+    Function ClassWindowKinds String[] asClasses String[] asBases Returns Integer[]
+        Integer[] aiKinds
+        String sName
+        Integer iItem iAt iKind iSteps
+
+        For iItem from 0 to (SizeOfArray(asClasses) - 1)
+            Get WindowKind asClasses[iItem] to iKind
+            Move "" to sName
+            If (iItem < SizeOfArray(asBases)) Begin
+                Move asBases[iItem] to sName
+            End
+            Move 0 to iSteps
+            While (iKind = CW_None and sName <> "" and iSteps < 50)
+                Get WindowKind sName to iKind
+                If (iKind = CW_None) Begin
+                    Move (SearchArray(Lowercase(sName), asClasses)) to iAt
+                    If (iAt = -1 or iAt >= SizeOfArray(asBases)) Begin
+                        Get SuffixWindowKind sName to iKind
+                        Move "" to sName
+                    End
+                    Else Begin
+                        Move asBases[iAt] to sName
+                    End
+                End
+                Increment iSteps
+            Loop
+            Move iKind to aiKinds[iItem]
+        Loop
+        Function_Return aiKinds
+    End_Function
+
+    // Each method's eWindow, by its class (ClassWindowKinds of asClasses and asBases, from ScanFileAndClasses): a
+    // window class's method (CW_Window) goes into CG_UI, hard to test with DFUnit as a view's methods are; a list
+    // window's (CW_List) keeps its group, and Score ranks it lower. (2026-12-16, on a workspace with 209 stubs: not
+    // one method of a combo form, button, check box, container or COM grid class was tested - 70 set aside - against
+    // about 6 of 21 of a Grid's and 1 of 19 of a TreeView's.) Pure.
+    Procedure ApplyWindowClasses tCoverageMethod[] ByRef aMethods String[] asClasses String[] asBases
+        Integer[] aiKinds
+        String sLast sLow
+        Integer iItem iAt iKind
+
+        Get ClassWindowKinds asClasses asBases to aiKinds
+        Move "" to sLast
+        Move CW_None to iKind
+        For iItem from 0 to (SizeOfArray(aMethods) - 1)
+            Move (Lowercase(aMethods[iItem].sClass)) to sLow
+            If (sLow <> sLast) Begin
+                Move sLow to sLast
+                Move CW_None to iKind
+                If (sLow <> "") Begin
+                    Move (SearchArray(sLow, asClasses)) to iAt
+                    If (iAt <> -1) Begin
+                        Move aiKinds[iAt] to iKind
+                    End
+                End
+            End
+            Move iKind to aMethods[iItem].eWindow
+            If (iKind = CW_Window) Begin
+                Move CG_UI to aMethods[iItem].eGroup
+            End
+        Loop
+    End_Procedure
+
     // A method's risk without a test, the order of "test these first": what it decides and - only when it decides
     // something - its size (a generated 1324-line OnUpdate with no decision, straight-line code, ranked 15th on its
     // size alone before this rule), times how many places call it. The callers: at most 5 count, as a common name
     // (Clear, SummaryText) is named in a hundred places, and measured on a large workspace a higher cap ranked
-    // 8-decision methods above 50-decision ones. Pure.
+    // 8-decision methods above 50-decision ones. A list window's method (eWindow CW_List: a Grid's, a TreeView's)
+    // counts a quarter: a test has to give the list its items first, and a TreeView holds none without a window.
+    // Pure.
     Function Score tCoverageMethod MethodInfo Returns Integer
-        Integer iCallers iWeight
+        Integer iCallers iWeight iScore
 
         Move MethodInfo.iCallers to iCallers
         If (iCallers > 5) Begin
@@ -283,7 +564,11 @@ Class cTestCoverage is a cObject
         If (MethodInfo.iDecisions > 0) Begin
             Move (iWeight + (MethodInfo.iLines / 10)) to iWeight
         End
-        Function_Return (iWeight * (iCallers + 1))
+        Move (iWeight * (iCallers + 1)) to iScore
+        If (MethodInfo.eWindow = CW_List) Begin
+            Move ((iScore + 3) / 4) to iScore
+        End
+        Function_Return iScore
     End_Function
 
     // How many code lines in the files read name each method (asRefLines, from ScanFile; the
@@ -575,6 +860,10 @@ Class cTestCoverage is a cObject
             Move ("            Send Assert False " + '"' + MethodInfo.sName + ": TODO - point hoSubject at the object that declares it" + '"') to asOut[SizeOfArray(asOut)]
             Move "            Procedure_Return" to asOut[SizeOfArray(asOut)]
             Move "        End" to asOut[SizeOfArray(asOut)]
+        End
+        If (bCreate and MethodInfo.eWindow = CW_List) Begin
+            Move "        // TODO: it is a list (a Grid, List or TreeView), and made here it has no window: give it its items first - a Grid" to asOut[SizeOfArray(asOut)]
+            Move "        // its Line_Width, then Add_Item. A TreeView holds no items without a window: set this test aside if it needs some." to asOut[SizeOfArray(asOut)]
         End
         If (bParsed = False) Begin
             Move "        // TODO: the declaration's parameters could not be read - add them to the call." to asOut[SizeOfArray(asOut)]

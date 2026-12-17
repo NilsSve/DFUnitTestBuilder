@@ -1,4 +1,4 @@
-// cTestBuilder.pkg - DFUnitTestBuilder's engine: a workspace in, a report and test stubs out.
+﻿// cTestBuilder.pkg - DFUnitTestBuilder's engine: a workspace in, a report and test stubs out.
 //
 // ReadWorkspace reads a .sws file (DataFlex 26 JSON, or the INI format of earlier releases with its .ws file) for
 // the folders that matter: the source folders (AppSrc and DDSrc) and the Programs folder, where a DFUnit test
@@ -102,6 +102,11 @@ Define CI_BuilderMoreRounds for 2
 Define CI_BuilderSkipsShown for 10
 // A run's results: the found bugs' lines are broken at spaces to fit this width, their indent included
 Define CI_BuilderWrapWidth for 100
+// How many lines below a psAppSrcPath read into a variable are searched for that variable taken apart, at most - up
+// to the method's end (FolderListUseLines)
+Define CI_BuilderNearbyLines for 40
+// The places a warning about the source folders names; the rest are counted (FolderListWarningLines)
+Define CI_BuilderFolderListShown for 10
 
 // Where DFUnit is in a workspace (DFUnitState)
 Define CI_DFUnitNone         for 0
@@ -141,6 +146,12 @@ Struct tBuilderMoreTests
     String  sTestFile    // the first test file that names it, full path; "" when none does
 End_Struct
 
+// A place in a workspace's code that takes its list of source folders as one folder (FolderListUseLines)
+Struct tBuilderFolderListUse
+    String  sFile        // full path
+    Integer iLine        // from 1
+End_Struct
+
 // One analysis of a workspace.
 Struct tBuilderResult
     tBuilderWorkspace WS
@@ -160,15 +171,18 @@ Struct tBuilderResult
     Integer           iIgnored         // files git ignores skipped: not part of the code - TestBench output, scratch (GitIgnoredFiles)
     Integer           iLogic           // methods worth a test
     Integer           iLogicCalled     // ...that a test calls
-    Integer           iUI              // methods in views, dialogs and programs
+    Integer           iUI              // methods in views, dialogs and programs, and of window classes (ApplyWindowClasses)
     Integer           iUICalled        // ...that a test calls
     Integer           iTrivial         // methods not worth a test on their own
+    tBuilderFolderListUse[] aFolderListUses // where the code takes the workspace's list of source folders (psAppSrcPath)
+                                       // as one folder: a folder the builder adds breaks it (FolderListUseLines), in the
+                                       // order of asFiles
 End_Struct
 
 // The window's lists of methods (ListRows), one at a time
 Define CB_ListTestFirst  for 0     // worth a test, and no test calls them: riskiest first
 Define CB_ListMoreTests  for 1     // a test calls them, but they decide more than their tests try
-Define CB_ListHardToTest for 2     // in views, dialogs and programs
+Define CB_ListHardToTest for 2     // in views, dialogs and programs, or of a window class
 Define CB_ListNotTested  for 3     // no unit test can run them, as NotUnitTested.txt says, with why
 
 // One row of a list in the window (ListRows)
@@ -228,6 +242,11 @@ Class cTestBuilder is a cObject
         // the compile - the test program compiles without them - else "".
         Property String[] pasCompileErrors
         Property String psCompileMoved ""
+        // The test files whose Use line '4. Run tests' tried in the root fixture (TryKeptUses), and the test program did
+        // not compile with it, so it went again: their names, "" when none. pasUseTriedFailed: each one's lowercase
+        // name and what it was tried against ("name|" + UseTrySignature) - not tried again until one of those changes.
+        Property String psCompileTried ""
+        Property String[] pasUseTriedFailed
         // What PromoteFilledStubs changed, to put back (RestoreSavedFiles)
         Property tBuilderSavedFile[] paSavedFiles
         // How long the compile and the test run took the last time, in seconds (0: not known) - what RunShown
@@ -1143,15 +1162,191 @@ Class cTestBuilder is a cObject
         Function_Return (sReason + String(More.iTests) + If((More.iTests = 1), " test calls it", " tests call it"))
     End_Function
 
+    // ---- Code that takes the source folders as one folder ------------------------------------------------------
+
+    // A line of code's words, to look for names in: lowercase, every bracket, operator, comma, quote and ";" a
+    // space, single spaces, and a space at each end - " get psappsrcpath of phoworkspace self to sfolder ". A
+    // struct's member ("ws.sappsrc") stays one word. Pure.
+    Function FolderListWords String sCode Returns String
+        String sMarks
+        Integer iItem
+
+        Move (Lowercase(Replaces(Character(9), sCode, " "))) to sCode
+        Move ("()[]{}+-*/=<>&,;!" + Character(34) + Character(39)) to sMarks
+        For iItem from 1 to (Length(sMarks))
+            Move (Replaces(Mid(sMarks, 1, iItem), sCode, " ")) to sCode
+        Loop
+        While (sCode contains "  ")
+            Move (Replaces("  ", sCode, " ")) to sCode
+        Loop
+        Function_Return (" " + Trim(sCode) + " ")
+    End_Function
+
+    // The first word of a statement's words (FolderListWords). Pure.
+    Function FolderListFirstWord String sWords Returns String
+        Move (Trim(sWords)) to sWords
+        Function_Return (Left(sWords, (Pos(" ", (sWords + " ")) - 1)))
+    End_Function
+
+    // The variable a Get or a Move statement puts its value into - the first word after its last " to " - from its
+    // words (FolderListWords); "" for any other statement. Pure.
+    Function FolderListTarget String sWords Returns String
+        String sTarget
+        Integer iTo
+
+        If ((Left(sWords, 5) <> " get ") and (Left(sWords, 6) <> " move ")) Begin
+            Function_Return ""
+        End
+        Move (RightPos(" to ", sWords)) to iTo
+        If (iTo = 0) Begin
+            Function_Return ""
+        End
+        Move (Trim(Mid(sWords, Length(sWords), (iTo + 4)))) to sTarget
+        If (Pos(" ", sTarget) > 0) Begin
+            Move (Left(sTarget, (Pos(" ", sTarget) - 1))) to sTarget
+        End
+        Function_Return sTarget
+    End_Function
+
+    // Whether a statement's words (FolderListWords) take a list of folders apart: PathAtIndex, CountOfPaths or
+    // StrSplitToArray. Pure.
+    Function TakesFolderListApart String sWords Returns Boolean
+        Function_Return ((sWords contains " pathatindex ") or (sWords contains " countofpaths ") or (sWords contains " strsplittoarray "))
+    End_Function
+
+    // Whether a statement's words (FolderListWords) start or end a method, an object or a class: a variable is
+    // followed no further (FolderListUseLines). Pure.
+    Function IsFolderListScopeEdge String sWords Returns Boolean
+        String sFirst
+        Get FolderListFirstWord sWords to sFirst
+        Function_Return ((sFirst = "procedure") or (sFirst = "function") or (sFirst = "end_procedure") or (sFirst = "end_function") or ;
+            (sFirst = "object") or (sFirst = "end_object") or (sFirst = "class") or (sFirst = "end_class"))
+    End_Function
+
+    // The lines of a file's code asCode, from 1, that take the workspace's list of source folders as one folder:
+    // psAppSrcPath read, and the list not taken apart (TakesFolderListApart) - neither in the same statement nor,
+    // when a Get or a Move puts it into a variable, with that variable in a statement below it, up to the method's
+    // end (CI_BuilderNearbyLines lines at most). With one source folder psAppSrcPath is that folder; once the builder
+    // adds one (AddKeptTestsToSws, SetUpTestProgram) it is every folder, separated by ";", and psAppSrcPath + "\" + a
+    // file name points nowhere. A statement continued with ";" counts on its first line. Code only: comments, strings
+    // and macro code are not read, nor the property's own declaration or a Set of it. Pure.
+    Function FolderListUseLines String[] ByRef asCode Returns Integer[]
+        tLineInfo[] aInfo
+        Integer[] aiLines
+        String[] asWords
+        Boolean[] abGoesOn
+        String sCode sWords sFirst sTarget sBelow
+        Integer iItem iLast iStart iNext iUntil
+        Boolean bApart
+
+        // Most files never name it: one look at the whole file first
+        If ((Lowercase(StrJoinFromArray(asCode, " ")) contains "psappsrcpath") = False) Begin
+            Function_Return aiLines
+        End
+        // Each line's words - none for a line with no code - and whether its statement goes on on the next line
+        Move (srScanSourceFile(&asCode)) to aInfo
+        Move (SizeOfArray(aInfo) - 1) to iLast
+        For iItem from 0 to iLast
+            Move "" to asWords[iItem]
+            Move False to abGoesOn[iItem]
+            If (aInfo[iItem].eKind = LK_Code and aInfo[iItem].eMacro = MC_None and aInfo[iItem].bBlockOpenIn = False) Begin
+                Move (Trim(Replaces(Character(9), srCodeOnlyLine(asCode[iItem]), " "))) to sCode
+                Move (FolderListWords(Self, sCode)) to asWords[iItem]
+                Move (Right(sCode, 1) = ";") to abGoesOn[iItem]
+            End
+        Loop
+
+        Move 0 to iItem
+        While (iItem <= iLast)
+            // The statement that starts here, its lines joined
+            Move iItem to iStart
+            Move asWords[iItem] to sWords
+            While (abGoesOn[iItem] and iItem < iLast)
+                Increment iItem
+                Move (sWords + asWords[iItem]) to sWords
+            Loop
+            Increment iItem
+            Get FolderListFirstWord sWords to sFirst
+            Move True to bApart
+            If ((sWords contains " psappsrcpath ") and TakesFolderListApart(Self, sWords) = False) Begin
+                Move False to bApart
+                // The property declared, or set: no read
+                If ((sFirst = "procedure") or (sFirst = "function") or (sFirst = "property") or (Left(sWords, 18) = " set psappsrcpath ")) Begin
+                    Move True to bApart
+                End
+            End
+            // Read into a variable: is that variable taken apart below, in the same method?
+            If (bApart = False) Begin
+                Get FolderListTarget sWords to sTarget
+                If (sTarget <> "" and sTarget <> "psappsrcpath") Begin
+                    Move iItem to iNext
+                    Move (iItem + CI_BuilderNearbyLines) to iUntil
+                    If (iUntil > (iLast + 1)) Begin
+                        Move (iLast + 1) to iUntil
+                    End
+                    Move "" to sBelow
+                    While (iNext < iUntil)
+                        Move (sBelow + asWords[iNext]) to sBelow
+                        If (abGoesOn[iNext]) Begin
+                            Increment iNext
+                        End
+                        Else If (IsFolderListScopeEdge(Self, sBelow)) Begin
+                            Move iUntil to iNext
+                        End
+                        Else If ((sBelow contains (" " + sTarget + " ")) and TakesFolderListApart(Self, sBelow)) Begin
+                            Move True to bApart
+                            Move iUntil to iNext
+                        End
+                        Else Begin
+                            Move "" to sBelow
+                            Increment iNext
+                        End
+                    Loop
+                End
+            End
+            If (bApart = False) Begin
+                Move (iStart + 1) to aiLines[SizeOfArray(aiLines)]
+            End
+        Loop
+        Function_Return aiLines
+    End_Function
+
+    // What a step that adds the source folders sAdded ("UnitTests") to the workspace file says first, when the
+    // workspace's code takes its list of source folders as one folder (Analysis.aFolderListUses): the places, as
+    // file:line from the home folder - CI_BuilderFolderListShown of them, the rest counted - and why they break.
+    // None when there are none. Pure.
+    Function FolderListWarningLines tBuilderResult Analysis String sAdded Returns String[]
+        String[] asOut
+        Integer iItem iCount
+
+        Move (SizeOfArray(Analysis.aFolderListUses)) to iCount
+        If (iCount = 0) Begin
+            Function_Return asOut
+        End
+        Move ("Warning: code in this workspace takes its list of source folders as one folder - psAppSrcPath, with no PathAtIndex or CountOfPaths - in " + If((iCount = 1), "one place:", (String(iCount) + " places:"))) to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (iCount - 1)
+            If (iItem < CI_BuilderFolderListShown) Begin
+                Move ("    " + ShownPath(phoCoverage(Self), Analysis.aFolderListUses[iItem].sFile, Analysis.WS.sHome) + ":" + String(Analysis.aFolderListUses[iItem].iLine)) to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        If (iCount > CI_BuilderFolderListShown) Begin
+            Move ("    ... and " + String(iCount - CI_BuilderFolderListShown) + " more") to asOut[SizeOfArray(asOut)]
+        End
+        Move ('psAppSrcPath returns every source folder of the workspace, separated by ";". With ' + sAdded + " added there is more than one, and a path made of psAppSrcPath and a file name points nowhere. To fix it, take the first folder: Get PathAtIndex of (phoWorkspace(ghoApplication)) sPaths 1 to sFolder. The builder adds its folders at the end, so the first one stays the same.") to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
     // Every method of the workspace's source files, which a test calls (the coverage files in the Programs folder,
     // but for a stub not filled in yet), and the ones worth a test that none calls, riskiest first. With no coverage
     // file, no method is called.
     Function Analyze tBuilderWorkspace WS Returns tBuilderResult
         tBuilderResult Analysis
         tCoverageMethod[] aNone
-        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf asMoreDone asNotNames asNotWhy
+        tBuilderFolderListUse FolderUse
+        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf asMoreDone asNotNames asNotWhy asClasses asBases
         String sMoreRecord sNotTested
         Handle hoCoverage hoPanel
+        Integer[] aiFolderUses
         Integer iFile iFiles iN iItem iNot
 
         Move WS to Analysis.WS
@@ -1181,7 +1376,7 @@ Class cTestBuilder is a cObject
                 Increment Analysis.iGenerated
             End
             Else Begin
-                Get ScanFile of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) to iN
+                Get ScanFileAndClasses of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) (&asClasses) (&asBases) to iN
                 If (iN < 0) Begin
                     Increment Analysis.iTestFiles
                     // its tests' words, for MoreTests - read now, while the file is
@@ -1191,8 +1386,19 @@ Class cTestBuilder is a cObject
                         Move Analysis.asFiles[iFile] to asTestFileOf[SizeOfArray(asTestFileOf)]
                     Loop
                 End
+                // Where the code - a test's too - takes the source folders as one folder: a folder the builder adds
+                // to the workspace file breaks it (2026-12-14: DFRefactor's TestBench, after DFUnitTests was added)
+                Move (FolderListUseLines(Self, &asCode)) to aiFolderUses
+                For iItem from 0 to (SizeOfArray(aiFolderUses) - 1)
+                    Move Analysis.asFiles[iFile] to FolderUse.sFile
+                    Move aiFolderUses[iItem] to FolderUse.iLine
+                    Move FolderUse to Analysis.aFolderListUses[SizeOfArray(Analysis.aFolderListUses)]
+                Loop
             End
         Loop
+        // A window class's methods - a form's, a button's, a container's - are hard to test, as a view's are; a Grid's,
+        // List's or TreeView's rank lower. Known once every file is read: a class can be based on one in another file.
+        Send ApplyWindowClasses of hoCoverage (&Analysis.aMethods) asClasses asBases
         // Pass 2: how many places call each method; then the untested logic methods, riskiest first
         If (hoPanel <> 0) Begin
             Send ShowRunProgress of hoPanel 0 800 ("Counting where each of the " + String(SizeOfArray(Analysis.aMethods)) + " methods is called")
@@ -1321,10 +1527,19 @@ Class cTestBuilder is a cObject
         End
         Else Begin
             Move ("No coverage file (*.coverage.txt) was found in " + Analysis.WS.sPrograms + ", so every method counts as not tested.") to asOut[SizeOfArray(asOut)]
-            Move "To write one, when the workspace has a DFUnit test program:" to asOut[SizeOfArray(asOut)]
-            Move "  1. In the test program, before Use DFUnit.pkg:  Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
-            Move "  2. Compile it, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
-            Move "  3. Click '1. Analyze' again." to asOut[SizeOfArray(asOut)]
+            Get TestProgramWithoutCoverage Analysis to sPath
+            If (sPath <> "") Begin
+                Move ("The test program records none: " + sPath + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'.") to asOut[SizeOfArray(asOut)]
+                Move "'4. Run tests' offers to add it, and its run then writes the coverage file. Or add it yourself, and:" to asOut[SizeOfArray(asOut)]
+                Move "  1. Compile the test program, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+                Move "  2. Click '1. Analyze' again." to asOut[SizeOfArray(asOut)]
+            End
+            Else Begin
+                Move "To write one, when the workspace has a DFUnit test program:" to asOut[SizeOfArray(asOut)]
+                Move "  1. In the test program, before Use DFUnit.pkg:  Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
+                Move "  2. Compile it, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+                Move "  3. Click '1. Analyze' again." to asOut[SizeOfArray(asOut)]
+            End
         End
         Move "A method is matched by its name, so two classes with a method of the same name count as one. A method that only" to asOut[SizeOfArray(asOut)]
         Move 'runs while the program starts is not counted as called. "Called from" counts the code lines in the workspace that' to asOut[SizeOfArray(asOut)]
@@ -1340,7 +1555,7 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
-        // Views, dialogs and programs: a count per file (aMethods is in file order)
+        // Views, dialogs and programs, and window classes: a count per file (aMethods is in file order)
         If (Analysis.iUI > 0) Begin
             Move "HARD TO TEST WITH DFUNIT - methods called by a test, of all, per file" to asOut[SizeOfArray(asOut)]
             Move "" to sPath
@@ -1429,8 +1644,8 @@ Class cTestBuilder is a cObject
         If (SizeOfArray(Analysis.aMore) > 0) Begin
             Move ("  Need more tests - many branches, few tests: " + String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) > CI_BuilderMoreTop), (" - the " + String(CI_BuilderMoreTop) + " with the most branches per test listed above"), "")) to asOut[SizeOfArray(asOut)]
         End
-        Move ("  Hard to test with DFUnit (views, dialogs, programs): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
-        Move ("  Not worth a test on their own (no decision, at most two lines): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
+        Move ("  Hard to test with DFUnit (views, dialogs, programs, window classes): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("  Not worth a test on their own (no decision and at most two lines, only shows, or returns at once): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
         Move ("  Source files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files among them skipped: " + String(Analysis.iTestFiles)) to asOut[SizeOfArray(asOut)]
         If (Analysis.iGenerated > 0) Begin
             Move ("  Generated files skipped (the Studio's COM proxy classes, DUF's database updates - nothing to unit test): " + String(Analysis.iGenerated)) to asOut[SizeOfArray(asOut)]
@@ -1455,8 +1670,8 @@ Class cTestBuilder is a cObject
             If((iNotLogic > 0), (" (and " + String(iNotLogic) + " no unit test can run - " + CS_BuilderNotTestedRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
         Move ("Need more tests:  " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests - more If, Case and loop branches than tests that call them by name" + ;
             If((Analysis.iMoreDone > 0), (" (and " + String(Analysis.iMoreDone) + " more that an Add more tests round has had - " + CS_BuilderMoreRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
-        Move ("Hard to test:     " + String(Analysis.iUI) + " in views, dialogs and programs, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
-        Move ("In no list:       " + String(Analysis.iTrivial) + " with no decision and at most two lines. Files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files skipped: " + String(Analysis.iTestFiles) + If((Analysis.iGenerated > 0), (", generated files skipped: " + String(Analysis.iGenerated)), "") + If((Analysis.iIgnored > 0), (", files git ignores skipped: " + String(Analysis.iIgnored)), "")) to asOut[SizeOfArray(asOut)]
+        Move ("Hard to test:     " + String(Analysis.iUI) + " in views, dialogs, programs and window classes, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("In no list:       " + String(Analysis.iTrivial) + " with no decision and at most two lines, that only show or that return at once. Files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files skipped: " + String(Analysis.iTestFiles) + If((Analysis.iGenerated > 0), (", generated files skipped: " + String(Analysis.iGenerated)), "") + If((Analysis.iIgnored > 0), (", files git ignores skipped: " + String(Analysis.iIgnored)), "")) to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -1512,7 +1727,7 @@ Class cTestBuilder is a cObject
 
     // The rows of one of the window's lists, eList (CB_List...): the methods worth a test that no test calls,
     // riskiest first - the iTop riskiest noted as getting a stub; the tested methods that decide more than their
-    // tests try, most untried first; the methods in views, dialogs and programs, file by file; or those no unit test
+    // tests try, most untried first; the methods in views, dialogs, programs and window classes, file by file; or those no unit test
     // can run, each with why. Pure.
     Function ListRows tBuilderResult Analysis Integer eList Integer iTop Returns tBuilderListRow[]
         tBuilderListRow[] aRows
@@ -1712,6 +1927,25 @@ Class cTestBuilder is a cObject
         Function_Return (SizeOfArray(asPending) + SizeOfArray(asTested) + SizeOfArray(asRecorded))
     End_Function
 
+    // The names of asNames (lowercase) that name a method of the analysis (Analysis.aMethods, any case), in their
+    // order. A test procedure's name without its Test_ (TestProcedureNames) is a method's only when the test was
+    // written for one: a test written by hand is named as its writer likes (Test_An_Unknown_Type_Opens_As_DataFlex).
+    // Pure.
+    Function MethodNamesOf tBuilderResult Analysis String[] asNames Returns String[]
+        String[] asMethods asOut
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+            Move (Lowercase(Analysis.aMethods[iItem].sName)) to asMethods[iItem]
+        Loop
+        Move (SortArray(asMethods)) to asMethods
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            If (BinarySearchArray(Lowercase(asNames[iItem]), asMethods) >= 0) Begin
+                Move asNames[iItem] to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
     // The methods, lowercase, that WriteStubs gives no stub when it writes into sFolder: all of NoStubLists. Pure,
     // but for reading the files.
     Function NoStubNames tBuilderResult Analysis String sFolder Returns String[]
@@ -1880,7 +2114,8 @@ Class cTestBuilder is a cObject
             Move ("  " + String(iDeleted) + " of the " + String(iTop) + " methods had a stub that was deleted, as not worth a test: they get no new one. To have one again, take its line out of " + sRecord + ".") to asLog[SizeOfArray(asLog)]
         End
         // the record of the stubs written, with these - made the first time with every method a test file has a test
-        // procedure for, so a stub written before the record was is known too
+        // procedure for, so a stub written before the record was is known too; only methods (MethodNamesOf): a test
+        // written by hand is no method's (2026-12-16: 11 such names in a record, as "an_unknown_type_opens_as_dataflex")
         If (sRecord <> "" and (SizeOfArray(asRecord) > 0 or vFilePathExists(sRecord) = 0)) Begin
             If (vFilePathExists(sRecord)) Begin
                 Move (rfReadEncodedFileAsStringArray(sRecord)) to asOut
@@ -1889,7 +2124,7 @@ Class cTestBuilder is a cObject
                 Move (ResizeArray(asOut, 0)) to asOut
                 Move "// The methods DFUnitTestBuilder wrote a test stub for, one a line. A method here gets no new stub: when" to asOut[0]
                 Move "// its stub is deleted, as not worth a test, it is not written again. Take a line out to have its stub again." to asOut[1]
-                Move (AppendArray(asRecord, SortArray(asTested))) to asRecord
+                Move (AppendArray(asRecord, SortArray(MethodNamesOf(Self, Analysis, asTested)))) to asRecord
             End
             For iItem from 0 to (SizeOfArray(asRecord) - 1)
                 If (SearchArray(asRecord[iItem], asRecorded) = -1 and SearchArray(asRecord[iItem], asOut) = -1) Begin
@@ -1997,6 +2232,29 @@ Class cTestBuilder is a cObject
     // The kept tests' Stubs folder as the workspace file names it among its source folders. Pure.
     Function StubsSwsPath Returns String
         Function_Return (CS_BuilderFolder + "/" + CS_BuilderStubsFolder)
+    End_Function
+
+    // Whether AddKeptTestsToSws would add a source folder to the workspace file: the kept tests' folder
+    // (KeptTestsFolder) or its Stubs folder is not among WS's source folders yet. Pure.
+    Function KeptFoldersMissing tBuilderWorkspace WS Returns Boolean
+        String sFolder sStubs sHas
+        Integer iItem
+        Boolean bHasFolder bHasStubs
+
+        Move (Lowercase(KeptTestsFolder(Self, WS.sHome))) to sFolder
+        Move (Lowercase(NewStubsFolder(Self, WS.sHome))) to sStubs
+        Move False to bHasFolder
+        Move False to bHasStubs
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            Move (Lowercase(vFolderFormat(WS.asSourceFolders[iItem]))) to sHas
+            If (sHas = sFolder) Begin
+                Move True to bHasFolder
+            End
+            If (sHas = sStubs) Begin
+                Move True to bHasStubs
+            End
+        Loop
+        Function_Return ((bHasFolder and bHasStubs) = False)
     End_Function
 
     // The kept tests' folder (KeptTestsFolder) and its Stubs folder made, and named among the workspace file's
@@ -2270,7 +2528,7 @@ Class cTestBuilder is a cObject
                 StrJoinFromArray(asNotes, ", ") + "): kept as notes, with no Use line. Delete one that is not worth keeping.") to asLog[SizeOfArray(asLog)]
         End
         If (SizeOfArray(asOut) > 0) Begin
-            Move (String(SizeOfArray(asOut)) + " test file(s) in " + sFolder + " test a package the test program does not have yet, so they got no Use line: that package can need what only the real program has (its globals, its views). Add a file's Use line to " + sRoot + " once its test is filled in and the package compiles in the test program:") to asLog[SizeOfArray(asLog)]
+            Move (String(SizeOfArray(asOut)) + " test file(s) in " + sFolder + " test a package the test program does not have yet, so they got no Use line here: that package can need what only the real program has (its globals, its views). Once a file is filled in, '4. Run tests' gives it a Use line in " + sRoot + " and keeps it when the test program compiles with it:") to asLog[SizeOfArray(asLog)]
             For iItem from 0 to (SizeOfArray(asOut) - 1)
                 Move ("  " + asOut[iItem]) to asLog[SizeOfArray(asLog)]
             Loop
@@ -2293,6 +2551,126 @@ Class cTestBuilder is a cObject
             Function_Return 0
         End
         Move (String(SizeOfArray(asNew) - SizeOfArray(asOld)) + " Use line(s) added to " + sRoot + ".") to asLog[SizeOfArray(asLog)]
+        Function_Return (SizeOfArray(asNew) - SizeOfArray(asOld))
+    End_Function
+
+    // The files the file sFile Uses (UsedFileName), lowercase, added to asUsed; none when it is not there. Pure, but
+    // for reading the file.
+    Procedure UsedNamesIn String sFile String[] ByRef asUsed
+        String[] asCode
+        String sName
+        Integer iItem
+        If (sFile = "" or vFilePathExists(sFile) = 0) Begin
+            Procedure_Return
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asCode
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Get UsedFileName asCode[iItem] to sName
+            If (sName <> "") Begin
+                Move (Lowercase(sName)) to asUsed[SizeOfArray(asUsed)]
+            End
+        Loop
+    End_Procedure
+
+    // The file sFile's last-write time as text; "" when it is not there. Pure, but for reading the folder.
+    Function FileWriteTime String sFile Returns String
+        tRFSearchResult[] aFound
+        Move (rfFileSearch(sFile, DIRMODE_FILES_ONLY, True)) to aFound
+        If (SizeOfArray(aFound) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (String(aFound[0].dtLastWriteDateTime))
+    End_Function
+
+    // What a test file's Use line is tried against (KeptFilesToTry, TryKeptUses): the last-write times of the test
+    // file sFile, the root fixture sRoot and the test program sProgram. A change to any of them - the test file fixed,
+    // a stub added to the test program - is worth another try. Pure, but for reading the folders.
+    Function UseTrySignature String sRoot String sProgram String sFile Returns String
+        Function_Return (FileWriteTime(Self, sFile) + "|" + FileWriteTime(Self, sRoot) + "|" + FileWriteTime(Self, sProgram))
+    End_Function
+
+    // The test files in the kept tests' folder sFolder (IsTestFileName) that no file Uses - not the root fixture
+    // sRoot, not the test program sProgram, not another file in sFolder (a fixture of a test group) - to try in the
+    // test program (TryKeptUses). Above all those AddKeptUsesToRoot leaves out, as their code under
+    // test is not in the test program's last compile: without a try they would never get a Use line, as the test
+    // program only compiles a package a test Uses (2026-12-16: a filled-in test of a data dictionary waited without
+    // one for good). Not one that only holds tests that skip themselves (a note), not one with a stub not filled in
+    // yet (PendingStubNames), not the root fixture, and not one asFailed names (pasUseTriedFailed) with what it was
+    // tried against (UseTrySignature) unchanged since: the test program did not compile with it then. File names,
+    // sorted. Pure, but for reading the files.
+    Function KeptFilesToTry String sRoot String sFolder String sProgram String[] asFailed Returns String[]
+        tRFSearchResult[] aFound
+        String[] asUsed asCode asOne asOut asNames
+        String sName
+        Integer iItem
+        Boolean bNote
+
+        If (vFilePathExists(sRoot) = 0) Begin
+            Function_Return asOut
+        End
+        Send UsedNamesIn sRoot (&asUsed)
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[iItem].sFilename to sName
+            If (IsTestFileName(Self, sName) and SearchArray(Lowercase(sName), asUsed) = -1 and Lowercase(sFolder + sName) <> Lowercase(sRoot)) Begin
+                Move sName to asNames[SizeOfArray(asNames)]
+            End
+        Loop
+        If (SizeOfArray(asNames) = 0) Begin
+            Function_Return asOut
+        End
+        // Used by another file: the test program, or a file in the folder
+        Send UsedNamesIn sProgram (&asUsed)
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Send UsedNamesIn (sFolder + aFound[iItem].sFilename) (&asUsed)
+        Loop
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            Move asNames[iItem] to sName
+            If (SearchArray(Lowercase(sName), asUsed) = -1) Begin
+                Move (rfReadEncodedFileAsStringArray(sFolder + sName)) to asCode
+                Move (ResizeArray(asOne, 0)) to asOne
+                Move (sFolder + sName) to asOne[0]
+                Get OnlyDeliberateSkips asCode to bNote
+                If (bNote = False and SizeOfArray(PendingStubNames(Self, asOne)) = 0) Begin
+                    If (SearchArray((Lowercase(sName) + "|" + UseTrySignature(Self, sRoot, sProgram, (sFolder + sName))), asFailed) = -1) Begin
+                        Move sName to asOut[SizeOfArray(asOut)]
+                    End
+                End
+            End
+        Loop
+        Function_Return (SortArray(asOut))
+    End_Function
+
+    // A Use line in the root fixture sRoot for each test file of asTry (KeptFilesToTry), to see whether the test
+    // program compiles with them: the root fixture is saved first (SaveFileForUndo), so RestoreSavedFiles takes the
+    // lines out again when it does not. asLog says which were tried. Returns how many lines were added; 0 when the
+    // root fixture is not in UTF-8 - nothing is changed then.
+    Function TryKeptUses String sRoot String[] asTry String[] ByRef asLog Returns Integer
+        String[] asOld asNew
+        String sBreak
+        Boolean bBom bOk bSaved
+
+        If (SizeOfArray(asTry) = 0) Begin
+            Function_Return 0
+        End
+        Get TextLinesKeepingForm sRoot (&bBom) (&sBreak) to asOld
+        If (sBreak = "") Begin
+            Function_Return 0
+        End
+        Get SaveFileForUndo sRoot to bSaved
+        If (bSaved = False) Begin
+            Function_Return 0
+        End
+        Get RootWithUses asOld asTry to asNew
+        If (SizeOfArray(asNew) = SizeOfArray(asOld)) Begin
+            Function_Return 0
+        End
+        Get WriteTextKeepingForm sRoot asNew bBom sBreak to bOk
+        If (bOk = False) Begin
+            Function_Return 0
+        End
+        Move ("  Tried in the test program - a Use line in " + sRoot + " for each, as its code under test was not compiled there yet: " + StrJoinFromArray(asTry, ", ") + ".") to asLog[SizeOfArray(asLog)]
         Function_Return (SizeOfArray(asNew) - SizeOfArray(asOld))
     End_Function
 
@@ -4203,7 +4581,8 @@ Class cTestBuilder is a cObject
 
     // Whether one of the lines asCode is "Define DFUNIT_ENABLE_COVERAGE for 1" - the line that makes a DFUnit test
     // program record the methods its tests call. Case and spacing do not matter; a line commented out does not
-    // count. Pure.
+    // count. Any value counts: DFUnit asks #IFDEF DFUNIT_ENABLE_COVERAGE, so "for 0" turns it on too (until
+    // 2026-12-17 a "for 0" line counted as off, and the tests then ran without --coverage). Pure.
     Function HasCoverageDefine String[] asCode Returns Boolean
         String sLine
         Integer iItem
@@ -4213,7 +4592,7 @@ Class cTestBuilder is a cObject
                 While (sLine contains "  ")
                     Move (Replaces("  ", sLine, " ")) to sLine
                 Loop
-                If (Left(sLine, 35) = "DEFINE DFUNIT_ENABLE_COVERAGE FOR 1" and (Length(sLine) = 35 or Mid(sLine, 1, 36) = " ")) Begin
+                If (Left(sLine, 29) = "DEFINE DFUNIT_ENABLE_COVERAGE" and (Length(sLine) = 29 or Mid(sLine, 1, 30) = " ")) Begin
                     Function_Return True
                 End
             End
@@ -4231,6 +4610,91 @@ Class cTestBuilder is a cObject
         End
         Move (rfReadEncodedFileAsStringArray(sProgram)) to asCode
         Function_Return (HasCoverageDefine(Self, asCode))
+    End_Function
+
+    // The lines asLines of a test program with "Define DFUNIT_ENABLE_COVERAGE for 1" added on the line above its Use
+    // of DFUnit.pkg, at that line's indent - where DFUnit's own documentation puts it. Empty when nothing is to be
+    // added: there is no Use of DFUnit.pkg, or a line names DFUNIT_ENABLE_COVERAGE already - one commented out too,
+    // as someone took it out then. Pure.
+    Function LinesWithCoverageDefine String[] asLines Returns String[]
+        String[] asOut
+        String sLine sIndent sName
+        Integer iItem iUse
+
+        Move -1 to iUse
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (Uppercase(asLines[iItem]) contains "DFUNIT_ENABLE_COVERAGE") Begin
+                Function_Return asOut
+            End
+            If (iUse = -1) Begin
+                Get UsedFileName asLines[iItem] to sName
+                If (sName = "dfunit.pkg" or sName = "dfunit") Begin
+                    Move iItem to iUse
+                End
+            End
+        Loop
+        If (iUse = -1) Begin
+            Function_Return asOut
+        End
+        // its indent: the spaces and tabs it starts with (a tab counted as one space has the same length)
+        Move asLines[iUse] to sLine
+        Move (Left(sLine, (Length(sLine) - Length(Ltrim(Replaces(Character(9), sLine, " ")))))) to sIndent
+        Move (InsertInArray(asLines, iUse, (sIndent + "Define DFUNIT_ENABLE_COVERAGE for 1"))) to asOut
+        Function_Return asOut
+    End_Function
+
+    // Whether the coverage line (LinesWithCoverageDefine) can be added to the test program sProgram: a file in
+    // UTF-8 - with or without a BOM (TextLinesKeepingForm) - that Uses DFUnit.pkg and names DFUNIT_ENABLE_COVERAGE
+    // nowhere. Pure, but for reading the file.
+    Function CanAddCoverageDefine String sProgram Returns Boolean
+        String[] asOld
+        String sBreak
+        Boolean bBom
+        Get TextLinesKeepingForm sProgram (&bBom) (&sBreak) to asOld
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        Function_Return (SizeOfArray(LinesWithCoverageDefine(Self, asOld)) > 0)
+    End_Function
+
+    // The coverage line (LinesWithCoverageDefine) added to the test program sProgram, its BOM and line ends kept;
+    // asLog says so. False when nothing was added (CanAddCoverageDefine).
+    Function AddCoverageDefine String sProgram String[] ByRef asLog Returns Boolean
+        String[] asOld asNew
+        String sBreak
+        Boolean bBom bOk
+        Get TextLinesKeepingForm sProgram (&bBom) (&sBreak) to asOld
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        Get LinesWithCoverageDefine asOld to asNew
+        If (SizeOfArray(asNew) = 0) Begin
+            Function_Return False
+        End
+        Get WriteTextKeepingForm sProgram asNew bBom sBreak to bOk
+        If (bOk) Begin
+            Move ("Added the line 'Define DFUNIT_ENABLE_COVERAGE for 1' to " + sProgram + ", above 'Use DFUnit.pkg': from this run on, the tests record which methods they call.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return bOk
+    End_Function
+
+    // The test program of the analysis when it records no coverage (RecordsCoverage) although the workspace's DFUnit
+    // can (CI_DFUnitKindRDC) - one written by hand, or before DFUnit could: every method then counts as not tested,
+    // also those its tests call (2026-12-17: a test program of 2026-11-12, 80 tests passing, 0 methods tested). ""
+    // when there is none, or it records coverage. Pure, but for reading the files.
+    Function TestProgramWithoutCoverage tBuilderResult Analysis Returns String
+        String sProgram
+        Get ExistingTestProgram Analysis to sProgram
+        If (sProgram = "" or vFilePathExists(sProgram) = 0) Begin
+            Function_Return ""
+        End
+        If (RecordsCoverage(Self, sProgram)) Begin
+            Function_Return ""
+        End
+        If (DFUnitKind(Self, Analysis) <> CI_DFUnitKindRDC) Begin
+            Function_Return ""
+        End
+        Function_Return sProgram
     End_Function
 
     // ---- A test run's results ----------------------------------------------------------------------------------
@@ -4777,8 +5241,9 @@ Class cTestBuilder is a cObject
     End_Function
 
     // AGENTS.md's section on the last compile's errors (pasCompileErrors), first: the test program does not compile -
-    // or, with psCompileMoved, it did not once the filled-in stubs named there moved up, and they were put back.
-    // Empty when the last compile had no errors.
+    // or, with psCompileMoved, it did not once the filled-in stubs named there moved up, and they were put back; with
+    // psCompileTried, once the test files named there got a Use line, which went again. Empty when the last compile
+    // had no errors.
     Function CompileErrorLines Returns String[]
         String[] asOut asErrors
         Integer iItem
@@ -4786,7 +5251,13 @@ Class cTestBuilder is a cObject
         If (SizeOfArray(asErrors) = 0) Begin
             Function_Return asOut
         End
-        If (psCompileMoved(Self) = "") Begin
+        If (psCompileMoved(Self) = "" and psCompileTried(Self) <> "") Begin
+            Move "## Test files that stop the test program compiling once Used - fix this first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("'4. Run tests' gave these test files a Use line in the root fixture - their code under test was not in the test program yet - and then the test program did not compile, so the lines are out again: " + psCompileTried(Self) + ".") to asOut[SizeOfArray(asOut)]
+            Move "The test program compiles without them; the next '4. Run tests' tries them again once a test file, the root fixture or the test program changed. When the code under test needs what only the real program has, note its methods in NotUnitTested.txt and delete the test instead. The errors, with them - each `While compiling` line names the file:" to asOut[SizeOfArray(asOut)]
+        End
+        Else If (psCompileMoved(Self) = "") Begin
             Move "## The test program does not compile - fix this first" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move "No test runs until it compiles. The last compile gave these errors - each `While compiling` line names the" to asOut[SizeOfArray(asOut)]
@@ -4796,6 +5267,9 @@ Class cTestBuilder is a cObject
             Move "## Filled-in stubs that stop the test program compiling once moved up - fix this first" to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             Move ("'4. Run tests' moved these filled-in stub files up into the test files of their names, and then the test program did not compile, so they are back in the Stubs folder: " + psCompileMoved(Self) + ".") to asOut[SizeOfArray(asOut)]
+            If (psCompileTried(Self) <> "") Begin
+                Move ("These test files got a Use line in the root fixture at the same time, out again now too: " + psCompileTried(Self) + ".") to asOut[SizeOfArray(asOut)]
+            End
             Move "The test program compiles without the move. The errors, once moved - each `While compiling` line names the file:" to asOut[SizeOfArray(asOut)]
         End
         Move "" to asOut[SizeOfArray(asOut)]

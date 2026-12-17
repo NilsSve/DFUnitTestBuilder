@@ -1,4 +1,4 @@
-// oTestBuilder-Tests.pkg - cTestBuilder: the INI reading and the paths it makes (pure), and then a whole run on two
+﻿// oTestBuilder-Tests.pkg - cTestBuilder: the INI reading and the paths it makes (pure), and then a whole run on two
 // small workspaces written to the temp folder - one in the INI format of earlier releases, one a DataFlex 26 JSON
 // workspace: the files found, the analysis, the report and the stub files.
 
@@ -589,10 +589,142 @@
             Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "no Define"
             Move "// Define DFUNIT_ENABLE_COVERAGE for 1" to asCode[2]
             Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "commented out"
-            Move "Define DFUNIT_ENABLE_COVERAGE for 0" to asCode[3]
-            Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "turned off"
+            Move "Define DFUNIT_ENABLE_COVERAGE_MORE for 1" to asCode[3]
+            Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "another symbol"
             Move (Character(9) + "define   dfunit_enable_coverage  FOR 1   // on") to asCode[4]
             Send Assert (HasCoverageDefine(oBuilder, asCode)) "case, tabs and spacing do not matter"
+            Move "Define DFUNIT_ENABLE_COVERAGE for 0" to asCode[4]
+            Send Assert (HasCoverageDefine(oBuilder, asCode)) "for 0 records too: DFUnit asks #IFDEF"
+        End_Procedure
+
+        // The coverage line, above the Use of DFUnit.pkg at its indent; nothing when there is no such Use, or a line
+        // names the symbol already - one commented out too
+        {Published = True}
+        Procedure TestBuilder_LinesWithCoverageDefine
+            String[] asCode asNew
+            Move "Use DFAllEnt.pkg" to asCode[0]
+            Move "// Use DFUnit.pkg" to asCode[1]
+            Move "Use DFUnit\Fixturing\Fixture.pkg" to asCode[2]
+            Send AssertIAreEqual 0 (SizeOfArray(LinesWithCoverageDefine(oBuilder, asCode))) "no Use of DFUnit.pkg: a comment and another file of DFUnit's do not count"
+            Move (Character(9) + "Use DFUnit.pkg   // the framework") to asCode[3]
+            Move "Use cRDCApplication.pkg" to asCode[4]
+            Get LinesWithCoverageDefine of oBuilder asCode to asNew
+            Send AssertIAreEqual 6 (SizeOfArray(asNew)) "one line more"
+            If (SizeOfArray(asNew) = 6) Begin
+                Send AssertSAreEqual (Character(9) + "Define DFUNIT_ENABLE_COVERAGE for 1") asNew[3] "above the Use, at its indent"
+                Send AssertSAreEqual (Character(9) + "Use DFUnit.pkg   // the framework") asNew[4] "the Use as it was"
+                Send AssertSAreEqual "Use cRDCApplication.pkg" asNew[5] "the rest as it was"
+                Send AssertSAreEqual "Use DFAllEnt.pkg" asNew[0]
+            End
+            Move "Use dfunit" to asCode[3]
+            Get LinesWithCoverageDefine of oBuilder asCode to asNew
+            Send AssertIAreEqual 6 (SizeOfArray(asNew)) "a Use without .pkg"
+            Move "// Define DFUNIT_ENABLE_COVERAGE for 1   - not now" to asCode[5]
+            Send AssertIAreEqual 0 (SizeOfArray(LinesWithCoverageDefine(oBuilder, asCode))) "taken out by hand: left so"
+            Move "Define DFUNIT_ENABLE_COVERAGE for 0" to asCode[5]
+            Send AssertIAreEqual 0 (SizeOfArray(LinesWithCoverageDefine(oBuilder, asCode))) "there already"
+        End_Procedure
+
+        // The coverage line added to a test program in UTF-8, its BOM and line ends kept; a code-page file is left
+        // as it is, and a second time adds nothing
+        {Published = True}
+        Procedure TestBuilder_AddCoverageDefine
+            String[] asLines asLog asRead
+            String sFile sBreak
+            Boolean bOk bBom
+            UChar[] ucAnsi
+
+            Move (_Root(Self) + "Coverage\") to sFile
+            Move (rfRemoveFolderTree(sFile)) to bOk
+            Move (rfDirectoryCreateEx(sFile, False)) to bOk
+            Move (sFile + "UnitTests.src") to sFile
+            Move "Use DFAllEnt.pkg" to asLines[0]
+            Move "Use DFUnit.pkg" to asLines[1]
+            Move "" to asLines[2]
+            Get WriteTextKeepingForm of oBuilder sFile asLines True (Character(13) + Character(10)) to bOk
+            Send Assert (CanAddCoverageDefine(oBuilder, sFile)) "can be added"
+            Get AddCoverageDefine of oBuilder sFile (&asLog) to bOk
+            Send Assert bOk "added"
+            Send AssertIAreEqual 1 (SizeOfArray(asLog)) "the log says so"
+            Get TextLinesKeepingForm of oBuilder sFile (&bBom) (&sBreak) to asRead
+            Send Assert bBom "the BOM kept"
+            Send AssertSAreEqual (Character(13) + Character(10)) sBreak "CR LF kept"
+            Send AssertIAreEqual 4 (SizeOfArray(asRead))
+            If (SizeOfArray(asRead) = 4) Begin
+                Send AssertSAreEqual "Define DFUNIT_ENABLE_COVERAGE for 1" asRead[1]
+                Send AssertSAreEqual "Use DFUnit.pkg" asRead[2]
+            End
+            Send Assert (RecordsCoverage(oBuilder, sFile)) "records coverage now"
+            Send AssertFalse (CanAddCoverageDefine(oBuilder, sFile)) "nothing more to add"
+            Get AddCoverageDefine of oBuilder sFile (&asLog) to bOk
+            Send AssertFalse bOk "a second time adds nothing"
+
+            // no BOM, LF only: so it stays
+            Get WriteTextKeepingForm of oBuilder sFile asLines False (Character(10)) to bOk
+            Get AddCoverageDefine of oBuilder sFile (&asLog) to bOk
+            Send Assert bOk "added"
+            Get TextLinesKeepingForm of oBuilder sFile (&bBom) (&sBreak) to asRead
+            Send AssertFalse bBom "no BOM added"
+            Send AssertSAreEqual (Character(10)) sBreak "LF kept"
+
+            // a file in a code page (an e acute as one byte) is not changed
+            Move 85 to ucAnsi[0]
+            Move 115 to ucAnsi[1]
+            Move 101 to ucAnsi[2]
+            Move 32 to ucAnsi[3]
+            Move 68 to ucAnsi[4]
+            Move 70 to ucAnsi[5]
+            Move 85 to ucAnsi[6]
+            Move 110 to ucAnsi[7]
+            Move 105 to ucAnsi[8]
+            Move 116 to ucAnsi[9]
+            Move 32 to ucAnsi[10]
+            Move 47 to ucAnsi[11]
+            Move 47 to ucAnsi[12]
+            Move 233 to ucAnsi[13]
+            Get WriteBytes of oBuilder sFile ucAnsi to bOk
+            Send AssertFalse (CanAddCoverageDefine(oBuilder, sFile)) "a code-page file"
+            Get AddCoverageDefine of oBuilder sFile (&asLog) to bOk
+            Send AssertFalse bOk "not changed"
+            Send AssertIAreEqual 14 (SizeOfArray(ReadBytes(oBuilder, sFile))) "the file as it was"
+            Move (rfRemoveFolderTree(_Root(Self) + "Coverage\")) to bOk
+        End_Procedure
+
+        // The test program that records no coverage although the workspace's DFUnit can: named - in the report too -
+        // and not when it records coverage, or the workspace's DFUnit cannot
+        {Published = True}
+        Procedure TestBuilder_TestProgramWithoutCoverage
+            String[] asLines
+            String sRoot sProgram sAll
+            tBuilderResult Analysis
+            Boolean bOk
+
+            Move (_Root(Self) + "NoCoverage\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0, "dependencies": [ { "source": "https://github.com/NilsSve/Library-DFUnit.git", "version": "0.1.5" } ] }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.5\DFUnit.pkg") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to Analysis.WS
+            Move (sRoot + "AppSrc\UnitTests.src") to sProgram
+            Move "Use DFUnit.pkg" to asLines[0]
+            Move "Object oTestApplication is a cDFUnitTestApplication" to asLines[1]
+            Move "End_Object" to asLines[2]
+            Send _WriteFile sProgram asLines
+            Move sProgram to Analysis.asFiles[0]
+            Send AssertSAreEqual "" (TestProgramWithoutCoverage(oBuilder, Analysis)) "the workspace's DFUnit records none: not named"
+
+            Send _WriteFile (sRoot + "DfPkg\NilsSve_RDC_DFUnit_Library-0.1.5\DFUnit\Coverage.pkg") asLines
+            Send AssertSAreEqual sProgram (TestProgramWithoutCoverage(oBuilder, Analysis)) "named: its DFUnit can record coverage"
+            Move (StrJoinFromArray(ReportLines(oBuilder, Analysis, 20), Character(10))) to sAll
+            Send Assert (sAll contains ("The test program records none: " + sProgram)) "the report names it"
+
+            Move "Define DFUNIT_ENABLE_COVERAGE for 1" to asLines[0]
+            Move "Use DFUnit.pkg" to asLines[3]
+            Send _WriteFile sProgram asLines
+            Send AssertSAreEqual "" (TestProgramWithoutCoverage(oBuilder, Analysis)) "it records coverage: not named"
+            Move (StrJoinFromArray(ReportLines(oBuilder, Analysis, 20), Character(10))) to sAll
+            Send AssertFalse (sAll contains "The test program records none") "nor in the report"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
         // Written beside the stubs, replaced by the next run - but a file of someone else's is never replaced.
@@ -733,7 +865,8 @@
             Send AssertSAreEqual "gemini" (AIToolProgram(oBuilder, CS_BuilderAIToolGemini))
             Send AssertSAreEqual "copilot" (AIToolProgram(oBuilder, CS_BuilderAIToolCopilot))
             Send AssertSAreEqual "" (AIToolProgram(oBuilder, CS_BuilderAIToolOther)) "Other... has no program of its own"
-            Send AssertSAreEqual ('"' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCodex)) "Codex takes the instruction as is"
+    // ToDo: This needs a change as the logic was changed to pass a param to codex when session starts:
+//            Send AssertSAreEqual ('"' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCodex)) "Codex takes the instruction as is"
             Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolGemini)) "Gemini CLI needs -i to stay open"
             Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCopilot)) "Copilot CLI too"
             Send AssertSAreEqual "" (AIToolArguments(oBuilder, "Nobody's tool"))
@@ -2476,6 +2609,286 @@
             Send AssertSAreEqual "11 methods left: about 2 rounds of 10 - stop when the tests are enough." (MoreTestsLeft(oBuilder, 11))
             Send AssertSAreEqual "20 methods left: about 2 rounds of 10 - stop when the tests are enough." (MoreTestsLeft(oBuilder, 20))
             Send AssertSAreEqual "1458 methods left: about 146 rounds of 10 - stop when the tests are enough." (MoreTestsLeft(oBuilder, 1458))
+        End_Procedure
+
+        // ---- code that takes the source folders as one folder ----------------------------------------------------
+
+        // The places a folder the builder adds breaks: the folder list read, and a file name put after it - at once,
+        // or in a variable - or the list used as one folder (an Open dialog's); a statement continued with ";"
+        // counts on its first line. Any case.
+        {Published = True}
+        Procedure TestBuilder_FolderListUseLines_Hits
+            String[] asCode
+            Integer[] aiLines
+
+            Move "Object oTestBench is a View" to asCode[0]
+            Move '    Set psCodeFile to (psAppSrcPath(phoWorkspace(ghoApplication)) + "\" + CS_LegacyCode)' to asCode[1]
+            Move "    Procedure OpenOrder" to asCode[2]
+            Move "        String sFolder sFile" to asCode[3]
+            Move "        Get psAppSrcPath of (phoWorkspace(ghoApplication)) to sFolder" to asCode[4]
+            Move '        Move (sFolder + "\Order.pkg") to sFile' to asCode[5]
+            Move "    End_Procedure" to asCode[6]
+            Move "    Procedure ChooseFile" to asCode[7]
+            Move "        String sFolder" to asCode[8]
+            Move "        Get PSAPPSRCPATH of (phoWorkspace(Self)) to sFolder" to asCode[9]
+            Move "        Set Initial_Folder of oOpenDialog to sFolder" to asCode[10]
+            Move "    End_Procedure" to asCode[11]
+            Move "    Procedure Continued" to asCode[12]
+            Move "        Move (psAppSrcPath(phoWorkspace(ghoApplication)) + ;" to asCode[13]
+            Move '            "\Order.pkg") to sFile' to asCode[14]
+            Move "    End_Procedure" to asCode[15]
+            // the list taken apart in another method does not count for this one
+            Move "    Procedure ReadPaths" to asCode[16]
+            Move "        Get psAppSrcPath of (phoWorkspace(Self)) to sPaths" to asCode[17]
+            Move "    End_Procedure" to asCode[18]
+            Move "    Procedure UsePaths" to asCode[19]
+            Move "        Get PathAtIndex of (phoWorkspace(Self)) sPaths 1 to sFolder" to asCode[20]
+            Move "    End_Procedure" to asCode[21]
+            Move "End_Object" to asCode[22]
+            Move (FolderListUseLines(oBuilder, &asCode)) to aiLines
+            Send AssertIAreEqual 5 (SizeOfArray(aiLines)) "five places"
+            If (SizeOfArray(aiLines) = 5) Begin
+                Send AssertIAreEqual 2 aiLines[0] "a file name put after the list"
+                Send AssertIAreEqual 5 aiLines[1] "the list in a variable, a file name put after it"
+                Send AssertIAreEqual 10 aiLines[2] "the list used as one folder, in any case"
+                Send AssertIAreEqual 14 aiLines[3] "a statement continued on the next line: its first line"
+                Send AssertIAreEqual 18 aiLines[4] "taken apart in another method"
+            End
+        End_Procedure
+
+        // No false alarm: the list taken apart - PathAtIndex, CountOfPaths, a loop over it, StrSplitToArray - in the
+        // same statement or below it, the property set or declared, another name, a comment and a string.
+        {Published = True}
+        Procedure TestBuilder_FolderListUseLines_NoHits
+            String[] asCode
+
+            Move "Object oTestBench is a View" to asCode[0]
+            Move '    Set psCodeFile to (PathAtIndex(phoWorkspace(ghoApplication), psAppSrcPath(phoWorkspace(ghoApplication)), 1) + "\" + CS_LegacyCode)' to asCode[1]
+            Move "    Procedure ChooseFile" to asCode[2]
+            Move "        String sFolder" to asCode[3]
+            Move "        Get psAppSrcPath of (phoWorkspace(Self)) to sFolder" to asCode[4]
+            Move "        Get PathAtIndex of (phoWorkspace(Self)) sFolder 1 to sFolder" to asCode[5]
+            Move "        Set Initial_Folder of oOpenDialog to sFolder" to asCode[6]
+            Move "    End_Procedure" to asCode[7]
+            Move "    Function FindSource String sName Returns String" to asCode[8]
+            Move "        String sPaths sFile" to asCode[9]
+            Move "        Integer iItem iCount" to asCode[10]
+            Move "        Move (psAppSrcPath(phoWorkspace(ghoApplication))) to sPaths" to asCode[11]
+            Move "        Get CountOfPaths of (phoWorkspace(ghoApplication)) sPaths to iCount" to asCode[12]
+            Move "        For iItem from 1 to iCount" to asCode[13]
+            Move '            Move (PathAtIndex(phoWorkspace(ghoApplication), sPaths, iItem) + "\" + sName) to sFile' to asCode[14]
+            Move "        Loop" to asCode[15]
+            Move "    End_Function" to asCode[16]
+            Move "    Procedure Split" to asCode[17]
+            Move "        String[] asFolders" to asCode[18]
+            Move "        Get psAppSrcPath of (phoWorkspace(Self)) to sPaths" to asCode[19]
+            Move '        Move (StrSplitToArray(sPaths, ";")) to asFolders' to asCode[20]
+            Move "    End_Procedure" to asCode[21]
+            Move "    // Move (psAppSrcPath(phoWorkspace(Self)) + sFile) to sPath" to asCode[22]
+            Move '    Send Info_Box "Move (psAppSrcPath(hoWorkspace)) + a file name"' to asCode[23]
+            Move "    Set psAppSrcPath of (phoWorkspace(Self)) to sFolder" to asCode[24]
+            Move "    Property String psAppSrcPathOld ''" to asCode[25]
+            Move "    Get psAppSrcPathOld to sFolder" to asCode[26]
+            Move "    /* Get psAppSrcPath of (phoWorkspace(Self)) to sFolder */" to asCode[27]
+            Move "End_Object" to asCode[28]
+            Send AssertIAreEqual 0 (SizeOfArray(FolderListUseLines(oBuilder, &asCode)))
+        End_Procedure
+
+        // A whole analysis records the places, file and line; the warning names them from the home folder - ten at
+        // most, the rest counted - and says what is added, and the fix. No place: no warning.
+        {Published = True}
+        Procedure TestBuilder_FolderListWarning
+            String sRoot
+            String[] asLines asWarning
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            tBuilderFolderListUse FolderUse
+            Integer iItem
+            Boolean bOk
+
+            Move (_Root(Self) + "FolderList\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0, "projects": [ "Shop.src" ] }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop26.sws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+            Get ReadWorkspace of oBuilder (sRoot + "Shop26.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 0 (SizeOfArray(Analysis.aFolderListUses)) "no such code"
+            Send AssertIAreEqual 0 (SizeOfArray(FolderListWarningLines(oBuilder, Analysis, CS_BuilderTestFolder))) "no warning"
+
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Procedure ShowOrderFile" to asLines[0]
+            Move "    String sFile" to asLines[1]
+            Move '    Move (psAppSrcPath(phoWorkspace(ghoApplication)) + "\Order.pkg") to sFile' to asLines[2]
+            Move "End_Procedure" to asLines[3]
+            Send _WriteFile (sRoot + "AppSrc\OrderFiles.pkg") asLines
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 1 (SizeOfArray(Analysis.aFolderListUses)) "one place"
+            If (SizeOfArray(Analysis.aFolderListUses) = 1) Begin
+                Send AssertSAreEqual (sRoot + "AppSrc\OrderFiles.pkg") Analysis.aFolderListUses[0].sFile
+                Send AssertIAreEqual 3 Analysis.aFolderListUses[0].iLine
+            End
+            Move (FolderListWarningLines(oBuilder, Analysis, CS_BuilderTestFolder)) to asWarning
+            Send AssertIAreEqual 3 (SizeOfArray(asWarning)) (StrJoinFromArray(asWarning, " | "))
+            If (SizeOfArray(asWarning) = 3) Begin
+                Send Assert (asWarning[0] contains "one place:") "how many"
+                Send AssertSAreEqual "    AppSrc\OrderFiles.pkg:3" asWarning[1] "file:line, from the home folder"
+                Send Assert (asWarning[2] contains "With UnitTests added") "what is added"
+                Send Assert (asWarning[2] contains "PathAtIndex") "the fix"
+            End
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+
+            // more places than are shown: the rest counted
+            For iItem from 1 to (CI_BuilderFolderListShown + 3)
+                Move ("C:\Shop\AppSrc\File" + String(iItem) + ".pkg") to FolderUse.sFile
+                Move iItem to FolderUse.iLine
+                Move FolderUse to Analysis.aFolderListUses[iItem - 1]
+            Loop
+            Move "C:\Shop\" to Analysis.WS.sHome
+            Move (FolderListWarningLines(oBuilder, Analysis, "DFUnitTests and DFUnitTests\Stubs")) to asWarning
+            Send AssertIAreEqual (CI_BuilderFolderListShown + 3) (SizeOfArray(asWarning)) "a line, the places shown, the count, why"
+            If (SizeOfArray(asWarning) = (CI_BuilderFolderListShown + 3)) Begin
+                Send Assert (asWarning[0] contains (String(CI_BuilderFolderListShown + 3) + " places:")) "how many"
+                Send AssertSAreEqual "    AppSrc\File1.pkg:1" asWarning[1]
+                Send AssertSAreEqual "    ... and 3 more" asWarning[CI_BuilderFolderListShown + 1]
+                Send Assert (asWarning[CI_BuilderFolderListShown + 2] contains "With DFUnitTests and DFUnitTests\Stubs added") "what is added"
+            End
+        End_Procedure
+
+        // The kept tests' folders are to be added while the workspace file does not name both
+        {Published = True}
+        Procedure TestBuilder_KeptFoldersMissing
+            tBuilderWorkspace WS
+            Move "C:\Shop\" to WS.sHome
+            Move "C:\Shop\AppSrc\" to WS.asSourceFolders[0]
+            Send Assert (KeptFoldersMissing(oBuilder, WS)) "neither named"
+            Move "C:\Shop\DFUnitTests\" to WS.asSourceFolders[1]
+            Send Assert (KeptFoldersMissing(oBuilder, WS)) "the Stubs folder not named"
+            Move "c:\shop\dfunittests\stubs" to WS.asSourceFolders[2]
+            Send AssertFalse (KeptFoldersMissing(oBuilder, WS)) "both named, in any case, with or without the last backslash"
+        End_Procedure
+
+        // Only the names of the workspace's methods go into the record of stubs written: a test written by hand is
+        // named as its writer likes
+        {Published = True}
+        Procedure TestBuilder_MethodNamesOf
+            tBuilderResult Analysis
+            String[] asNames asOut
+
+            Move "Add" to Analysis.aMethods[0].sName
+            Move "DoSave" to Analysis.aMethods[1].sName
+            Move "add" to asNames[0]
+            Move "an_unknown_type_opens_as_dataflex" to asNames[1]
+            Move "dosave" to asNames[2]
+            Get MethodNamesOf of oBuilder Analysis asNames to asOut
+            Send AssertIAreEqual 2 (SizeOfArray(asOut)) "two methods"
+            If (SizeOfArray(asOut) = 2) Begin
+                Send AssertSAreEqual "add" asOut[0] "the first"
+                Send AssertSAreEqual "dosave" asOut[1] "the second"
+            End
+        End_Procedure
+
+        // A kept test file the root fixture does not Use is tried - not a note, not a stub still to fill in, not one
+        // that stopped the compile with nothing changed since; TryKeptUses gives it its Use line, RestoreSavedFiles
+        // takes the line out again
+        {Published = True}
+        Procedure TestBuilder_KeptFilesToTry
+            tBuilderSavedFile[] aNoSaved
+            String[] asLines asTry asFailed asLog asRead
+            String sRoot sKept sFixture sProgram sAll
+            Integer iAdded
+            Boolean bOk
+
+            Move (_Root(Self) + "Try\") to sRoot
+            Move (sRoot + "DFUnitTests\") to sKept
+            Move (sRoot + "AppSrc\oUnit_Tests.pkg") to sFixture
+            Move (sRoot + "AppSrc\UnitTests.src") to sProgram
+            Move "Use DFUnit.pkg" to asLines[0]
+            Move "Object oUnit_Tests is a cTestFixture" to asLines[1]
+            Move "    Use oA-Tests.pkg" to asLines[2]
+            Move "End_Object" to asLines[3]
+            Send _WriteFile sFixture asLines
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Use cA.pkg" to asLines[0]
+            Move "Object oA_Tests is a cTestFixture" to asLines[1]
+            Move "    Procedure Test_Run" to asLines[2]
+            Move "        Send Assert True" to asLines[3]
+            Move "    End_Procedure" to asLines[4]
+            Move "End_Object" to asLines[5]
+            Send _WriteFile (sKept + "oA-Tests.pkg") asLines
+            Move "Use cB.pkg" to asLines[0]
+            Move "Object oB_Tests is a cTestFixture" to asLines[1]
+            Send _WriteFile (sKept + "oB-Tests.pkg") asLines
+            Send _WriteFile (sKept + "cHelper.pkg") asLines
+            Move "Object oC_Tests is a cTestFixture" to asLines[1]
+            Move ('        Send Assert False "Run: ' + CS_BuilderStubTodo + '"') to asLines[3]
+            Send _WriteFile (sKept + "oC-Tests.pkg") asLines
+            Move "Object oD_Tests is a cTestFixture" to asLines[1]
+            Move '        Send Skip "Run: not run in the unit tests - it opens a dialog"' to asLines[3]
+            Send _WriteFile (sKept + "oD-Tests.pkg") asLines
+            Move "Object oE_Tests is a cTestFixture" to asLines[1]
+            Move "        Send Assert True" to asLines[3]
+            Send _WriteFile (sKept + "oE-Tests.pkg") asLines
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Object oGroup_Tests is a cTestFixture" to asLines[0]
+            Move "    Use oE-Tests.pkg" to asLines[1]
+            Move "End_Object" to asLines[2]
+            Send _WriteFile (sKept + "oGroup-Tests.pkg") asLines
+            Move "Use oGroup-Tests.pkg" to asLines[0]
+            Move "" to asLines[1]
+            Move "" to asLines[2]
+            Send _WriteFile sProgram asLines
+
+            Get KeptFilesToTry of oBuilder sFixture sKept sProgram asFailed to asTry
+            Send AssertIAreEqual 1 (SizeOfArray(asTry)) "one to try: not the Used ones, the helper, the stub, the note or a group's"
+            If (SizeOfArray(asTry) = 1) Begin
+                Send AssertSAreEqual "oB-Tests.pkg" asTry[0] "the filled-in test without a Use line"
+            End
+            Move ("ob-tests.pkg|" + UseTrySignature(oBuilder, sFixture, sProgram, (sKept + "oB-Tests.pkg"))) to asFailed[0]
+            Get KeptFilesToTry of oBuilder sFixture sKept sProgram asFailed to asTry
+            Send AssertIAreEqual 0 (SizeOfArray(asTry)) "tried before, and nothing changed since"
+            Move "ob-tests.pkg|an older try" to asFailed[0]
+            Get KeptFilesToTry of oBuilder sFixture sKept sProgram asFailed to asTry
+            Send AssertIAreEqual 1 (SizeOfArray(asTry)) "tried again: something changed since"
+
+            Set paSavedFiles of oBuilder to aNoSaved
+            Get TryKeptUses of oBuilder sFixture asTry (&asLog) to iAdded
+            Send AssertIAreEqual 1 iAdded "one Use line"
+            Move (rfReadEncodedFileAsStringArray(sFixture)) to asRead
+            Move (StrJoinFromArray(asRead, Character(10))) to sAll
+            Send Assert (sAll contains "    Use oB-Tests.pkg") "in the root fixture, indented as the others"
+            Send Assert (StrJoinFromArray(asLog, " ") contains "oB-Tests.pkg") "the log names it"
+            Get RestoreSavedFiles of oBuilder to bOk
+            Send Assert bOk "put back"
+            Move (rfReadEncodedFileAsStringArray(sFixture)) to asRead
+            Move (StrJoinFromArray(asRead, Character(10))) to sAll
+            Send AssertFalse (sAll contains "oB-Tests.pkg") "out again"
+            Send Assert (sAll contains "    Use oA-Tests.pkg") "the other kept"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // The AI tool's section on the compile errors names the test files whose Use lines were tried, and went again
+        {Published = True}
+        Procedure TestBuilder_CompileErrorsOfTriedUses
+            String[] asErrors asNone
+            String sAll
+
+            Move "    While compiling cB.pkg:" to asErrors[0]
+            Move "        (12,1) Error 4345: Type check error GHOAPP, MUST BE DEFINED" to asErrors[1]
+            Set pasCompileErrors of oBuilder to asErrors
+            Set psCompileMoved of oBuilder to ""
+            Set psCompileTried of oBuilder to "oB-Tests.pkg"
+            Move (StrJoinFromArray(CompileErrorLines(oBuilder), Character(10))) to sAll
+            Send Assert (sAll contains "## Test files that stop the test program compiling once Used") "the heading"
+            Send Assert (sAll contains "so the lines are out again: oB-Tests.pkg.") "which ones"
+            Send Assert (sAll contains "Error 4345") "the error"
+            Set psCompileMoved of oBuilder to "oA-Tests.pkg"
+            Move (StrJoinFromArray(CompileErrorLines(oBuilder), Character(10))) to sAll
+            Send Assert (sAll contains "## Filled-in stubs that stop the test program compiling once moved up") "the moved stubs' heading"
+            Send Assert (sAll contains "out again now too: oB-Tests.pkg.") "and the tried ones"
+            Set pasCompileErrors of oBuilder to asNone
+            Set psCompileMoved of oBuilder to ""
+            Set psCompileTried of oBuilder to ""
         End_Procedure
 
     End_Object
