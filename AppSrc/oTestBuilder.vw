@@ -581,7 +581,8 @@ Object oTestBuilder is a cRDCView
         Set pbFillingAlsoRun to True
         Send Combo_Delete_Data of oAlsoRun_cf
         Send Combo_Fill_List of oAlsoRun_cf
-        Move CS_BuilderAlsoRunNothing to sChoice
+        // the first item: the usual tests only - or, with no group to offer, why the box is greyed out
+        Move (Combo_Value(oAlsoRun_cf, 0)) to sChoice
         Get Combo_Item_Count of oAlsoRun_cf to iCount
         For iItem from 0 to (iCount - 1)
             If (Combo_Value(oAlsoRun_cf, iItem) = sSaved) Begin
@@ -837,6 +838,8 @@ Object oTestBuilder is a cRDCView
             Set psAnalyzed to ""
             Set pbHasTestProgram to True
             Set piPendingStubs to -1
+            // the box under '4.' no longer says there is no test program
+            Send RefreshAlsoRun
         End
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
     End_Procedure
@@ -2005,17 +2008,29 @@ Object oTestBuilder is a cRDCView
         Set Size to 13 112
         Set Location to 113 404
         Set Entry_State to False
-        Set psToolTip to "Under 4, enabled only when the workspace has them: test groups that DFUnit runs only when asked for (pbTestGroupOnRequest in a fixture class) - DFRefactor's database tests, say. '4. Run tests' runs every other test; choose a group here and it runs that group's tests too (--include-group). Only groups found in the test program's folders are offered, and only with DFUnit 0.1.5 or later. Saved per workspace."
+        Set psToolTip to "Under 4, enabled only when the workspace has them - greyed out, it says why: test groups that DFUnit runs only when asked for (pbTestGroupOnRequest in a fixture class) - DFRefactor's database tests, say. '4. Run tests' runs every other test; choose a group here and it runs that group's tests too (--include-group). Only groups found in the test program's folders are offered, and only with DFUnit 0.1.5 or later. Saved per workspace."
         Set pbAutoEnable to True
         Set Label to "Tests to run:"
         Set Label_Justification_Mode to JMode_Top
         Set Label_Col_Offset to 0
 
+        // Nothing to choose - analysed, but no test program, or no group in it - and the one item says why the box
+        // is greyed out (2026-12-17: "Usual tests only", greyed out, left the user guessing how to enable it).
+        // Before an analysis, the usual choice.
         Procedure Combo_Fill_List
             String[] asGroups
             Integer iItem
-            Send Combo_Add_Item CS_BuilderAlsoRunNothing
             Get pasOnRequestGroups of oTestBuilder to asGroups
+            If (psAnalyzed(oTestBuilder) <> "" and (pbHasTestProgram(oTestBuilder) = False or SizeOfArray(asGroups) = 0)) Begin
+                If (pbHasTestProgram(oTestBuilder)) Begin
+                    Send Combo_Add_Item CS_BuilderAlsoRunNoGroup
+                End
+                Else Begin
+                    Send Combo_Add_Item CS_BuilderAlsoRunNoProgram
+                End
+                Procedure_Return
+            End
+            Send Combo_Add_Item CS_BuilderAlsoRunNothing
             For iItem from 0 to (SizeOfArray(asGroups) - 1)
                 Send Combo_Add_Item (CS_BuilderAlsoRunGroup + asGroups[iItem])
             Loop

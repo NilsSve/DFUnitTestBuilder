@@ -55,6 +55,9 @@ Define CS_BuilderKeepNo       for "Into DFUnitTests\Stubs, copied by hand"
 Define CS_BuilderAlsoRunNothing for "Usual tests only"
 Define CS_BuilderAlsoRunGroup   for "Plus group: "
 Define CS_BuilderAlsoRunAll     for "Plus all groups"
+// What the greyed-out box under '4. Run tests' shows when it has no group to offer - why it is greyed out
+Define CS_BuilderAlsoRunNoGroup   for "All tests (no test group to add)"
+Define CS_BuilderAlsoRunNoProgram for "No test program yet"
 // The AI coding tools step 3 can start (AIToolNames), and the one whose command line the user types
 Define CS_BuilderAIToolClaude  for "Claude Code"
 Define CS_BuilderAIToolCodex   for "Codex CLI"

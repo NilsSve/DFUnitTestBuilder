@@ -33,7 +33,7 @@ The AI CLI tool must be installed and signed in; DFUnitTestBuilder only starts i
 - **Write test stubs** writes the report, `TestCoverageReport.txt`, and a DFUnit test fixture file per source file, with a test stub for each of the riskiest methods (20, 50, 100 or all). They go into the workspace's `DFUnitTests` folder, the stubs into its `Stubs` folder; no source file is changed.
 - **A stub is a start, not a test.** The program cannot know what values to pass to a method, or what it should return or change - only the code's purpose tells that. So each stub declares the parameters, calls the method, and fails with a TODO. After a run, fill in the stubs: by hand, or with an AI coding tool.
 - **Instructions for an AI coding tool.** Beside the stubs go `AGENTS.md` - the riskiest methods, how to fill in a stub, and the exact commands that compile and run this workspace's test program - and a `CLAUDE.md` that brings it in for Claude Code. **3. Fill in stubs...** starts the AI tool chosen under it - Claude Code, Codex CLI, Gemini CLI, Copilot CLI, or another one's command line - in a console window in the workspace folder, with the prompt to read `AGENTS.md` and fill in the stubs, so you watch it work. When that tool is not on the computer, the prompt goes on the clipboard, for any other AI coding tool. A workspace that is not in git gets a warning first: what the tool changes cannot easily be undone.
-- **Run tests, and open the workspace in the Studio.** **Run tests** compiles the test program with DataFlex's df-cli, runs its tests with no window, and shows how many passed - and each failure's message - above the report; then it analyzes again, so the methods the tests now call drop off the list. Tests that DFUnit runs only when asked for - a test group such as database tests - run too when chosen under **4. Run tests** (the choice shows only when the workspace has such tests), and the results say how many of them ran. **Open in Studio** opens the workspace in the DataFlex 26 Studio to run the tests in its debugger.
+- **Run tests, and open the workspace in the Studio.** **Run tests** compiles the test program with DataFlex's df-cli, runs its tests with no window, and shows how many passed - and each failure's message - above the report; then it analyzes again, so the methods the tests now call drop off the list. Tests that DFUnit runs only when asked for - a test group such as database tests - run too when chosen under **4. Run tests** (see [Tests that run only when asked for](#tests-that-run-only-when-asked-for)), and the results say how many of them ran. **Open in Studio** opens the workspace in the DataFlex 26 Studio to run the tests in its debugger.
 - **When a test fails.** A failing test means either the test is wrong, or it found a bug in the code. Each failure in the report shows its test file and line. Step 3 becomes **Check failing tests...**: the AI tool fixes a test that is wrong, and marks one that shows a bug with a `// Shows a bug: <why>` comment above it. From then on the Output Info lists it under **Found bugs**, with the reason, and it passes by itself once the code is fixed. **Found bugs...** shows each one in a window of its own: its file and line, the bug, how it fails and the test's code, with a button that shows its file in Windows Explorer.
 - **More tests where they are thin.** A method a test calls drops off the list, even when it has ten `If`s and its one test takes one way through it. The report lists the tested methods with many branches and few tests: more `If`, `Case` and loop branches than tests that call the method by name, themselves or through a helper in their test file - counted, not measured. When every test passes, step 3 becomes **Add more tests...**: the AI tool adds a test for each way through them that no test takes yet - the 10 with the most untried at a time, beside the tests they have. A method leaves the list once more tests call it, or once two rounds that added tests for others added none for it: its tests try what is worth trying. `MoreTestsDone.txt` names them; take a line out to give a method another round.
 - **Methods no unit test can run.** A method that opens a dialog or a message box, starts another program, or is a whole run of the program gets no test. The AI tool deletes its stub and writes its name and why into `NotUnitTested.txt` in the tests' folder - or you do. The builder leaves those methods off its lists and writes no stub for them; **Show methods...** lists them, with why, under **Not unit tested**.
@@ -106,6 +106,24 @@ UnitTests64.exe -c                               on the console: exit code 0 whe
 UnitTests64.exe -c -o results.xml                the same, plus JUnit XML for a build server
 UnitTests64.exe -c --coverage UnitTests.coverage.txt   also the methods the tests called
 ```
+
+## Tests that run only when asked for
+
+Some tests should not run every time: tests that need a copy of the database, say, or that take long. DFUnit (0.1.5 or later) can keep such tests in a **test group** that runs only when asked for. A fixture class makes one in its `Construct_Object`:
+
+```
+Class cDatabaseTestFixture is a cTestFixture
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        Set psTestGroup to "database"
+        Set pbTestGroupOnRequest to True
+    End_Procedure
+End_Class
+```
+
+Every fixture object of that class is then left out of a usual run. The box **Tests to run:** under **4. Run tests** offers each such group it finds in the test program's folders - "Plus group: database" - and **4. Run tests** then runs that group's tests too. The choice is saved per workspace.
+
+Until the workspace has such a group, the box is greyed out and says why: **All tests (no test group to add)**, or **No test program yet**. Nothing in the window enables it - a fixture class like the one above does, at the next Analyze.
 
 ## Built with
 
