@@ -502,6 +502,7 @@
             Send Assert (sAll contains "Start-Process .\UnitTests64.exe -ArgumentList '-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt' -Wait") "the run command, from the current folder, waiting for it"
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
             Send Assert (sAll contains "run df-cli and the test program outside it") "a sandboxed AI tool runs the compile and the tests as the user"
+            Send Assert (sAll contains ("write that same summary into `" + sRoot + "UnitTests\AIDone.txt`")) "the done file, beside AGENTS.md"
             Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
             Send Assert (sAll contains "must send `UnExpectError` itself") "DFUnit keeps an expected error until the test ends it"
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
@@ -1168,6 +1169,44 @@
             Send AssertSAreEqual "MyTests.results.xml" (TestResultsName(oBuilder, "C:\WS\T\MyTests.src"))
             Send AssertSAreEqual ('build-file "C:\WS\NoCfg\UnitTests.src" --workspace "C:\WS\Shop.sws" --toolchain 26.0.0+windows-64 --output-dir "C:\WS\Programs"') ;
                 (BuildArguments(oBuilder, Analysis, "C:\WS\NoCfg\UnitTests.src")) "no .cfg there; no \ before the closing quote"
+        End_Procedure
+
+        // The AI tool's done file: beside AGENTS.md, and its summary as report lines - none for no file or a blank one
+        {Published = True}
+        Procedure TestBuilder_AIDone
+            String[] asLines asWrite
+            String sRoot sFile
+            Boolean bOk
+            Send AssertSAreEqual "C:\WS\DFUnitTests\AIDone.txt" (AIDoneFile(oBuilder, "C:\WS\DFUnitTests"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\AIDone.txt" (AIDoneFile(oBuilder, "C:\WS\DFUnitTests\")) "a trailing \ once"
+            Send AssertSAreEqual "" (AIDoneFile(oBuilder, "")) "no folder: no file"
+
+            Move (_Root(Self) + "AIDone\") to sRoot
+            Move (sRoot + "AIDone.txt") to sFile
+            Move (rfDeleteFile(sFile)) to bOk
+            Get AIDoneLines of oBuilder sFile "Codex" to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no file: nothing"
+
+            Move "" to asWrite[0]
+            Move "Filled in 2 stubs." to asWrite[1]
+            Move "Marked Test_Limit as showing a bug." to asWrite[2]
+            Move "" to asWrite[3]
+            Send _WriteFile sFile asWrite
+            Get AIDoneLines of oBuilder sFile "Codex" to asLines
+            Send AssertIAreEqual 5 (SizeOfArray(asLines)) "the heading, a blank line, the 2 lines, a blank line"
+            If (SizeOfArray(asLines) = 5) Begin
+                Send AssertSAreEqual "Codex has finished - what it says it did:" asLines[0]
+                Send AssertSAreEqual "  Filled in 2 stubs." asLines[2] "indented; the blank line before it dropped"
+                Send AssertSAreEqual "  Marked Test_Limit as showing a bug." asLines[3]
+                Send AssertSAreEqual "" asLines[4]
+            End
+
+            Move (ResizeArray(asWrite, 0)) to asWrite
+            Move "   " to asWrite[0]
+            Send _WriteFile sFile asWrite
+            Get AIDoneLines of oBuilder sFile "Codex" to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "only blanks: nothing"
+            Move (rfDeleteFile(sFile)) to bOk
         End_Procedure
 
         // the coverage line counts methods, not tests - beside "Tests run: 99" its 76 must not read as a mismatch

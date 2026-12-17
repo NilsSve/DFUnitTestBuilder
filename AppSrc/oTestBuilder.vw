@@ -25,6 +25,8 @@ Use cTestBuilder.pkg
 Use RefactorFileIO.pkg              // rfFileSearchRecursive - DFSourceReader
 Use cBuilderSettings.pkg            // the settings files - oBuilderSettings is made in DFUnitTestBuilder.src
 Use Windows.pkg
+Use cTimer.pkg                      // oAIWatch_tmr
+Use cRDCAsyncProcess.pkg            // oAIProcess: the AI tool's window, started with its handle kept - RDCToolsLib
 
 Define CS_BuilderWorkspace for "Workspace"
 
@@ -72,6 +74,13 @@ Object oTestBuilder is a cRDCView
     Property String psStubsWritten ""
     // For the Next line: step 3 started an AI tool since the last analysis or Run tests - which, and for what ("" = not)
     Property String psAIStarted ""
+    // ...and that it has said it is done (AIDone.txt, CheckAIDone), or that its window was closed ("" = neither)
+    Property String psAIFinished ""
+    // The file the AI tool writes when it is done, the tool as the Next line names it, and whether its window is
+    // watched (oAIProcess started it) - set when step 3 starts it
+    Property String psAIDoneFile ""
+    Property String psAIToolStarted ""
+    Property Boolean pbAIWindowWatched False
     // True when no choice under button 2 writes a new stub, not even All (RefreshTopChoices): the box is greyed out
     Property Boolean pbTopWritesNone False
     // True while RefreshTopChoices refills the box under button 2 - its OnChange then saves nothing
@@ -149,6 +158,7 @@ Object oTestBuilder is a cRDCView
         Set paFoundBugs to aNoBugs
         Set psStubsWritten to ""
         Set psAIStarted to ""
+        Set psAIFinished to ""
         Set pbTopWritesNone to False
         Set pasOnRequestGroups to asNone
         Set pasCompileErrors of oBuilder to asNone
@@ -226,6 +236,7 @@ Object oTestBuilder is a cRDCView
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
         Set psStubsWritten to ""
         Set psAIStarted to ""
+        Set psAIFinished to ""
         Set piWrittenTop to 0
         Set piWaitingStubs to 0
         If (WS.sError = "") Begin
@@ -905,7 +916,8 @@ Object oTestBuilder is a cRDCView
         String[] asFolders asLog
         String sSws sFolder sPrompt sCommand sTool sCRLF sComSpec sGit sProgram sTestFolder sTitle sAsk sReads sAsks sStarts
         Integer iAnswer iRecorded
-        Boolean bOk bMore
+        Boolean bOk bMore bStarted
+        String sDone
 
         Move (Character(13) + Character(10)) to sCRLF
         Get Value of oWorkspace_fm to sSws
@@ -1045,12 +1057,75 @@ Object oTestBuilder is a cRDCView
         If (Trim(sComSpec) = "") Begin
             Move "cmd.exe" to sComSpec
         End
-        Send vShellExecute "open" (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome
+        // AGENTS.md tells the tool to write its summary into AIDone.txt when it is done: a file left from an earlier
+        // run would read as done at once
+        Get AIDoneFile of oBuilder sFolder to sDone
+        If (sDone <> "" and vFilePathExists(sDone)) Begin
+            Move (rfDeleteFile(sDone)) to bOk
+        End
+        Set psAIDoneFile to sDone
+        Set psAIFinished to ""
+        Set psAIToolStarted to (AIToolSubject(Self))
+        // Started with its handle kept, so the window can tell when its window is closed (2026-12-17); if that
+        // fails, the way it was started before - then only AIDone.txt says it is done
+        Get StartProcess of oAIProcess (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome True to bStarted
+        If (bStarted = False) Begin
+            Send vShellExecute "open" (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome
+        End
+        Set pbAIWindowWatched to bStarted
+        Set pbEnabled of oAIWatch_tmr to True
         // Nothing the Next line reads changes until the tests run again: say what is going on, and what comes next
         // (2026-12-13: it went on saying "Click 3. Add more tests" while the round ran, and after)
         Set psAIStarted to (AIToolSubject(Self) + " was started in its own window, to " + Lowercase(sTitle) + ".")
         Send UpdateSteps
     End_Procedure
+
+    // Every 2 seconds while an AI tool step 3 started runs (oAIWatch_tmr): when it has written AIDone.txt, its summary
+    // goes at the top of the report and the Next line says it has finished; when its window is closed, the Next line
+    // says so, and the watching stops.
+    Procedure CheckAIDone
+        String[] asDone
+        String sReport sCRLF sTool
+        Boolean bRunning bOk
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Get psAIToolStarted to sTool
+        If (psAIDoneFile(Self) <> "" and vFilePathExists(psAIDoneFile(Self))) Begin
+            Get AIDoneLines of oBuilder (psAIDoneFile(Self)) sTool to asDone
+            Move (rfDeleteFile(psAIDoneFile(Self))) to bOk
+            If (SizeOfArray(asDone) > 0) Begin
+                Get Value of oReport_edt to sReport
+                Set Value of oReport_edt to (StrJoinFromArray(asDone, sCRLF) + sCRLF + sReport)
+            End
+            Set psAIFinished to (sTool + " has finished - what it says it did is at the top of the report.")
+            Send UpdateSteps
+            If (pbAIWindowWatched(Self) = False) Begin
+                Set pbEnabled of oAIWatch_tmr to False
+            End
+        End
+        If (pbAIWindowWatched(Self)) Begin
+            Get IsProcessRunning of oAIProcess to bRunning
+            If (bRunning = False) Begin
+                Send CleanUp of oAIProcess
+                Set pbAIWindowWatched to False
+                Set pbEnabled of oAIWatch_tmr to False
+                If (psAIStarted(Self) <> "" and psAIFinished(Self) = "") Begin
+                    Set psAIFinished to (sTool + "'s window was closed, without saying it had finished.")
+                    Send UpdateSteps
+                End
+            End
+        End
+    End_Procedure
+
+    Object oAIProcess is a cRDCAsyncProcess
+    End_Object
+
+    Object oAIWatch_tmr is a cTimer
+        Set piTimeout to 2000
+        Procedure OnTimer
+            Send CheckAIDone of oTestBuilder
+        End_Procedure
+    End_Object
 
     // The test program compiled (df-cli) and its tests run; their results - how many passed, and each failure's
     // message - shown above the report. Then the workspace is analyzed again, so the methods the tests now call
@@ -1076,6 +1151,7 @@ Object oTestBuilder is a cRDCView
         End
         // what an AI tool did shows from this run on - also when it ends before the analysis, on a compile error
         Set psAIStarted to ""
+        Set psAIFinished to ""
         // The run panel shows at once: finding the test program and moving the filled-in stubs take a moment too
         Send Cursor_Wait of Cursor_Control
         Send ShowRunStep of oBuilderRunPanel "Run tests" "Getting ready to run the tests..." ""
@@ -1456,6 +1532,13 @@ Object oTestBuilder is a cRDCView
         End
         If (psAnalyzed(Self) <> "" and Analysis.WS.sError <> "") Begin
             Function_Return "choose a workspace that can be read - the report says what went wrong."
+        End
+        // Step 3's AI tool has said it is done, or its window was closed
+        If (psAIStarted(Self) <> "" and psAIFinished(Self) <> "") Begin
+            If (pbHasTestProgram(Self)) Begin
+                Function_Return (psAIFinished(Self) + " Click 4. Run tests: it compiles the test program, runs the tests and analyzes again - then this line says what is next.")
+            End
+            Function_Return (psAIFinished(Self) + " Click 1. Analyze - then this line says what is next.")
         End
         // Step 3 started an AI tool: what it changed shows only once the tests run again
         If (psAIStarted(Self) <> "") Begin

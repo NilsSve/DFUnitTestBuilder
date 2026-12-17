@@ -47,6 +47,8 @@ Define CS_BuilderOldFolder   for "DFUnitTestBuilder"  // the builder's folder up
 // The instructions for an AI coding tool, beside the stubs (WriteAgentFiles); the first line of each marks it as
 // this program's, so only such a file is ever replaced.
 Define CS_BuilderAgentsFile for "AGENTS.md"
+// What an AI tool writes beside AGENTS.md when it is done - its summary; the window watches for it (AIDoneFile)
+Define CS_BuilderAIDoneFile for "AIDone.txt"
 // 'New stubs go:' (for '2. Write test stubs'): the answers to whether a workspace keeps its tests in the builder's folder (KeepTestsWanted)
 Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
 Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
@@ -5628,7 +5630,7 @@ Class cTestBuilder is a cObject
     // whether the test program's .cfg is there (--cfg).
     Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Integer iDFUnitKind Returns String[]
         String[] asOut asGroups
-        String sHome sShown sClass sProgramFolder sExe sBase sWhere sNotTested
+        String sHome sShown sClass sProgramFolder sExe sBase sWhere sNotTested sDoneFile
         Handle hoCoverage
         Integer iItem iKnown iNumber
         Boolean bInProgramFolder
@@ -5637,6 +5639,8 @@ Class cTestBuilder is a cObject
         Get TopCount Analysis iTop to iTop
         Move Analysis.WS.sHome to sHome
         Move (vFolderFormat(sFolder)) to sFolder
+        // beside this AGENTS.md - sFolder changes below
+        Get AIDoneFile sFolder to sDoneFile
         Move "" to sProgramFolder
         If (sProgram <> "") Begin
             Move (Left(sProgram, RightPos("\", sProgram))) to sProgramFolder
@@ -5933,6 +5937,48 @@ Class cTestBuilder is a cObject
         Move "Tell the user which failing tests you fixed, which you marked as showing a bug and why, which stubs you filled" to asOut[SizeOfArray(asOut)]
         Move "in, which stubs you deleted, and which tests you added - and any way through a method you could not test. Analyze in" to asOut[SizeOfArray(asOut)]
         Move "DFUnitTestBuilder then shows the methods still without a test." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        // 2026-12-17: the window could not tell when the AI tool was done - the user had to watch it, then click 4
+        Move ("**Last, write that same summary into `" + sDoneFile + "`** - plain text, a few lines. DFUnitTestBuilder") to asOut[SizeOfArray(asOut)]
+        Move "watches for that file: it shows the summary, and tells the user you have finished. Write it only when you are" to asOut[SizeOfArray(asOut)]
+        Move "done - not when you stop to ask the user something - and write nothing else into it." to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The file an AI tool writes beside AGENTS.md, in sFolder, when it is done (CS_BuilderAIDoneFile). Pure.
+    Function AIDoneFile String sFolder Returns String
+        If (Trim(sFolder) = "") Begin
+            Function_Return ""
+        End
+        Function_Return (vFolderFormat(Trim(sFolder)) + CS_BuilderAIDoneFile)
+    End_Function
+
+    // The AI tool's summary in sFile (AIDoneFile), as lines for the report: a heading, the summary's lines with the
+    // blank ones at its ends dropped, and a blank line. None when sFile is not there or holds nothing.
+    Function AIDoneLines String sFile String sTool Returns String[]
+        String[] asRead asOut asNone
+        Integer iItem iFirst iLast
+        If (sFile = "" or vFilePathExists(sFile) = False) Begin
+            Function_Return asNone
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asRead
+        Move 0 to iFirst
+        While (iFirst < SizeOfArray(asRead) and Trim(asRead[iFirst]) = "")
+            Increment iFirst
+        Loop
+        Move (SizeOfArray(asRead) - 1) to iLast
+        While (iLast >= iFirst and Trim(asRead[iLast]) = "")
+            Decrement iLast
+        Loop
+        If (iLast < iFirst) Begin
+            Function_Return asNone
+        End
+        Move (sTool + " has finished - what it says it did:") to asOut[0]
+        Move "" to asOut[1]
+        For iItem from iFirst to iLast
+            Move ("  " + asRead[iItem]) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
