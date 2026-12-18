@@ -1,11 +1,9 @@
 {
-    "description": "Building DFUnit tests",
-    "df": 26.0,
     "dependencies": [
         {
             "source": "https://github.com/NilsSve/Library-DFUnit.git",
             "sws": "RDC-DFUnit-Library.sws",
-            "version": "0.1.3"
+            "version": "0.1.5"
         },
         {
             "source": "https://github.com/NilsSve/Library-DFSourceReader.git",
@@ -15,7 +13,7 @@
         {
             "source": "https://github.com/NilsSve/Library-RDCToolsLib.git",
             "sws": "RDC-Windows-Sub-Classes-Library.sws",
-            "version": "1.0.22"
+            "version": "1.0.23"
         },
         {
             "source": "https://github.com/NilsSve/Library-DFAbout.git",
@@ -27,7 +25,7 @@
             "sws": "StudioLibrary/vWin32fh-Library-DF26.0.sws",
             "version": "1.0.1"
         },
-        "DataFlex-dev/Web UI FlexTron#1.0.56",
+        "DataFlex-dev/Web UI FlexTron#1.0.58",
         "DataFlex-dev/Web UI Material Theme#1.0.4",
         {
             "source": "https://github.com/NilsSve/Library-RDCFlexTron.git",
@@ -35,6 +33,8 @@
             "version": "0.9.41"
         }
     ],
+    "description": "Building DFUnit tests",
+    "df": 26.0,
     "paths": {
         "indexHtml": "AppSrc/FlexTronScriptIncludes.html"
     },
