@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!-- UnitTests64.exe.manifest - the manifest of the test program, a fixed file kept with the source.
-     UnitTests.cfg embeds it (EmbedManifestFile=1) and never writes it (BuildManifestFile=0): df-cli
-     does not write a manifest, so a written one would be missing on a build server, while this one is
-     there for the Studio and df-cli alike. It asks for the new common controls, so the test-runner
+     UnitTests.cfg embeds it (EmbedManifestFile=1). df-cli never writes a manifest, whatever
+     BuildManifestFile says: it embeds this file, and stops when there is none. BuildManifestFile=0
+     keeps the Studio from writing its own. It asks for the new common controls, so the test-runner
      window looks like any other program, and for DPI awareness. The test program uses no COM
      controls, so the file never needs to change.
      A 32-bit test program (Platform=x86 in UnitTests.cfg) needs it named UnitTests.exe.manifest. -->

@@ -121,8 +121,10 @@ and run it with `-c`. Never on someone's own workspace without asking.
   can be set to an older DataFlex's Studio.
 - **The test program it writes**: `oApplication` must come before the `Use` lines of the code under test (a data
   dictionary opens its table as it is used - error 74 otherwise). `UnitTests.cfg` sets `Platform=x64`,
-  `64BitSuffix=64` and `BuildManifestFile=0` with a fixed `UnitTests64.exe.manifest` beside it: df-cli writes no
-  manifest, so a written one fails a build server. A stub for a method outside a class must never send to object 0.
+  `64BitSuffix=64` and `BuildManifestFile=0` with a fixed `UnitTests64.exe.manifest` beside it: df-cli never writes a
+  manifest, whatever `BuildManifestFile` says - it embeds the file it finds on the source path (a library's `AppSrc`
+  included) and fails without one; `BuildManifestFile=0` only keeps the Studio from writing its own.
+  A stub for a method outside a class must never send to object 0.
 - **The `AGENTS.md` it writes** is read by a tool that runs its commands as they stand: no `\` before a closing quote
   (on a Windows command line `\"` is a quote character), and `.\UnitTests64.exe` - Claude Code's shells, and
   PowerShell, do not run a program from the current folder by its bare name. Only a file whose first line is

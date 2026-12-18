@@ -3855,9 +3855,11 @@ Class cTestBuilder is a cObject
 
     // The test program's project file, UnitTests.cfg, beside it: x64, and the "64" suffix its comments name
     // (UnitTests64.exe). Without one the Studio wrote its own at the first compile, but looked for UnitTests.exe -
-    // "The program file cannot be found" - when the program was up to date. The manifest is embedded but never
-    // written (TestManifestLines): df-cli writes none, so a written one failed a df-cli build - "manifest file
-    // cannot be found" - as on a build server. As DFUnit's own template. Pure.
+    // "The program file cannot be found" - when the program was up to date. The manifest is a fixed file beside it
+    // (TestManifestLines), embedded: df-cli never writes one, whatever BuildManifestFile says - it embeds the file it
+    // finds on the source path and fails without one ("manifest file cannot be found in makepath"; measured
+    // 2026-12-18). BuildManifestFile=0 is for the Studio, which writes the manifest itself when it is 1. As DFUnit's
+    // own template. Pure.
     Function TestConfigLines Returns String[]
         String[] asOut
         Move "[Application]" to asOut[0]
@@ -3877,8 +3879,8 @@ Class cTestBuilder is a cObject
         String[] asOut
         Move '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' to asOut[0]
         Move "<!-- UnitTests64.exe.manifest - the manifest of the test program, embedded by UnitTests.cfg (EmbedManifestFile=1)" to asOut[SizeOfArray(asOut)]
-        Move "     and never written (BuildManifestFile=0): df-cli writes none, so this fixed file is there for the Studio and" to asOut[SizeOfArray(asOut)]
-        Move "     a build server alike. Written by DFUnitTestBuilder, as DFUnit's template. -->" to asOut[SizeOfArray(asOut)]
+        Move "     and kept with the source: df-cli never writes a manifest - it embeds this file, and stops when there is none." to asOut[SizeOfArray(asOut)]
+        Move "     BuildManifestFile=0 keeps the Studio from writing its own. Written by DFUnitTestBuilder, as DFUnit's template. -->" to asOut[SizeOfArray(asOut)]
         Move '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">' to asOut[SizeOfArray(asOut)]
         Move '    <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="DAW.DataFlex.UnitTests.src" type="win32" />' to asOut[SizeOfArray(asOut)]
         Move '    <description>UnitTests.src</description>' to asOut[SizeOfArray(asOut)]
