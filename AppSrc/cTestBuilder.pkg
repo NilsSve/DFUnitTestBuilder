@@ -5703,6 +5703,14 @@ Class cTestBuilder is a cObject
         Move "  DF_FILE_ROOT_NAME`, `Structure_End` on a new slot) writes into the real file, and a run that stops on an error" to asOut[SizeOfArray(asOut)]
         Move "  before its clean-up leaves the entry behind, once per run. Such a method is not unit tested: list it in" to asOut[SizeOfArray(asOut)]
         Move ("  " + CS_BuilderNotTestedRecord + " with the reason. (DFUnitTestBuilder puts a changed Filelist.cfg back after a run, and says so.)") to asOut[SizeOfArray(asOut)]
+        // 2026-12-18: tests a tool wrote named C:\Projects\<workspace>\... - they failed on any other computer, and the
+        // repository was public
+        Move "- Never write a path of this computer into a test (`C:\Projects\...`, the user's own folders): the tests run on" to asOut[SizeOfArray(asOut)]
+        Move "  other computers too. A file a test writes goes in the temp folder - `Get vGetTempPath to sFolder` (vWin32fh.pkg)," to asOut[SizeOfArray(asOut)]
+        Move "  then `vFolderFormat` - and the test deletes it again. A file of the workspace is found from the workspace:" to asOut[SizeOfArray(asOut)]
+        Move "  `Get psHome of (phoWorkspace(ghoApplication)) to sHome`, or the first folder of `psAppSrcPath` / `psProgramPath`" to asOut[SizeOfArray(asOut)]
+        Move "  (`Get PathAtIndex of (phoWorkspace(ghoApplication)) sPaths 1 to sFolder`). A path a test only passes as a value" to asOut[SizeOfArray(asOut)]
+        Move "  and never opens is made up, as `C:\WS\Shop.sws`." to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
