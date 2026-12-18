@@ -848,6 +848,8 @@ Object oTestBuilder is a cRDCView
             Send Cursor_Ready of Cursor_Control
             Set psAnalyzed to ""
             Send FTInfoBox (StrJoinFromArray(asLog, sCRLF) + sCRLF + sCRLF + "Next: if the workspace is open in the Studio, close it and open it again.") "Install DFUnit"
+            // analyzed again at once, as after a setup
+            Get AnalyzeWorkspace to bOk
             Procedure_Return
         End
 
@@ -881,8 +883,12 @@ Object oTestBuilder is a cRDCView
             Get AskInstallDFUnit iState ("The test program needs DFUnit." + sCRLF + sCRLF) sNo to bInstall
         End
 
+        // the run panel while it works: fetching DFUnit takes a while (2026-12-18: nothing showed at all)
+        Send ShowRunStep of oBuilderRunPanel "Set up test program" ;
+            (If(bInstall, ("Writing the test program and its stubs, and getting DFUnit" + If(Analysis.WS.bIni, " from GitHub (git)", " (df-cli)") + "..."), "Writing the test program and its stubs...")) sFolder
         Send Cursor_Wait of Cursor_Control
         Get SetUpTestProgram of oBuilder Analysis (TopWanted(Self)) bInstall (&asLog) to iResult
+        Send Stop_StatusPanel of oBuilderRunPanel
         Send Cursor_Ready of Cursor_Control
         If (iResult <> CI_BuilderSetUpRefused and iResult <> CI_BuilderSetUpHasProgram) Begin
             Set Value of oOutput_fm to sFolder
@@ -896,6 +902,11 @@ Object oTestBuilder is a cRDCView
             Send RefreshAlsoRun
         End
         Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Set up test program"
+        // analyzed again at once: without an analysis steps 2 and 3 stayed greyed out, and nothing said why
+        // (2026-12-18)
+        If (iResult = CI_BuilderSetUpDone or iResult = CI_BuilderSetUpNotInstalled) Begin
+            Get AnalyzeWorkspace to bOk
+        End
     End_Procedure
 
     // Whether the last compile of the test program had errors (pasCompileErrors): '3. Fix compile errors' then.
