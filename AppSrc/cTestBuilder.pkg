@@ -1615,11 +1615,12 @@ Class cTestBuilder is a cObject
         Function_Return (Right((Repeat(" ", iWidth) + String(iItem + 1)), iWidth) + ". " + sShown + "  Ln " + String(Analysis.aRisk[iItem].iLine) + "  " + Analysis.aRisk[iItem].sDecl + If((Analysis.aRisk[iItem].sClass = ""), "", ("   [class " + Analysis.aRisk[iItem].sClass + "]")))
     End_Function
 
-    // How many of the methods worth a test have a test, in plain words: "Methods with a test: 99 of the 153 worth a
-    // test (64%) - 54 have none yet. ..." - or that there is no coverage file yet. "" with no logic code. Pure.
+    // How many of the methods worth a test have a test, in plain sentences: "99 of the 153 methods worth a test have
+    // at least one test (64%). The other 54 have no test yet. ..." - or that there is no coverage file yet. "" with no logic code. Pure.
     // It counts methods, and "Tests run:" just above it counts tests - 183 tests beside 99 methods read as two counts
     // that disagree (2026-12-17 and again 2026-12-18), the more so as a round that adds tests to a method that has one
-    // raises the first and leaves the second. So the line says which it counts and why the two differ.
+    // raises the first and leaves the second. So the line says which it counts and why the two differ, in whole
+    // sentences: "Methods with a test: 99 of the 153 worth a test (64%) - 54 have none yet" was no easier to read.
     Function TestedLine tBuilderResult Analysis Returns String
         DateTime dtWritten
         Integer iNone
@@ -1632,8 +1633,11 @@ Class cTestBuilder is a cObject
         End
         Move Analysis.aCoverageFiles[0].dtLastWriteDateTime to dtWritten
         Move (Analysis.iLogic - Analysis.iLogicCalled) to iNone
-        Move (If((iNone = 0), "", (" - " + String(iNone) + If((iNone = 1), " has", " have") + " none yet"))) to sNone
-        Function_Return ("Methods with a test: " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " worth a test (" + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "%)" + sNone + ". This counts methods, not tests: a new test for a method that has one already raises Tests run, not this count (coverage file written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ").")
+        Move (If((iNone = 0), "", (" The other " + String(iNone) + " have no test yet."))) to sNone
+        If (iNone = 1) Begin
+            Move " The other one has no test yet." to sNone
+        End
+        Function_Return (String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test have at least one test (" + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "%)." + sNone + " This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ".")
     End_Function
 
     // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
@@ -1799,7 +1803,7 @@ Class cTestBuilder is a cObject
             Move "  The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[SizeOfArray(asOut)]
         End
         Else Begin
-            Move ("  Methods with a test: " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " worth a test (" + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "%).") to asOut[SizeOfArray(asOut)]
+            Move ("  " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test have at least one test (" + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "%).") to asOut[SizeOfArray(asOut)]
             If (iTop = 0) Begin
                 Move "  Every method worth a test is called by a test." to asOut[SizeOfArray(asOut)]
             End

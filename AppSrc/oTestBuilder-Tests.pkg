@@ -196,7 +196,7 @@
             Send Assert (sAll contains "UnitTests.coverage.txt") "the coverage file read"
             Send Assert (sAll contains "THE 1 METHODS TO TEST FIRST") "the methods to test first"
             Send Assert (sAll contains "AppSrc\cOrder.pkg  Ln 2") "the method, from the home folder"
-            Send Assert (sAll contains "Methods with a test: 1 of the 2 worth a test (50%)") "the summary"
+            Send Assert (sAll contains "1 of the 2 methods worth a test have at least one test (50%).") "the summary"
             Send AssertSAreEqual "SUMMARY" asReport[SizeOfArray(asReport) - 7]
 
             Move (sRoot + "Out\") to sFolder
@@ -1316,11 +1316,11 @@
             Move (CurrentDateTime()) to dtWritten
             Move (DateSetDay(DateSetMonth(DateSetYear(dtWritten, 2026), 12), 17)) to Analysis.aCoverageFiles[0].dtLastWriteDateTime
             Get TestedLine of oBuilder Analysis to sLine
-            Send AssertSAreEqual "Methods with a test: 76 of the 76 worth a test (100%). This counts methods, not tests: a new test for a method that has one already raises Tests run, not this count (coverage file written 2026-12-17)." sLine
+            Send AssertSAreEqual "76 of the 76 methods worth a test have at least one test (100%). This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written 2026-12-17." sLine
             Move 153 to Analysis.iLogic
             Move 99 to Analysis.iLogicCalled
             Get TestedLine of oBuilder Analysis to sLine
-            Send Assert (Left(sLine, 66) = "Methods with a test: 99 of the 153 worth a test (64%) - 54 have no") "and how many have none"
+            Send Assert (sLine contains "99 of the 153 methods worth a test have at least one test (64%). The other 54 have no test yet. This counts") "and how many have none"
             Move (ResizeArray(Analysis.aCoverageFiles, 0)) to Analysis.aCoverageFiles
             Get TestedLine of oBuilder Analysis to sLine
             Send Assert (sLine contains "No coverage file yet") "no coverage file"
