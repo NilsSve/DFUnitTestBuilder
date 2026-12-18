@@ -1316,7 +1316,7 @@
             Move (CurrentDateTime()) to dtWritten
             Move (DateSetDay(DateSetMonth(DateSetYear(dtWritten, 2026), 12), 17)) to Analysis.aCoverageFiles[0].dtLastWriteDateTime
             Get TestedLine of oBuilder Analysis to sLine
-            Send AssertSAreEqual "100% tested: the tests call 76 of the 76 methods worth a test - a method can have more than one test (coverage file written 2026-12-17)." sLine
+            Send AssertSAreEqual "100% of the methods tested: 76 of the 76 methods worth a test have a test that calls them. A count of methods, not of tests - one method can have several (coverage file written 2026-12-17)." sLine
             Move (ResizeArray(Analysis.aCoverageFiles, 0)) to Analysis.aCoverageFiles
             Get TestedLine of oBuilder Analysis to sLine
             Send Assert (sLine contains "No coverage file yet") "no coverage file"
@@ -1507,7 +1507,7 @@
 
         {Published = True}
         Procedure TestBuilder_LocateFailures
-            tBuilderTestFailure[] aFailures
+            tBuilderTestFailure[] aFailures aNamed
             String[] asLines asFiles
             String sRoot
             Integer iTests
@@ -1536,6 +1536,14 @@
             Move '        Send Assert False "Open: TODO - check what it changed"' to asLines[19]
             Move "    End_Procedure" to asLines[20]
             Move "End_Object" to asLines[21]
+            // a fixture that sets psTestFixtureName: DFUnit shows that name, not the object's
+            Move "Object oNamed_Tests is a cTestFixture" to asLines[22]
+            Move '    Set psTestFixtureName to "cNamedClass"' to asLines[23]
+            Move "    // Shows a bug: an empty list is refused" to asLines[24]
+            Move "    { Published = True }" to asLines[25]
+            Move "    Procedure Test_Empty" to asLines[26]
+            Move "    End_Procedure" to asLines[27]
+            Move "End_Object" to asLines[28]
             Send _WriteFile (sRoot + "oOrder-Tests.pkg") asLines
             Move (sRoot + "oOrder-Tests.pkg") to asFiles[0]
 
@@ -1545,6 +1553,10 @@
                 '<testcase classname="Shop / oOrder_Tests" name="Test Fine" assertions="1" time="0"></testcase></testsuites>') (&iTests) to aFailures
             Send AssertIAreEqual 4 iTests "four ran"
             Send AssertIAreEqual 3 (SizeOfArray(aFailures)) "three failed"
+            Get TestFailures of oBuilder ('<testsuites><testcase classname="Shop / cNamedClass" name="Test Empty" assertions="1" time="0"><failure message="refused" type="AssertionFailure">x</failure></testcase></testsuites>') (&iTests) to aNamed
+            Send LocateFailures of oBuilder asFiles (&aNamed)
+            Send AssertIAreEqual 27 aNamed[0].iLine "found in the object that sets psTestFixtureName to the fixture's name"
+            Send AssertSAreEqual "an empty list is refused" aNamed[0].sBug "its mark read: a known bug, not a failure to check"
             Send LocateFailures of oBuilder asFiles (&aFailures)
             Send AssertIAreEqual 13 aFailures[0].iLine "Test_Tax of oOther_Tests - not the one of oOrder_Tests"
             Send AssertSAreEqual "Test_Tax" aFailures[0].sProcedure

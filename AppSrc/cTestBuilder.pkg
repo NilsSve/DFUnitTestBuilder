@@ -1628,7 +1628,7 @@ Class cTestBuilder is a cObject
             Function_Return ("No coverage file yet, so no method counts as tested: " + String(Analysis.iLogic) + " methods worth a test.")
         End
         Move Analysis.aCoverageFiles[0].dtLastWriteDateTime to dtWritten
-        Function_Return (String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "% tested: the tests call " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test - a method can have more than one test (coverage file written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ").")
+        Function_Return (String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "% of the methods tested: " + String(Analysis.iLogicCalled) + " of the " + String(Analysis.iLogic) + " methods worth a test have a test that calls them. A count of methods, not of tests - one method can have several (coverage file written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ").")
     End_Function
 
     // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
@@ -5180,12 +5180,14 @@ Class cTestBuilder is a cObject
     End_Function
 
     // The failed tests' procedures found in the test files of asFiles - a file with "test" in its path - by the
-    // test's name (DFUnit shows Test_Tax as "Test Tax") in the object its fixture path ends with - any object when
-    // that is a description, with a space in it: their file, line and declared name. A "// Shows a bug: <why>"
+    // test's name (DFUnit shows Test_Tax as "Test Tax") in the object its fixture path ends with - the object's name,
+    // or the psTestFixtureName it sets (DFUnit shows that instead: 2026-12-18 a marked test of a fixture named
+    // "cManifestFunctionLibrary" was counted as a failure to check) - any object when that is a description, with a
+    // space in it: their file, line and declared name. A "// Shows a bug: <why>"
     // comment among the comments and meta-tags right above one marks it as a known bug (sBug).
     Procedure LocateFailures String[] asFiles tBuilderTestFailure[] ByRef aFailures
-        String[] asCode asObjects
-        String sLow sObject sWanted sFixture sAbove
+        String[] asCode asObjects asNames
+        String sLow sObject sName sWanted sFixture sAbove
         Integer iFile iItem iInner iBack iLeft iPos
 
         Move (SizeOfArray(aFailures)) to iLeft
@@ -5195,7 +5197,9 @@ Class cTestBuilder is a cObject
                 // the objects the line is in, innermost last: a test's object is the one it is in, not the last
                 // one declared above it (an object inside a fixture - a fake - ends before the tests after it)
                 Move "" to sObject
+                Move "" to sName
                 Move (ResizeArray(asObjects, 0)) to asObjects
+                Move (ResizeArray(asNames, 0)) to asNames
                 For iItem from 0 to (SizeOfArray(asCode) - 1)
                     Move (Lowercase(Trim(asCode[iItem]))) to sLow
                     If (Left(sLow, 7) = "object ") Begin
@@ -5204,12 +5208,25 @@ Class cTestBuilder is a cObject
                             Move (Left(sObject, (Pos(" ", sObject) - 1))) to sObject
                         End
                         Move sObject to asObjects[SizeOfArray(asObjects)]
+                        Move "" to sName
+                        Move sName to asNames[SizeOfArray(asNames)]
                     End
                     Else If (Left(sLow, 10) = "end_object") Begin
                         If (SizeOfArray(asObjects) > 0) Begin
                             Move (RemoveFromArray(asObjects, (SizeOfArray(asObjects) - 1))) to asObjects
+                            Move (RemoveFromArray(asNames, (SizeOfArray(asNames) - 1))) to asNames
                         End
                         Move (If((SizeOfArray(asObjects) > 0), asObjects[SizeOfArray(asObjects) - 1], "")) to sObject
+                        Move (If((SizeOfArray(asNames) > 0), asNames[SizeOfArray(asNames) - 1], "")) to sName
+                    End
+                    // Set psTestFixtureName to "<name>": the name DFUnit shows for the object, in place of its own
+                    Else If (Left(sLow, 26) = "set pstestfixturename to '" or Left(sLow, 26) = 'set pstestfixturename to "') Begin
+                        // the text between the quotes - a comment may follow the closing one
+                        Move (Mid(sLow, (Length(sLow) - 26), 27)) to sName
+                        Move (Left(sName, (Pos(Mid(sLow, 1, 26), sName) - 1))) to sName
+                        If (SizeOfArray(asNames) > 0) Begin
+                            Move sName to asNames[SizeOfArray(asNames) - 1]
+                        End
                     End
                     Else If (Left(sLow, 10) = "procedure ") Begin
                         For iInner from 0 to (SizeOfArray(aFailures) - 1)
@@ -5219,7 +5236,7 @@ Class cTestBuilder is a cObject
                                 If (RightPos("/", sFixture) > 0) Begin
                                     Move (Trim(Mid(sFixture, Length(sFixture), (RightPos("/", sFixture) + 1)))) to sFixture
                                 End
-                                If ((sLow = sWanted or Left(sLow, (Length(sWanted) + 1)) = (sWanted + " ")) and (sFixture = "" or sFixture = sObject or Pos(" ", sFixture) > 0)) Begin
+                                If ((sLow = sWanted or Left(sLow, (Length(sWanted) + 1)) = (sWanted + " ")) and (sFixture = "" or sFixture = sObject or (sName <> "" and sFixture = sName) or Pos(" ", sFixture) > 0)) Begin
                                     Move asFiles[iFile] to aFailures[iInner].sFile
                                     Move (iItem + 1) to aFailures[iInner].iLine
                                     Move (Trim(Mid(Trim(asCode[iItem]), (Length(sWanted) - 10), 11))) to aFailures[iInner].sProcedure
