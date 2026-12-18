@@ -1748,8 +1748,9 @@ Object oTestBuilder is a cRDCView
         Move "   A workspace without unit tests gets Set up test program here instead, after Analyze: it also writes the DFUnit" to asLines[SizeOfArray(asLines)]
         Move "   test program the stubs run in." to asLines[SizeOfArray(asLines)]
         Move "" to asLines[SizeOfArray(asLines)]
-        Move "3. Fill in stubs starts an AI coding tool - Claude Code, Codex, Gemini or Copilot CLI, or another, chosen under the" to asLines[SizeOfArray(asLines)]
-        Move "   button - and it fills in the stubs. Or fill them in by hand. A stub fails with a TODO until it is filled in." to asLines[SizeOfArray(asLines)]
+        Move "3. Fill in stubs starts an AI coding tool - Claude Code, Codex, Gemini, Antigravity or Copilot CLI, or another," to asLines[SizeOfArray(asLines)]
+        Move "   chosen under the button - and it fills in the stubs. Or fill them in by hand. A stub fails with a TODO until" to asLines[SizeOfArray(asLines)]
+        Move "   it is filled in." to asLines[SizeOfArray(asLines)]
         Move "" to asLines[SizeOfArray(asLines)]
         Move "4. Run tests compiles the test program, runs the tests, shows which pass, and analyzes again: the methods the" to asLines[SizeOfArray(asLines)]
         Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: the AI tool fixes a test" to asLines[SizeOfArray(asLines)]
@@ -2096,7 +2097,7 @@ Object oTestBuilder is a cRDCView
         Set Size to 13 112
         Set Location to 113 288
         Set Entry_State to False
-        Set psToolTip to "Under 3: the AI coding tool '3. Fill in stubs' starts in a console window, with the instruction to read AGENTS.md: Claude Code, OpenAI's Codex CLI, Google's Gemini CLI or GitHub's Copilot CLI - it must be installed - or Other..., and type the command line that starts another one. Enabled while step 3 is. Saved for every workspace."
+        Set psToolTip to "Under 3: the AI coding tool '3. Fill in stubs' starts in a console window, with the instruction to read AGENTS.md: Claude Code, OpenAI's Codex CLI, Google's Gemini CLI or Antigravity CLI, or GitHub's Copilot CLI - it must be installed - or Other..., and type the command line that starts another one. Enabled while step 3 is. Saved for every workspace."
         Set pbAutoEnable to True
         Set Label to "Tool used to Fill in stubs:"
         Set Label_Justification_Mode to JMode_Top

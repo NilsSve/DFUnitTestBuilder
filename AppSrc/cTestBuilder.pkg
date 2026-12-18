@@ -64,6 +64,8 @@ Define CS_BuilderAlsoRunNoProgram for "No test program yet"
 Define CS_BuilderAIToolClaude  for "Claude Code"
 Define CS_BuilderAIToolCodex   for "Codex CLI"
 Define CS_BuilderAIToolGemini  for "Gemini CLI"
+Define CS_BuilderAIToolAntigravity for "Antigravity CLI"   // Google's agy: 2026-12-18 Gemini CLI's Google sign-in for
+                                                           // individuals was refused, pointing to Antigravity
 Define CS_BuilderAIToolCopilot for "Copilot CLI"
 Define CS_BuilderAIToolOther   for "Other..."
 // Where an AI tool's command line takes the first instruction
@@ -6449,14 +6451,15 @@ Class cTestBuilder is a cObject
         Move CS_BuilderAIToolClaude to asNames[0]
         Move CS_BuilderAIToolCodex to asNames[1]
         Move CS_BuilderAIToolGemini to asNames[2]
-        Move CS_BuilderAIToolCopilot to asNames[3]
-        Move CS_BuilderAIToolOther to asNames[4]
+        Move CS_BuilderAIToolAntigravity to asNames[3]
+        Move CS_BuilderAIToolCopilot to asNames[4]
+        Move CS_BuilderAIToolOther to asNames[5]
         Function_Return asNames
     End_Function
 
-    // The program an AI tool of AIToolNames starts with - claude, codex, gemini, copilot - and how it is given its
+    // The program an AI tool of AIToolNames starts with - claude, codex, gemini, agy, copilot - and how it is given its
     // first instruction (CS_BuilderPromptMark) and then stays open for the user's answers, as each tool's own
-    // documentation says: Gemini CLI and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
+    // documentation says: Gemini CLI, Antigravity CLI (agy --help: -i, --prompt-interactive) and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
     // is - Codex after the arguments that let it write in the workspace (CS_BuilderCodexArguments). "" for Other...
     // and an unknown name. Pure.
     Function AIToolProgram String sTool Returns String
@@ -6467,6 +6470,8 @@ Class cTestBuilder is a cObject
                 Function_Return "codex"
             Case (sTool = CS_BuilderAIToolGemini)
                 Function_Return "gemini"
+            Case (sTool = CS_BuilderAIToolAntigravity)
+                Function_Return "agy"
             Case (sTool = CS_BuilderAIToolCopilot)
                 Function_Return "copilot"
         Case End
@@ -6474,7 +6479,7 @@ Class cTestBuilder is a cObject
     End_Function
 
     Function AIToolArguments String sTool Returns String
-        If (sTool = CS_BuilderAIToolGemini or sTool = CS_BuilderAIToolCopilot) Begin
+        If (sTool = CS_BuilderAIToolGemini or sTool = CS_BuilderAIToolAntigravity or sTool = CS_BuilderAIToolCopilot) Begin
             Function_Return ('-i "' + CS_BuilderPromptMark + '"')
         End
         If (sTool = CS_BuilderAIToolCodex) Begin
@@ -6487,10 +6492,11 @@ Class cTestBuilder is a cObject
     End_Function
 
     // An AI tool's program file, sProgram + .exe, .cmd or .bat (npm installs a .cmd), found on the PATH, where npm puts
-    // it (%APPDATA%\npm) or where Claude Code's installer does (%USERPROFILE%\.local\bin); "" when this computer does
+    // it (%APPDATA%\npm), where Claude Code's installer does (%USERPROFILE%\.local\bin) or Antigravity's
+    // (%LOCALAPPDATA%\agy\bin); "" when this computer does
     // not have it.
     Function AIToolFile String sProgram Returns String
-        String sPath sProfile sAppData sFolder
+        String sPath sProfile sAppData sLocal sFolder
         String[] asFolders asExtensions
         Integer iItem iExtension
 
@@ -6506,6 +6512,11 @@ Class cTestBuilder is a cObject
         Get_Environment "USERPROFILE" to sProfile
         If (Trim(sProfile) <> "") Begin
             Move (vFolderFormat(Trim(sProfile)) + ".local\bin") to asFolders[SizeOfArray(asFolders)]
+        End
+        // where Antigravity's installer puts agy
+        Get_Environment "LOCALAPPDATA" to sLocal
+        If (Trim(sLocal) <> "") Begin
+            Move (vFolderFormat(Trim(sLocal)) + "agy\bin") to asFolders[SizeOfArray(asFolders)]
         End
         Move ".exe" to asExtensions[0]
         Move ".cmd" to asExtensions[1]

@@ -19,6 +19,7 @@ It works with these command-line AI coding tools:
 | Claude Code | `claude` | `claude "<instruction>"` |
 | Codex CLI (OpenAI) | `codex` | `codex -c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request "<instruction>"` |
 | Gemini CLI (Google) | `gemini` | `gemini -i "<instruction>"` |
+| Antigravity CLI (Google) | `agy` | `agy -i "<instruction>"` |
 | Copilot CLI (GitHub) | `copilot` | `copilot -i "<instruction>"` |
 | Other... | any | the command line you type, with `{prompt}` where the instruction goes |
 
