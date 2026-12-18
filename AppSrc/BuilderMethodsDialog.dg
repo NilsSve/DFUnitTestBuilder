@@ -26,10 +26,14 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
     Property Handle phoBuilder 0
     Property Integer piTop 0
 
-    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests, CB_ListHardToTest or CB_ListNotTested
+    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests, CB_ListHardToTest, CB_ListNotTested or
+    // CB_ListDeleted
     Function ListWanted Returns Integer
         String sValue
         Get Value of oList_cf to sValue
+        If (Left(sValue, 4) = "Dele") Begin
+            Function_Return CB_ListDeleted
+        End
         If (Left(sValue, 4) = "Need") Begin
             Function_Return CB_ListMoreTests
         End
@@ -71,23 +75,28 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
         Set Label_Justification_Mode to JMode_Right
         Set Label_Col_Offset to 2
         Set Entry_State to False
-        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods no unit test can run, as NotUnitTested.txt in the tests' folder says, each with why - they are on no other list. Click a column header to sort by it."
+        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods no unit test can run, as NotUnitTested.txt in the tests' folder says, each with why - they are on no other list. 'Deleted stubs': methods with no test whose test stub was deleted, as not worth a test - shown only when there are any. Click a column header to sort by it."
 
         // The choices, with how many methods each list holds - from the analysis shown, once there is one
         Procedure Combo_Fill_List
             tBuilderResult Analysis
             If (phoBuilder(oBuilderMethodsDialog) = 0) Begin
-                Send Combo_Add_Item "Test first - worth a test, and no test calls them"
-                Send Combo_Add_Item "Need more tests - many branches, few tests"
-                Send Combo_Add_Item "Hard to test - in views, dialogs and programs"
-                Send Combo_Add_Item ("Not unit tested - as " + CS_BuilderNotTestedRecord + " says, with why")
+                Send Combo_Add_Item "Test first: methods that need a test and have none"
+                Send Combo_Add_Item "Need more tests: methods with more branches than tests"
+                Send Combo_Add_Item "Hard to test: methods in views, dialogs and programs"
+                Send Combo_Add_Item ("Not unit tested: methods that " + CS_BuilderNotTestedRecord + " lists, with why")
                 Procedure_Return
             End
             Get pResult of oBuilderMethodsDialog to Analysis
-            Send Combo_Add_Item ("Test first - " + String(SizeOfArray(Analysis.aRisk)) + " worth a test, and no test calls them")
-            Send Combo_Add_Item ("Need more tests - " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests")
-            Send Combo_Add_Item ("Hard to test - " + String(Analysis.iUI) + " in views, dialogs and programs")
-            Send Combo_Add_Item ("Not unit tested - " + String(SizeOfArray(Analysis.aNotTested)) + " as " + CS_BuilderNotTestedRecord + " says, with why")
+            // the methods whose test stub was deleted are not in Test first: a list of their own, when there are any
+            // whole phrases with "methods" in them (2026-12-18: "54 worth a test, and no test calls them" read badly)
+            Send Combo_Add_Item ("Test first: " + String(SizeOfArray(Analysis.aRisk) - Analysis.iDeleted) + " methods that need a test and have none")
+            If (Analysis.iDeleted > 0) Begin
+                Send Combo_Add_Item ("Deleted stubs: " + String(Analysis.iDeleted) + " methods whose test stub was deleted")
+            End
+            Send Combo_Add_Item ("Need more tests: " + String(SizeOfArray(Analysis.aMore)) + " methods with more branches than tests")
+            Send Combo_Add_Item ("Hard to test: " + String(Analysis.iUI) + " methods in views, dialogs and programs")
+            Send Combo_Add_Item ("Not unit tested: " + String(SizeOfArray(Analysis.aNotTested)) + " methods that " + CS_BuilderNotTestedRecord + " lists, with why")
         End_Procedure
 
         Procedure End_Construct_Object

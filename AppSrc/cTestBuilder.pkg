@@ -196,6 +196,7 @@ Struct tBuilderResult
     Integer           iLogicCalled     // ...that a test calls
     Integer           iDeleted         // methods worth a test that no test calls whose test stub was deleted, as not worth
                                        // a test (DeletedStubNames): counted as not needing a test - in iLogic, in aRisk
+    String[]          asDeleted        // ...their names, as aRisk has them: off Test first, on a list of their own
     Integer           iUI              // methods in views, dialogs and programs, and of window classes (ApplyWindowClasses)
     Integer           iUICalled        // ...that a test calls
     Integer           iTrivial         // methods not worth a test on their own
@@ -215,6 +216,7 @@ Define CB_ListTestFirst  for 0     // worth a test, and no test calls them: risk
 Define CB_ListMoreTests  for 1     // a test calls them, but they decide more than their tests try
 Define CB_ListHardToTest for 2     // in views, dialogs and programs, or of a window class
 Define CB_ListNotTested  for 3     // no unit test can run them, as NotUnitTested.txt says, with why
+Define CB_ListDeleted    for 4     // no test calls them, and their test stub was deleted (Analysis.asDeleted)
 
 // One row of a list in the window (ListRows)
 Struct tBuilderListRow
@@ -1598,8 +1600,8 @@ Class cTestBuilder is a cObject
         // (2026-12-18: "64% tested" beside "nothing more for the builder to do" made no sense)
         Move WS to Analysis.WS
         Get StubFolder WS.sHome to sMoreRecord
-        Get DeletedStubNames Analysis sMoreRecord to asMoreDone
-        Move (SizeOfArray(asMoreDone)) to Analysis.iDeleted
+        Get DeletedStubNames Analysis sMoreRecord to Analysis.asDeleted
+        Move (SizeOfArray(Analysis.asDeleted)) to Analysis.iDeleted
         Function_Return Analysis
     End_Function
 
@@ -1869,21 +1871,42 @@ Class cTestBuilder is a cObject
     // grid (2026-12-12 - the report box showed them before). iTop methods get a stub. Pure.
     Function ListCountLines tBuilderResult Analysis Integer iTop Returns String[]
         String[] asOut
+        String sLine
         Integer iUntested iItem iNotLogic
         Get TopCount Analysis iTop to iTop
-        Move (Analysis.iLogic - Analysis.iLogicCalled) to iUntested
+        // the methods whose test stub was deleted are on a list of their own (2026-12-18: Test first said 54 while the
+        // Next line said there was nothing more to do)
+        Move (Analysis.iLogic - Analysis.iDeleted - Analysis.iLogicCalled) to iUntested
         Move 0 to iNotLogic
         For iItem from 0 to (SizeOfArray(Analysis.aNotTested) - 1)
             If (Analysis.aNotTested[iItem].eGroup = CG_Logic) Begin
                 Increment iNotLogic
             End
         Loop
-        Move ("Test first:       " + String(iUntested) + " worth a test, and no test calls them" + If((iTop > 0), (" - the " + String(iTop) + " riskiest get a stub"), "") + ;
-            If((iNotLogic > 0), (" (and " + String(iNotLogic) + " no unit test can run - " + CS_BuilderNotTestedRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
-        Move ("Need more tests:  " + String(SizeOfArray(Analysis.aMore)) + " with many branches, few tests - more If, Case and loop branches than tests that call them by name" + ;
-            If((Analysis.iMoreDone > 0), (" (and " + String(Analysis.iMoreDone) + " more that an Add more tests round has had - " + CS_BuilderMoreRecord + ")"), "")) to asOut[SizeOfArray(asOut)]
-        Move ("Hard to test:     " + String(Analysis.iUI) + " in views, dialogs, programs and window classes, " + String(Analysis.iUICalled) + " of them called by a test") to asOut[SizeOfArray(asOut)]
-        Move ("In no list:       " + String(Analysis.iTrivial) + " with no decision and at most two lines, that only show, that return at once, or constructors with no decision. Files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files skipped: " + String(Analysis.iTestFiles) + If((Analysis.iGenerated > 0), (", generated files skipped: " + String(Analysis.iGenerated)), "") + If((Analysis.iIgnored > 0), (", files git ignores skipped: " + String(Analysis.iIgnored)), "")) to asOut[SizeOfArray(asOut)]
+        // each list's count in whole sentences, each with "methods" in it (2026-12-18: "54 worth a test, and no test
+        // calls them" and "with many branches, few tests" were fragments joined by dashes)
+        Move (If((iUntested = 1), "1 method needs a test, and no test calls it.", (String(iUntested) + " methods need a test, and no test calls them."))) to sLine
+        If (iTop > 0 and iUntested > 0) Begin
+            Move (If((iTop > iUntested), iUntested, iTop)) to iItem
+            Move (sLine + If((iItem = 1), " The riskiest one gets a test stub.", (" The " + String(iItem) + " riskiest of them get a test stub."))) to sLine
+        End
+        If (iNotLogic > 0) Begin
+            Move (sLine + " " + CS_BuilderNotTestedRecord + " lists " + String(iNotLogic) + If((iNotLogic = 1), " more method that no unit test can run.", " more methods that no unit test can run.")) to sLine
+        End
+        Move ("Test first:       " + sLine) to asOut[SizeOfArray(asOut)]
+        If (Analysis.iDeleted > 0) Begin
+            Move ("Deleted stubs:    " + String(Analysis.iDeleted) + If((Analysis.iDeleted = 1), " method has no test, because its test stub was deleted", " methods have no test, because their test stubs were deleted") + ;
+                " as not worth a test. Take a method's name out of " + CS_BuilderStubsRecord + " to have a stub written for it again.") to asOut[SizeOfArray(asOut)]
+        End
+        Move (String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) = 1), " method has", " methods have") + " more If, Case and loop branches than tests that call them by name.") to sLine
+        If (Analysis.iMoreDone > 0) Begin
+            Move (sLine + " " + String(Analysis.iMoreDone) + If((Analysis.iMoreDone = 1), " more has", " more have") + " had their rounds of 3. Add more tests (" + CS_BuilderMoreRecord + ").") to sLine
+        End
+        Move ("Need more tests:  " + sLine) to asOut[SizeOfArray(asOut)]
+        Move ("Hard to test:     " + String(Analysis.iUI) + If((Analysis.iUI = 1), " method is", " methods are") + " in views, dialogs, programs and window classes. A test calls " + String(Analysis.iUICalled) + " of them.") to asOut[SizeOfArray(asOut)]
+        Move ("In no list:       " + String(Analysis.iTrivial) + If((Analysis.iTrivial = 1), " method has", " methods have") + " no decision and at most two lines, only show something, return at once, or are constructors with no decision.") to sLine
+        Move (sLine + " Files read: " + String(SizeOfArray(Analysis.asFiles)) + ". Test files skipped: " + String(Analysis.iTestFiles) + "." + ;
+            If((Analysis.iGenerated > 0), (" Generated files skipped: " + String(Analysis.iGenerated) + "."), "") + If((Analysis.iIgnored > 0), (" Files git ignores, skipped: " + String(Analysis.iIgnored) + "."), "")) to asOut[SizeOfArray(asOut)]
         Function_Return asOut
     End_Function
 
@@ -1959,7 +1982,7 @@ Class cTestBuilder is a cObject
     // The rows of one of the window's lists, eList (CB_List...): the methods worth a test that no test calls,
     // riskiest first - the iTop riskiest noted as getting a stub; the tested methods that decide more than their
     // tests try, most untried first; the methods in views, dialogs, programs and window classes, file by file; or those no unit test
-    // can run, each with why. Pure.
+    // can run, each with why; or those whose test stub was deleted (Analysis.asDeleted), off Test first. Pure.
     Function ListRows tBuilderResult Analysis Integer eList Integer iTop Returns tBuilderListRow[]
         tBuilderListRow[] aRows
         String sNote
@@ -1969,7 +1992,7 @@ Class cTestBuilder is a cObject
         If (eList = CB_ListMoreTests) Begin
             For iItem from 0 to (SizeOfArray(Analysis.aMore) - 1)
                 If (Analysis.aMore[iItem].iTests = 0) Begin
-                    Move "no test names it - the tests reach it through other methods" to sNote
+                    Move "No test calls it by name. The tests reach it through other methods." to sNote
                 End
                 Else Begin
                     Move (String(Analysis.aMore[iItem].iTests) + If((Analysis.aMore[iItem].iTests = 1), " test calls it", " tests call it")) to sNote
@@ -1991,10 +2014,20 @@ Class cTestBuilder is a cObject
                 End
             Loop
         End
-        Else Begin
+        Else If (eList = CB_ListDeleted) Begin
             For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
-                Move (If((iItem < iTop), "gets a stub", "")) to sNote
-                Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
+                If (SearchArray(Analysis.aRisk[iItem].sName, Analysis.asDeleted) >= 0) Begin
+                    Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), ("Its test stub was deleted. Take its name out of " + CS_BuilderStubsRecord + " to have one written."))) to aRows[SizeOfArray(aRows)]
+                End
+            Loop
+        End
+        Else Begin
+            // a method whose test stub was deleted is on its own list, not here
+            For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+                If (SearchArray(Analysis.aRisk[iItem].sName, Analysis.asDeleted) = -1) Begin
+                    Move (If((iItem < iTop), "gets a stub", "")) to sNote
+                    Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), sNote)) to aRows[SizeOfArray(aRows)]
+                End
             Loop
         End
         Function_Return aRows

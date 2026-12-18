@@ -258,7 +258,7 @@
                 Send AssertSAreEqual "it opens a dialog" aRows[0].sNote "the reason in the Note column"
             End
             Get ListCountLines of oBuilder Analysis 20 to asReport
-            Send Assert (asReport[0] contains "(and 1 no unit test can run - NotUnitTested.txt)") "counted on the Test first line"
+            Send Assert (asReport[0] contains "NotUnitTested.txt lists 1 more method that no unit test can run.") "counted on the Test first line"
 
             // as Codex wrote it (2026-12-17): a heading sentence, then "Name - why"; ":" does too
             Move (ResizeArray(asLines, 0)) to asLines
@@ -1149,8 +1149,8 @@
             Send Assert (sAll contains "No coverage file yet") "no coverage file in the sample"
             Send AssertFalse (sAll contains "Test first:") "the lists' counts are in Show methods, not the report"
             Move (StrJoinFromArray(ListCountLines(oBuilder, Analysis, 1), Character(10))) to sAll
-            Send Assert (sAll contains "Test first:       2 worth a test") "how many the first list holds"
-            Send Assert (sAll contains "the 1 riskiest get a stub") "as many as Stubs for says"
+            Send Assert (sAll contains "Test first:       2 methods need a test") "how many the first list holds"
+            Send Assert (sAll contains "The riskiest one gets a test stub.") "as many as Stubs for says"
             Send Assert (SizeOfArray(asLines) < 15) "short: the lists are in the grid"
 
             Get ListRows of oBuilder Analysis CB_ListTestFirst 1 to aRows
@@ -1310,6 +1310,7 @@
         {Published = True}
         Procedure TestBuilder_DeletedStubNames
             tBuilderResult Analysis
+            tBuilderListRow[] aRows
             String[] asLines asDeleted
             String sRoot sKeptBefore
             Boolean bOk
@@ -1357,6 +1358,22 @@
             Move 99 to Analysis.iLogicCalled
             Move 10 to Analysis.iDeleted
             Send Assert (TestedLine(oBuilder, Analysis) contains "Of the 143 methods that need testing, 99 have at least one test (69%). The other 44 have no test yet.") "the rest"
+
+            // Show methods: a method whose stub was deleted is off Test first, on the Deleted stubs list
+            Move "Total" to Analysis.asDeleted[0]
+            Move 1 to Analysis.iDeleted
+            Get ListRows of oBuilder Analysis CB_ListTestFirst 20 to aRows
+            Send AssertIAreEqual 2 (SizeOfArray(aRows)) "Recalc and Open"
+            If (SizeOfArray(aRows) = 2) Begin
+                Send AssertIAreEqual 1 aRows[0].iRank "numbered without the one left out"
+            End
+            Get ListRows of oBuilder Analysis CB_ListDeleted 20 to aRows
+            Send AssertIAreEqual 1 (SizeOfArray(aRows)) "Total"
+            Move 153 to Analysis.iLogic
+            Move 99 to Analysis.iLogicCalled
+            Get ListCountLines of oBuilder Analysis 20 to asLines
+            Send Assert (Left(asLines[0], 21) = "Test first:       53 ") "153 - 1 deleted - 99 tested"
+            Send Assert (Left(asLines[1], 18) = "Deleted stubs:    ") "a line of its own"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
