@@ -1341,9 +1341,22 @@
             Send AssertIAreEqual 0 (SizeOfArray(DeletedStubNames(oBuilder, Analysis, (sRoot + "Stubs\")))) "no kept tests: no record"
             Set psKeptTestsFolder of oBuilder to sKeptBefore
 
-            Send AssertSAreEqual "None of the 54 methods without a test gets a new stub. Each of them had a test stub before, and the stub was deleted. To have a stub written again for a method, take its line out of StubsWritten.txt." (DeletedStubsText(oBuilder, 54, 54, "StubsWritten.txt"))
-            Send AssertSAreEqual "3 of the 54 methods without a test get no new stub. Each of them had a test stub before, and the stub was deleted. To have a stub written again for a method, take its line out of StubsWritten.txt." (DeletedStubsText(oBuilder, 3, 54, "StubsWritten.txt"))
-            Send AssertSAreEqual "" (DeletedStubsText(oBuilder, 0, 54, "StubsWritten.txt")) "none deleted: nothing to say"
+            Send AssertSAreEqual "54 more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To have one written, take the method's name out of StubsWritten.txt." (DeletedStubsText(oBuilder, 54, "StubsWritten.txt"))
+            Send AssertSAreEqual "1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To have one written, take the method's name out of StubsWritten.txt." (DeletedStubsText(oBuilder, 1, "StubsWritten.txt"))
+            Send AssertSAreEqual "" (DeletedStubsText(oBuilder, 0, "StubsWritten.txt")) "none deleted: nothing to say"
+
+            // the 54 do not count as needing a test: 99 of 153, 54 deleted, is every method that needs testing
+            Move 153 to Analysis.iLogic
+            Move 99 to Analysis.iLogicCalled
+            Move 54 to Analysis.iDeleted
+            Move (CurrentDateTime()) to Analysis.aCoverageFiles[0].dtLastWriteDateTime
+            Send Assert (Left(TestedLine(oBuilder, Analysis), 58) = "All 99 methods that need testing have at least one test. T") "no percentage that says work is left"
+            Move 153 to Analysis.iDeleted
+            Move 0 to Analysis.iLogicCalled
+            Send Assert (Left(TestedLine(oBuilder, Analysis), 51) = "No method needs testing now. This counts methods, n") "none left"
+            Move 99 to Analysis.iLogicCalled
+            Move 10 to Analysis.iDeleted
+            Send Assert (TestedLine(oBuilder, Analysis) contains "Of the 143 methods that need testing, 99 have at least one test (69%). The other 44 have no test yet.") "the rest"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
@@ -1358,7 +1371,7 @@
             Move (CurrentDateTime()) to dtWritten
             Move (DateSetDay(DateSetMonth(DateSetYear(dtWritten, 2026), 12), 17)) to Analysis.aCoverageFiles[0].dtLastWriteDateTime
             Get TestedLine of oBuilder Analysis to sLine
-            Send AssertSAreEqual "Of the 76 methods that need testing, 76 have at least one test (100%). This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written 2026-12-17." sLine
+            Send AssertSAreEqual "All 76 methods that need testing have at least one test. This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written 2026-12-17." sLine
             Move 153 to Analysis.iLogic
             Move 99 to Analysis.iLogicCalled
             Get TestedLine of oBuilder Analysis to sLine

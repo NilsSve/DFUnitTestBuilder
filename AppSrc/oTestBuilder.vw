@@ -1571,7 +1571,6 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
-        String[] asDeleted
         String sDone sMoreDone sMore
         Integer iPending iFailed
 
@@ -1666,17 +1665,17 @@ Object oTestBuilder is a cRDCView
         End
         // the methods without a test whose stub was deleted: no step writes them a stub again, so "has a test or a stub"
         // was not true of them (2026-12-18)
+        // Analysis.iDeleted of them do not need one: their test stub was deleted (2026-12-18)
+        If (Analysis.iDeleted > 0 and Analysis.iDeleted = SizeOfArray(Analysis.aRisk)) Begin
+            Function_Return (sDone + " Every method that needs testing has a test, so there is nothing more for the builder to do. " + ;
+                DeletedStubsText(oBuilder, Analysis.iDeleted, CS_BuilderStubsRecord) + sMoreDone)
+        End
+        If (Analysis.iDeleted > 0) Begin
+            Function_Return (sDone + " Every method that needs testing has a test or a test stub. " + ;
+                DeletedStubsText(oBuilder, Analysis.iDeleted, CS_BuilderStubsRecord) + sMoreDone)
+        End
         If (SizeOfArray(Analysis.aRisk) > 0) Begin
-            Move (DeletedStubNames(oBuilder, Analysis, StubFolder(oBuilder, Analysis.WS.sHome))) to asDeleted
-            If (SizeOfArray(asDeleted) = SizeOfArray(Analysis.aRisk)) Begin
-                Function_Return (sDone + " There is nothing more for the builder to do now. " + ;
-                    DeletedStubsText(oBuilder, SizeOfArray(asDeleted), SizeOfArray(Analysis.aRisk), CS_BuilderStubsRecord) + sMoreDone)
-            End
-            If (SizeOfArray(asDeleted) > 0) Begin
-                Function_Return (sDone + " " + DeletedStubsText(oBuilder, SizeOfArray(asDeleted), SizeOfArray(Analysis.aRisk), CS_BuilderStubsRecord) + ;
-                    " Every other method that needs testing has a test or a stub." + sMoreDone)
-            End
-            Function_Return (sDone + " Every method that needs testing has a test or a stub." + sMoreDone)
+            Function_Return (sDone + " Every method that needs testing has a test or a test stub." + sMoreDone)
         End
         Function_Return (sDone + " Every method that needs testing has a test." + sMoreDone)
     End_Function

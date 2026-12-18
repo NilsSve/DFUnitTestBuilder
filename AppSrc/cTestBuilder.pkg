@@ -194,6 +194,8 @@ Struct tBuilderResult
     Integer           iIgnored         // files git ignores skipped: not part of the code - TestBench output, scratch (GitIgnoredFiles)
     Integer           iLogic           // methods worth a test
     Integer           iLogicCalled     // ...that a test calls
+    Integer           iDeleted         // methods worth a test that no test calls whose test stub was deleted, as not worth
+                                       // a test (DeletedStubNames): counted as not needing a test - in iLogic, in aRisk
     Integer           iUI              // methods in views, dialogs and programs, and of window classes (ApplyWindowClasses)
     Integer           iUICalled        // ...that a test calls
     Integer           iTrivial         // methods not worth a test on their own
@@ -1592,6 +1594,12 @@ Class cTestBuilder is a cObject
         If (Analysis.sOldFolder <> "") Begin
             Get OldFolderWhyKept WS Analysis.sOldFolder (TestProcedureNames(Self, Analysis.asFiles)) to Analysis.sOldFolderKept
         End
+        // the methods whose stub was deleted: no step writes them a stub again, so they do not count as needing a test
+        // (2026-12-18: "64% tested" beside "nothing more for the builder to do" made no sense)
+        Move WS to Analysis.WS
+        Get StubFolder WS.sHome to sMoreRecord
+        Get DeletedStubNames Analysis sMoreRecord to asMoreDone
+        Move (SizeOfArray(asMoreDone)) to Analysis.iDeleted
         Function_Return Analysis
     End_Function
 
@@ -1624,7 +1632,7 @@ Class cTestBuilder is a cObject
     // sentences: "Methods with a test: 99 of the 153 worth a test (64%) - 54 have none yet" was no easier to read.
     Function TestedLine tBuilderResult Analysis Returns String
         DateTime dtWritten
-        Integer iNone
+        Integer iNone iNeed
         String sNone
         If (Analysis.iLogic = 0) Begin
             Function_Return ""
@@ -1633,12 +1641,20 @@ Class cTestBuilder is a cObject
             Function_Return ("No coverage file yet, so no method counts as tested: " + String(Analysis.iLogic) + " methods worth a test.")
         End
         Move Analysis.aCoverageFiles[0].dtLastWriteDateTime to dtWritten
-        Move (Analysis.iLogic - Analysis.iLogicCalled) to iNone
-        Move (If((iNone = 0), "", (" The other " + String(iNone) + " have no test yet."))) to sNone
-        If (iNone = 1) Begin
-            Move " The other one has no test yet." to sNone
+        // the methods whose test stub was deleted do not need a test: not in the count (Analysis.iDeleted)
+        Move (Analysis.iLogic - Analysis.iDeleted) to iNeed
+        Move (iNeed - Analysis.iLogicCalled) to iNone
+        If (iNeed <= 0) Begin
+            Move "No method needs testing now." to sNone
         End
-        Function_Return ("Of the " + String(Analysis.iLogic) + " methods that need testing, " + String(Analysis.iLogicCalled) + If((Analysis.iLogicCalled = 1), " has", " have") + " at least one test (" + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "%)." + sNone + " This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ".")
+        Else If (iNone <= 0) Begin
+            Move (If((iNeed = 1), "The one method that needs testing has at least one test.", ("All " + String(iNeed) + " methods that need testing have at least one test."))) to sNone
+        End
+        Else Begin
+            Move ("Of the " + String(iNeed) + " methods that need testing, " + String(Analysis.iLogicCalled) + If((Analysis.iLogicCalled = 1), " has", " have") + ;
+                " at least one test (" + String((Analysis.iLogicCalled * 100) / iNeed) + "%)." + If((iNone = 1), " The other one has no test yet.", (" The other " + String(iNone) + " have no test yet."))) to sNone
+        End
+        Function_Return (sNone + " This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ".")
     End_Function
 
     // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
@@ -1804,7 +1820,13 @@ Class cTestBuilder is a cObject
             Move "  The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[SizeOfArray(asOut)]
         End
         Else Begin
-            Move ("  Of the " + String(Analysis.iLogic) + " methods that need testing, " + String(Analysis.iLogicCalled) + If((Analysis.iLogicCalled = 1), " has", " have") + " at least one test (" + String((Analysis.iLogicCalled * 100) / Analysis.iLogic) + "%).") to asOut[SizeOfArray(asOut)]
+            If ((Analysis.iLogic - Analysis.iDeleted) > 0) Begin
+                Move ("  Of the " + String(Analysis.iLogic - Analysis.iDeleted) + " methods that need testing, " + String(Analysis.iLogicCalled) + If((Analysis.iLogicCalled = 1), " has", " have") + " at least one test (" + String((Analysis.iLogicCalled * 100) / (Analysis.iLogic - Analysis.iDeleted)) + "%).") to asOut[SizeOfArray(asOut)]
+            End
+            If (Analysis.iDeleted > 0) Begin
+                Get DeletedStubsText Analysis.iDeleted CS_BuilderStubsRecord to sShown
+                Move ("  " + sShown) to asOut[SizeOfArray(asOut)]
+            End
             If (iTop = 0) Begin
                 Move "  Every method worth a test is called by a test." to asOut[SizeOfArray(asOut)]
             End
@@ -1812,7 +1834,7 @@ Class cTestBuilder is a cObject
                 Move ("  Start with the " + String(iTop) + " methods just above.") to asOut[SizeOfArray(asOut)]
             End
         End
-        Move ("  Worth a test, not called by a test: " + String(Analysis.iLogic - Analysis.iLogicCalled) + If(((Analysis.iLogic - Analysis.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
+        Move ("  Worth a test, not called by a test: " + String(Analysis.iLogic - Analysis.iDeleted - Analysis.iLogicCalled) + If(((Analysis.iLogic - Analysis.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
         If (SizeOfArray(Analysis.aMore) > 0) Begin
             Move ("  Need more tests - many branches, few tests: " + String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) > CI_BuilderMoreTop), (" - the " + String(CI_BuilderMoreTop) + " with the most branches per test listed above"), "")) to asOut[SizeOfArray(asOut)]
         End
@@ -1869,8 +1891,8 @@ Class cTestBuilder is a cObject
     // methods are - the lists and their counts are in 'Show methods...' (ListRows, ListCountLines), and every line of
     // them is in the report file. iTop methods get a stub. Pure.
     Function OverviewLines tBuilderResult Analysis Integer iTop Returns String[]
-        String[] asOut asDeleted
-        String sStubFolder sRecord
+        String[] asOut
+        String sRecord
 
         Get TopCount Analysis iTop to iTop
         Move ("Test coverage of " + Analysis.WS.sName + "   (" + Analysis.WS.sSwsFile + ")") to asOut[0]
@@ -1884,12 +1906,10 @@ Class cTestBuilder is a cObject
         Else Begin
             Move (TestedLine(Self, Analysis)) to asOut[1]
             // the methods without a test that no step can help with: their stub was deleted
-            Get StubFolder Analysis.WS.sHome to sStubFolder
-            Get DeletedStubNames Analysis sStubFolder to asDeleted
-            If (SizeOfArray(asDeleted) > 0) Begin
+            If (Analysis.iDeleted > 0) Begin
                 Get StubsRecordFile Analysis.WS to sRecord
                 Get ShownPath of (phoCoverage(Self)) sRecord Analysis.WS.sHome to sRecord
-                Get DeletedStubsText (SizeOfArray(asDeleted)) (SizeOfArray(Analysis.aRisk)) sRecord to sRecord
+                Get DeletedStubsText Analysis.iDeleted sRecord to sRecord
                 Move sRecord to asOut[SizeOfArray(asOut)]
             End
         End
@@ -2601,22 +2621,17 @@ Class cTestBuilder is a cObject
         Function_Return asOut
     End_Function
 
-    // What to say of the methods whose stub was deleted (DeletedStubNames: iDeleted of them, of the iNone methods
-    // without a test), in whole sentences, naming the record sRecordShown. "" when there are none.
-    Function DeletedStubsText Integer iDeleted Integer iNone String sRecordShown Returns String
-        String sText
+    // What to say of the iDeleted methods whose test stub was deleted (DeletedStubNames), in whole sentences, naming
+    // the record sRecordShown. "" when there are none. 2026-12-18: "None of the 54 methods without a test gets a new
+    // stub" was not understood - it says what the builder will not do, not why those methods have no test.
+    Function DeletedStubsText Integer iDeleted String sRecordShown Returns String
         If (iDeleted <= 0) Begin
             Function_Return ""
         End
-        If (iDeleted = iNone) Begin
-            Move (If((iNone = 1), "The method without a test gets no new stub. It had a test stub before, and the stub was deleted.", ;
-                ("None of the " + String(iNone) + " methods without a test gets a new stub. Each of them had a test stub before, and the stub was deleted."))) to sText
+        If (iDeleted = 1) Begin
+            Function_Return ("1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To have one written, take the method's name out of " + sRecordShown + ".")
         End
-        Else Begin
-            Move (String(iDeleted) + " of the " + String(iNone) + " methods without a test " + If((iDeleted = 1), "gets no new stub. It had a test stub before, and the stub was deleted.", ;
-                "get no new stub. Each of them had a test stub before, and the stub was deleted.")) to sText
-        End
-        Function_Return (sText + " To have a stub written again for a method, take its line out of " + sRecordShown + ".")
+        Function_Return (String(iDeleted) + " more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To have one written, take the method's name out of " + sRecordShown + ".")
     End_Function
 
     // The list of the methods no unit test can run (CS_BuilderNotTestedRecord): a line each, the name, then "//" and
