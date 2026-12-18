@@ -4196,8 +4196,8 @@ Class cTestBuilder is a cObject
         Function_Return asUses
     End_Function
 
-    // The test program, UnitTests.src: DFUnit, recording the methods the tests call (--coverage), the files under
-    // test (asUses), and the root fixture. sName is the workspace's name, sWritten the date. Pure.
+    // The test program, UnitTests.src: DataFlex's classes (DFAllEnt.pkg), DFUnit, recording the methods the tests
+    // call (--coverage), the files under test (asUses), and the root fixture. sName is the workspace's name, sWritten the date. Pure.
     Function TestProgramLines String sName String[] asUses String sWritten Returns String[]
         String[] asOut
         Integer iItem
@@ -4214,6 +4214,12 @@ Class cTestBuilder is a cObject
         Move "//" to asOut[SizeOfArray(asOut)]
         Move ("// A new test file: put it in this folder, and add a Use line for it to " + CS_BuilderTestRoot + ". A new file under test:") to asOut[SizeOfArray(asOut)]
         Move "// add a Use line for it below." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        // 2026-12-18: code under test that relies on the program's Use DFAllEnt.pkg - a Set Changed_Value, a
+        // tooltip controller property - did not compile: "4306 Forward reference not resolved"
+        Move "// DataFlex's classes, as the workspace's programs Use them: code under test can rely on them without a" to asOut[SizeOfArray(asOut)]
+        Move "// Use line of its own" to asOut[SizeOfArray(asOut)]
+        Move "Use DFAllEnt.pkg" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
         Move "// The tests record which methods they call (--coverage)" to asOut[SizeOfArray(asOut)]
         Move "Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]

@@ -460,6 +460,8 @@
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains (Character(10) + "Define DFUNIT_ENABLE_COVERAGE for 1" + Character(10) + "Use DFUnit.pkg")) "DFUnit, recording the calls"
             Send Assert (sAll contains (Character(10) + "Use cOrder.pkg" + Character(10) + "Use Customer.dd" + Character(10))) "the files under test, in order"
+            Send Assert (sAll contains (Character(10) + "Use DFAllEnt.pkg" + Character(10))) "DataFlex's classes, as the workspace's programs have them"
+            Send Assert (Pos("Use DFAllEnt.pkg", sAll) < Pos("Use cOrder.pkg", sAll)) "before the code under test"
             Send Assert (sAll contains '"Shop Unit Tests"') "the product name"
             Send Assert (Pos("Object oApplication", sAll) < Pos("Use cOrder.pkg", sAll)) "the application object first: a data dictionary opens its table as it is Used"
             Send Assert (sAll contains "    Use oUnit_Tests.pkg") "the root fixture"
