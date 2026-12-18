@@ -13,7 +13,7 @@
 // Otherwise each run replaces the last one's stubs; those go to the Recycle Bin.
 //
 // SetUpTestProgram gives a workspace without a DFUnit test program one, ready to build: UnitTests.src, its root
-// fixture and the stubs in a folder of their own (<workspace>\UnitTests\, never cleared), and the .sws changed to
+// fixture and the stubs in the builder's folder (<workspace>\DFUnitTests\), and the .sws changed to
 // name that folder and the program - the old .sws kept beside it as a backup. A workspace without DFUnit gets it
 // too, when asked: named in the .sws and installed at once by df-cli (InstallPackages).
 //
@@ -91,8 +91,9 @@ Define CS_BuilderClaudeFile for "CLAUDE.md"
 Define CS_BuilderAgentsMark for "<!-- Written by DFUnitTestBuilder"
 
 // The test program SetUpTestProgram writes, and the DFUnit library it adds to the workspace: the release this
-// program is built with.
-Define CS_BuilderTestFolder    for "UnitTests"
+// program is built with. The folder is the builder's own, DFUnitTests (StubFolder): until 2026-12-18 it was a
+// UnitTests folder of its own, beside DFUnitTests, which no other workspace has.
+Define CS_BuilderTestFolder    for "DFUnitTests"
 Define CS_BuilderTestProgram   for "UnitTests.src"
 Define CS_BuilderTestConfig    for "UnitTests.cfg"
 Define CS_BuilderTestManifest  for "UnitTests64.exe.manifest"
@@ -1656,7 +1657,7 @@ Class cTestBuilder is a cObject
         Function_Return aiLines
     End_Function
 
-    // What a step that adds the source folders sAdded ("UnitTests") to the workspace file says first, when the
+    // What a step that adds the source folders sAdded ("DFUnitTests") to the workspace file says first, when the
     // workspace's code takes its list of source folders as one folder (Analysis.aFolderListUses): the places, as
     // file:line from the home folder - CI_BuilderFolderListShown of them, the rest counted - and why they break.
     // None when there are none. Pure.
@@ -4132,8 +4133,9 @@ Class cTestBuilder is a cObject
 
     // ---- The test program --------------------------------------------------------------------------------------
 
-    // Where SetUpTestProgram writes the test program and its test files: <workspace home>\UnitTests\ - made once,
-    // never cleared. Pure.
+    // Where SetUpTestProgram writes the test program and its test files: <workspace home>\DFUnitTests\, the
+    // builder's own folder (StubFolder), where kept tests live too. A run clears only its Stubs folder and the
+    // report, never a test file there. Pure.
     Function TestFolder String sHome Returns String
         Function_Return (vFolderFormat(sHome) + CS_BuilderTestFolder + "\")
     End_Function
@@ -7284,11 +7286,36 @@ Class cTestBuilder is a cObject
         Function_Return iItem
     End_Function
 
+    // Whether the compiler's error lines asShown name a test file - a file in DFUnitTests, a "-Tests" file or the
+    // test program's .src - or name no file at all. False when every file they name is the workspace's own code:
+    // a test file cannot be fixed then, the code under test does not compile as it is (2026-12-18: a workspace
+    // copied without its libraries).
+    Function CompileErrorsInTestFiles String[] asShown Returns Boolean
+        String sLine sFile
+        Integer iItem iPos
+        Boolean bNamed
+
+        Move False to bNamed
+        For iItem from 0 to (SizeOfArray(asShown) - 1)
+            Move (Uppercase(asShown[iItem])) to sLine
+            Move (Pos(" OF FILE: ", sLine)) to iPos
+            If (iPos > 0) Begin
+                Move True to bNamed
+                Move (Trim(Right(sLine, (Length(sLine) - iPos - 9)))) to sFile
+                If (sFile contains "\DFUNITTESTS\" or sFile contains "-TESTS" or Right(sFile, 4) = ".SRC") Begin
+                    Function_Return True
+                End
+            End
+        Loop
+        Function_Return (bNamed = False)
+    End_Function
+
     // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
     // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
-    // compiler's error lines.
+    // compiler's error lines. Not compiled at all when the workspace file names libraries that are not there
+    // (MissingLibraries): the workspace's own code cannot compile without them.
     Function BuildTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns Boolean
-        String[] asShown
+        String[] asShown asMissing
         String sDfCli sTemp sComSpec sOutput sParams
         Integer iToolExit iItem
         Boolean bVoid
@@ -7301,6 +7328,12 @@ Class cTestBuilder is a cObject
         End
         If (sDfCli = "") Begin
             Move "DataFlex's df-cli.exe was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex Studio ('Open in Studio')." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get MissingLibraries Analysis.WS.sSwsFile to asMissing
+        If (SizeOfArray(asMissing) > 0) Begin
+            Set pasCompileErrors to asShown
+            Move ("The test program was not compiled, because the workspace file names libraries that are not there: " + StrJoinFromArray(asMissing, ", ") + ". The workspace's own code needs them. Put them back where the workspace file says, and then try again.") to asLog[SizeOfArray(asLog)]
             Function_Return False
         End
         Get_Environment "TEMP" to sTemp
@@ -7322,11 +7355,20 @@ Class cTestBuilder is a cObject
             Move ("The test program was not compiled: the compiler was still running after " + String(CI_BuilderBuildSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
         End
         Else Begin
-            Move "The test program did not compile. Fix the test file the error names - not the code under test:" to asLog[SizeOfArray(asLog)]
             Get ToolOutputShown sOutput to asShown
+            If (CompileErrorsInTestFiles(Self, asShown)) Begin
+                Move "The test program did not compile. Fix the test file the error names - not the code under test:" to asLog[SizeOfArray(asLog)]
+            End
+            Else Begin
+                Move "The test program did not compile, and the errors are in the workspace's own code, not in a test file. That code must compile as it is before its tests can run. Compile the workspace's program in the DataFlex Studio to see why it does not:" to asLog[SizeOfArray(asLog)]
+            End
             For iItem from 0 to (SizeOfArray(asShown) - 1)
                 Move asShown[iItem] to asLog[SizeOfArray(asLog)]
             Loop
+            // '3. Fix compile errors' fixes test files only
+            If (CompileErrorsInTestFiles(Self, asShown) = False) Begin
+                Move (ResizeArray(asShown, 0)) to asShown
+            End
             Set pasCompileErrors to asShown
         End
         Function_Return False
@@ -7462,8 +7504,8 @@ Class cTestBuilder is a cObject
     // fixture and the test stubs for the iTop riskiest methods; and the .sws names that folder and the program
     // (ChangeSws), the old .sws kept beside it. DFUnit: a workspace that has it (DFUnitState) keeps it as it is;
     // else bAddDFUnit names it in the .sws when it is not named, and installs it at once (InstallPackages); without
-    // bAddDFUnit the log says what to do. Only for a DataFlex 26 workspace without a test program and without that
-    // folder: else nothing is written, and the log says why - CI_BuilderSetUpHasProgram when it has a test program
+    // bAddDFUnit the log says what to do. Only for a workspace without a test program, whose TestFolder holds no
+    // UnitTests.src or root fixture yet: else nothing is written, and the log says why - CI_BuilderSetUpHasProgram when it has a test program
     // (EnsureDFUnit can still install DFUnit for it). asLog gets a line per step, in plain words. Returns
     // CI_BuilderSetUpDone, -Refused, -HasProgram, -Failed or -NotInstalled.
     Function SetUpTestProgram tBuilderResult Analysis Integer iTop Boolean bAddDFUnit String[] ByRef asLog Returns Integer
@@ -7497,10 +7539,11 @@ Class cTestBuilder is a cObject
             Move "Nothing was set up. Use '2. Write test stubs' instead, and add them to the tests by hand." to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpRefused
         End
+        // the builder's folder is there already after a report or Write test stubs: only a test program in it stops this
         Get TestFolder Analysis.WS.sHome to sFolder
-        If (vFilePathExists(Left(sFolder, (Length(sFolder) - 1)))) Begin
-            Move ("The folder " + sFolder + " is there already, and the test program would be written into it: nothing was set up.") to asLog[SizeOfArray(asLog)]
-            Move "Rename or remove that folder first." to asLog[SizeOfArray(asLog)]
+        If (vFilePathExists(sFolder + CS_BuilderTestProgram) or vFilePathExists(sFolder + CS_BuilderTestRoot)) Begin
+            Move ("The folder " + sFolder + " has a " + CS_BuilderTestProgram + " or " + CS_BuilderTestRoot + " already, and the test program would be written over it: nothing was set up.") to asLog[SizeOfArray(asLog)]
+            Move "Rename or remove that file first." to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpRefused
         End
 

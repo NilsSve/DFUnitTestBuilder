@@ -446,8 +446,8 @@
 
         {Published = True}
         Procedure TestBuilder_TestFolder
-            Send AssertSAreEqual "C:\WS\UnitTests\" (TestFolder(oBuilder, "C:\WS"))
-            Send AssertSAreEqual "C:\WS\UnitTests\" (TestFolder(oBuilder, "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\" (TestFolder(oBuilder, "C:\WS"))
+            Send AssertSAreEqual "C:\WS\DFUnitTests\" (TestFolder(oBuilder, "C:\WS\"))
         End_Procedure
 
         {Published = True}
@@ -882,6 +882,22 @@
 
         // The AI tools step 3 can start: each one's program and how it takes its first instruction; Other...'s
         // command line as typed; and the cmd.exe parameters with the instruction in place
+        // A compile whose errors are all in the workspace's own code is not a test file to fix
+        {Published = True}
+        Procedure TestBuilder_CompileErrorsInTestFiles
+            String[] asShown
+            Send Assert (CompileErrorsInTestFiles(oBuilder, asShown)) "no error lines: as before, the test files"
+            Move "ERROR: 4328 Undefined symbol ON LINE: 8 (66846) OF FILE: C:\Ws\AppSrc\CODETYPE.SL" to asShown[0]
+            Send Assert (CompileErrorsInTestFiles(oBuilder, asShown) = False) "an error in the workspace's own code only"
+            Move "ERROR: 4328 Undefined symbol ON LINE: 3 (12) OF FILE: C:\Ws\UnitTests\oCodeType-Tests.pkg" to asShown[1]
+            Send Assert (CompileErrorsInTestFiles(oBuilder, asShown)) "one error in a test file"
+            Move (ResizeArray(asShown, 1)) to asShown
+            Move "ERROR: 4328 Undefined symbol ON LINE: 3 (12) OF FILE: C:\Ws\DFUnitTests\Stubs\oPrice.pkg" to asShown[0]
+            Send Assert (CompileErrorsInTestFiles(oBuilder, asShown)) "an error in a stub in DFUnitTests"
+            Move "61 ERRORS HAVE BEEN FOUND." to asShown[0]
+            Send Assert (CompileErrorsInTestFiles(oBuilder, asShown)) "no file named: as before, the test files"
+        End_Procedure
+
         // Step 2 sets up a test program in a DataFlex 26 workspace only, a .sws in JSON: an INI one gets stubs only
         {Published = True}
         Procedure TestBuilder_CanSetUpTestProgram
@@ -1776,7 +1792,7 @@
             Send Assert (sOut contains '"DataFlex-dev/Web UI FlexTron#1.0.56"') "a slash is not escaped"
             Send Assert (sLow contains '"source":"https://github.com/nilssve/library-dfunit.git"') "the DFUnit library"
             Send Assert (sLow contains '"version":"0.1.5"') "its release: Skip and test groups"
-            Send Assert (sLow contains '"appsrc":["appsrc","unittests"]') "AppSrc kept, the test folder added"
+            Send Assert (sLow contains '"appsrc":["appsrc","dfunittests"]') "AppSrc kept, the test folder added"
             Send Assert (sLow contains '"programs":"programs"') "another path kept"
             Send Assert (sLow contains '"shop.src",{"name":"unittests.src","testproject":true}') "the test program, a test project"
             Send Assert (sLow contains '"description":"shop"') "another member kept"
@@ -1794,7 +1810,7 @@
             Get SwsWithTestProgram of oBuilder '{ "df": 26.0 }' True (&sError) to sOut
             Move (Lowercase(Replaces(" ", Replaces(Character(10), Replaces(Character(13), sOut, ""), ""), ""))) to sLow
             Send Assert (sLow contains "library-dfunit") "the DFUnit library"
-            Send Assert (sLow contains '"appsrc":["appsrc","unittests"]') "the source folders"
+            Send Assert (sLow contains '"appsrc":["appsrc","dfunittests"]') "the source folders"
             Send Assert (sLow contains '"name":"unittests.src"') "the test program"
 
             // not JSON: nothing, and why
@@ -1810,7 +1826,7 @@
             Get SwsWithTestProgram of oBuilder '{ "df": 26.0 }' False (&sError) to sOut
             Move (Lowercase(Replaces(" ", Replaces(Character(10), sOut, ""), ""))) to sLow
             Send AssertFalse (sLow contains '"dependencies"') "no dependencies made"
-            Send Assert (sLow contains '"appsrc":["appsrc","unittests"]') "the source folders still"
+            Send Assert (sLow contains '"appsrc":["appsrc","dfunittests"]') "the source folders still"
             Get SwsWithTestProgram of oBuilder '{ "df": 26.0, "dependencies": [ "Other/Lib#1.0" ] }' False (&sError) to sOut
             Move (Lowercase(Replaces(" ", Replaces(Character(10), sOut, ""), ""))) to sLow
             Send Assert (sLow contains '"dependencies":["other/lib#1.0"]') "kept as it was"
@@ -2893,31 +2909,34 @@
 
             Get ReadWorkspace of oBuilder sSws to WS
             Get Analyze of oBuilder WS to Analysis
+            // the builder's folder there already, with a report: set up all the same
+            Send _WriteFile (sRoot + "DFUnitTests\TestCoverageReport.txt") asLines
             Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpDone iResult (StrJoinFromArray(asLog, " | "))
-            Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests.src")) "the test program"
-            Send Assert (vFilePathExists(sRoot + "UnitTests\oUnit_Tests.pkg")) "the root fixture"
-            Send Assert (vFilePathExists(sRoot + "UnitTests\oOrder-Tests.pkg")) "the stubs"
-            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.cfg"), Character(10))) to sAll
+            Send Assert (vFilePathExists(sRoot + "DFUnitTests\UnitTests.src")) "the test program"
+            Send AssertFalse (vFilePathExists(sRoot + "UnitTests")) "no UnitTests folder: the builder's own folder only"
+            Send Assert (vFilePathExists(sRoot + "DFUnitTests\oUnit_Tests.pkg")) "the root fixture"
+            Send Assert (vFilePathExists(sRoot + "DFUnitTests\oOrder-Tests.pkg")) "the stubs"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "DFUnitTests\UnitTests.cfg"), Character(10))) to sAll
             Send Assert (sAll contains "64BitSuffix=64") "the project file: built as UnitTests64.exe"
             Send Assert (sAll contains "BuildManifestFile=0") "the manifest not written by the Studio: the fixed file is embedded"
-            Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests64.exe.manifest")) "the fixed manifest, for df-cli and the Studio alike"
-            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\oUnit_Tests.pkg"), Character(10))) to sAll
+            Send Assert (vFilePathExists(sRoot + "DFUnitTests\UnitTests64.exe.manifest")) "the fixed manifest, for df-cli and the Studio alike"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "DFUnitTests\oUnit_Tests.pkg"), Character(10))) to sAll
             Send Assert (sAll contains "    Use oOrder-Tests.pkg") "the stubs' Use line"
-            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "UnitTests\UnitTests.src"), Character(10))) to sAll
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "DFUnitTests\UnitTests.src"), Character(10))) to sAll
             Send Assert (sAll contains (Character(10) + "Use cOrder.pkg")) "the file under test"
             Send AssertSAreEqual sOriginal (rfReadEncodedFileAsString(sSws + ".bak")) "the backup is the old file"
             Move (rfReadEncodedFileAsString(sSws)) to sAll
-            Send AssertFalse (Lowercase(sAll) contains "dfunit") "DFUnit not added: it was not asked for"
+            Send AssertFalse (Lowercase(sAll) contains "library-dfunit") "DFUnit not added: it was not asked for"
             Send Assert (Lowercase(sAll) contains "unittests.src") "the new .sws names the test program"
             Send Assert ((StrJoinFromArray(asLog, " | ")) contains "DFUnit was not installed") "says to add DFUnit"
 
             // read again: the test folder is a source folder, and the program found there
             Get ReadWorkspace of oBuilder sSws to WS
             Send AssertSAreEqual "" WS.sError
-            Send Assert (SearchArray((sRoot + "UnitTests\"), WS.asSourceFolders) <> -1) "the test folder is a source folder"
+            Send Assert (SearchArray((sRoot + "DFUnitTests\"), WS.asSourceFolders) <> -1) "the test folder is a source folder"
             Get Analyze of oBuilder WS to Analysis
-            Send AssertSAreEqual (sRoot + "UnitTests\UnitTests.src") (ExistingTestProgram(oBuilder, Analysis)) "the program is found"
+            Send AssertSAreEqual (sRoot + "DFUnitTests\UnitTests.src") (ExistingTestProgram(oBuilder, Analysis)) "the program is found"
             Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "Total and Recalc: the stub file is a test, not code under test"
 
             // a second set-up is refused, and writes nothing
@@ -2953,7 +2972,7 @@
             Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpRefused iResult
             Send Assert (asLog[0] contains "DFUnit has no library file for DataFlex") "says why: an INI workspace that names no release"
-            Send AssertFalse (vFilePathExists(sRoot + "UnitTests")) "nothing written"
+            Send AssertFalse (vFilePathExists(sRoot + "DFUnitTests\UnitTests.src")) "nothing written"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
@@ -2991,12 +3010,12 @@
             Get Analyze of oBuilder WS to Analysis
             Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpDone iResult (StrJoinFromArray(asLog, " | "))
-            Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests.src")) "the test program written"
+            Send Assert (vFilePathExists(sRoot + "DFUnitTests\UnitTests.src")) "the test program written"
             Move (rfReadEncodedFileAsStringArray(sRoot + "Shop25.0.sws")) to asSws
             Send AssertSAreEqual "UnitTests.src" (IniValue(oBuilder, &asSws, "Projects", "Project1")) "named among the projects"
             Send AssertSAreEqual "" (IniValue(oBuilder, &asSws, "Libraries", "Lib1")) "DFUnit not named without the answer to get it"
             Move (rfReadEncodedFileAsStringArray(sRoot + "Programs\Config.ws")) to asWs
-            Send AssertSAreEqual ".\AppSrc;UnitTests" (IniValue(oBuilder, &asWs, "Workspace", "AppSrcPath")) "the test folder among the source folders"
+            Send AssertSAreEqual ".\AppSrc;DFUnitTests" (IniValue(oBuilder, &asWs, "Workspace", "AppSrcPath")) "the test folder among the source folders"
             Send Assert (vFilePathExists(sRoot + "Shop25.0.sws.bak")) "the old workspace file kept"
             Send Assert (vFilePathExists(sRoot + "Programs\Config.ws.bak")) "the old Config.ws kept"
             Send AssertFalse (vFilePathExists(sRoot + "Libraries")) "nothing fetched"
@@ -3137,7 +3156,7 @@
             If (SizeOfArray(asWarning) = 3) Begin
                 Send Assert (asWarning[0] contains "one place:") "how many"
                 Send AssertSAreEqual "    AppSrc\OrderFiles.pkg:3" asWarning[1] "file:line, from the home folder"
-                Send Assert (asWarning[2] contains "With UnitTests added") "what is added"
+                Send Assert (asWarning[2] contains "With DFUnitTests added") "what is added"
                 Send Assert (asWarning[2] contains "PathAtIndex") "the fix"
             End
             Move (rfRemoveFolderTree(sRoot)) to bOk

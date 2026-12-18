@@ -688,6 +688,12 @@ Object oTestBuilder is a cRDCView
         If (iSaved <> 0) Begin
             Function_Return (iSaved = 1)
         End
+        // a test program the builder set up lives in that folder already: nothing to ask
+        If (Lowercase(Left(sRoot, Length(KeptTestsFolder(oBuilder, Analysis.WS.sHome)))) = Lowercase(KeptTestsFolder(oBuilder, Analysis.WS.sHome))) Begin
+            Send SaveWorkspaceNumber CS_BuilderKeepTestsSetting 1
+            Send RefreshKeepTests
+            Function_Return True
+        End
         Move (Character(13) + Character(10)) to sCRLF
         Get KeptFoldersWarning Analysis to sWarning
         Get FTYesNoBox ("Keep the unit tests in " + KeptTestsFolder(oBuilder, Analysis.WS.sHome) + "?" + sCRLF + sCRLF + ;

@@ -3,7 +3,7 @@
 //     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
 //     DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
 //
-// With /program it sets up a DFUnit test program for the workspace instead, ready to build: in <workspace>\UnitTests\,
+// With /program it sets up a DFUnit test program for the workspace instead, ready to build: in <workspace>\DFUnitTests\,
 // with the stubs for the N riskiest methods (20 when /stubs does not say), and named in the workspace file - the old
 // one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). A workspace without DFUnit gets it, installed
 // by df-cli - also one that has a test program already, which is not set up again (exit code 4). Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
