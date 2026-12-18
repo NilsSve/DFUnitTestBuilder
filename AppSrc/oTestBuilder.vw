@@ -1560,7 +1560,9 @@ Object oTestBuilder is a cRDCView
             End
             Function_Return "Click 2. Write test stubs - for the riskiest methods that no test calls yet."
         End
-        If (iTop < SizeOfArray(Analysis.aRisk)) Begin
+        // ...but only when a larger choice writes one: when not even All does (pbTopWritesNone), the Next line says why
+        // instead (DeletedStubsText) - 2026-12-18 it said to choose more when every stub had been deleted
+        If (iTop < SizeOfArray(Analysis.aRisk) and pbTopWritesNone(Self) = False) Begin
             Function_Return ("Each of the " + String(iTop) + " riskiest methods has a test or a stub already: to write more stubs, choose a larger number under button 2.")
         End
         Function_Return ""
@@ -1569,6 +1571,7 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
+        String[] asDeleted
         String sDone sMoreDone sMore
         Integer iPending iFailed
 
@@ -1661,10 +1664,21 @@ Object oTestBuilder is a cRDCView
             Move (" Each method on the Need more tests list has had a round of 3. Add more tests. To give them another, delete " + ;
                 MoreRecordFile(oBuilder, Analysis.WS) + ".") to sMoreDone
         End
+        // the methods without a test whose stub was deleted: no step writes them a stub again, so "has a test or a stub"
+        // was not true of them (2026-12-18)
         If (SizeOfArray(Analysis.aRisk) > 0) Begin
-            Function_Return (sDone + " Every method worth a test has a test or a stub." + sMoreDone)
+            Move (DeletedStubNames(oBuilder, Analysis, StubFolder(oBuilder, Analysis.WS.sHome))) to asDeleted
+            If (SizeOfArray(asDeleted) = SizeOfArray(Analysis.aRisk)) Begin
+                Function_Return (sDone + " There is nothing more for the builder to do now. " + ;
+                    DeletedStubsText(oBuilder, SizeOfArray(asDeleted), SizeOfArray(Analysis.aRisk), CS_BuilderStubsRecord) + sMoreDone)
+            End
+            If (SizeOfArray(asDeleted) > 0) Begin
+                Function_Return (sDone + " " + DeletedStubsText(oBuilder, SizeOfArray(asDeleted), SizeOfArray(Analysis.aRisk), CS_BuilderStubsRecord) + ;
+                    " Every other method that needs testing has a test or a stub." + sMoreDone)
+            End
+            Function_Return (sDone + " Every method that needs testing has a test or a stub." + sMoreDone)
         End
-        Function_Return (sDone + " Every method worth a test has one." + sMoreDone)
+        Function_Return (sDone + " Every method that needs testing has a test." + sMoreDone)
     End_Function
 
     // The options under the steps' buttons always show, enabled only while a choice there changes what its step

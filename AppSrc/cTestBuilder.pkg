@@ -1869,7 +1869,8 @@ Class cTestBuilder is a cObject
     // methods are - the lists and their counts are in 'Show methods...' (ListRows, ListCountLines), and every line of
     // them is in the report file. iTop methods get a stub. Pure.
     Function OverviewLines tBuilderResult Analysis Integer iTop Returns String[]
-        String[] asOut
+        String[] asOut asDeleted
+        String sStubFolder sRecord
 
         Get TopCount Analysis iTop to iTop
         Move ("Test coverage of " + Analysis.WS.sName + "   (" + Analysis.WS.sSwsFile + ")") to asOut[0]
@@ -1882,6 +1883,15 @@ Class cTestBuilder is a cObject
         End
         Else Begin
             Move (TestedLine(Self, Analysis)) to asOut[1]
+            // the methods without a test that no step can help with: their stub was deleted
+            Get StubFolder Analysis.WS.sHome to sStubFolder
+            Get DeletedStubNames Analysis sStubFolder to asDeleted
+            If (SizeOfArray(asDeleted) > 0) Begin
+                Get StubsRecordFile Analysis.WS to sRecord
+                Get ShownPath of (phoCoverage(Self)) sRecord Analysis.WS.sHome to sRecord
+                Get DeletedStubsText (SizeOfArray(asDeleted)) (SizeOfArray(Analysis.aRisk)) sRecord to sRecord
+                Move sRecord to asOut[SizeOfArray(asOut)]
+            End
         End
         If (SizeOfArray(Analysis.aCoverageFiles) = 0) Begin
             Move ("'4. Run tests' writes a coverage file into " + Analysis.WS.sPrograms + " when the test program records one - the report says how.") to asOut[SizeOfArray(asOut)]
@@ -2538,6 +2548,75 @@ Class cTestBuilder is a cObject
             Function_Return ""
         End
         Function_Return (vFolderFormat(sFolder) + CS_BuilderMoreRecord)
+    End_Function
+
+    // The record of the stubs written (CS_BuilderStubsRecord), found as MoreRecordFile finds its record: outside a
+    // write psKeptTestsFolder is "". "" without kept tests.
+    Function StubsRecordFile tBuilderWorkspace WS Returns String
+        String sFolder
+        Get psKeptTestsFolder to sFolder
+        If (sFolder = "" and KeepsTests(Self, WS)) Begin
+            Get KeptTestsFolder WS.sHome to sFolder
+        End
+        If (sFolder = "") Begin
+            Function_Return ""
+        End
+        Function_Return (vFolderFormat(sFolder) + CS_BuilderStubsRecord)
+    End_Function
+
+    // The methods no test calls (Analysis.aRisk), in their order, whose test stub was deleted: the record of stubs
+    // written names them, and no test file has a test procedure for them - in the workspace, the kept tests' folder or
+    // sStubFolder. WriteStubs never writes their stub again, so no step adds a test for them. 2026-12-18: such methods
+    // read as work left ("54 have no test yet"), and AGENTS.md listed them as stubs to fill in when there were none.
+    // Pure, but for reading the files.
+    Function DeletedStubNames tBuilderResult Analysis String sStubFolder Returns String[]
+        tRFSearchResult[] aFound
+        String[] asRecorded asTested asFiles asOut
+        String sRecord sFolder
+        Integer iItem iFolder
+        Get StubsRecordFile Analysis.WS to sRecord
+        If (sRecord = "") Begin
+            Function_Return asOut
+        End
+        Get StubsRecordNames sRecord to asRecorded
+        If (SizeOfArray(asRecorded) = 0) Begin
+            Function_Return asOut
+        End
+        Move Analysis.asFiles to asFiles
+        For iFolder from 0 to 1
+            Move (If((iFolder = 0), Left(sRecord, RightPos("\", sRecord)), vFolderFormat(sStubFolder))) to sFolder
+            If (sFolder <> "\") Begin
+                Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+                For iItem from 0 to (SizeOfArray(aFound) - 1)
+                    Move (sFolder + aFound[iItem].sFilename) to asFiles[SizeOfArray(asFiles)]
+                Loop
+            End
+        Loop
+        Get TestProcedureNames asFiles to asTested
+        For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+            If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asRecorded) >= 0 and SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asTested) = -1) Begin
+                Move Analysis.aRisk[iItem].sName to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // What to say of the methods whose stub was deleted (DeletedStubNames: iDeleted of them, of the iNone methods
+    // without a test), in whole sentences, naming the record sRecordShown. "" when there are none.
+    Function DeletedStubsText Integer iDeleted Integer iNone String sRecordShown Returns String
+        String sText
+        If (iDeleted <= 0) Begin
+            Function_Return ""
+        End
+        If (iDeleted = iNone) Begin
+            Move (If((iNone = 1), "The method without a test gets no new stub. It had a test stub before, and the stub was deleted.", ;
+                ("None of the " + String(iNone) + " methods without a test gets a new stub. Each of them had a test stub before, and the stub was deleted."))) to sText
+        End
+        Else Begin
+            Move (String(iDeleted) + " of the " + String(iNone) + " methods without a test " + If((iDeleted = 1), "gets no new stub. It had a test stub before, and the stub was deleted.", ;
+                "get no new stub. Each of them had a test stub before, and the stub was deleted.")) to sText
+        End
+        Function_Return (sText + " To have a stub written again for a method, take its line out of " + sRecordShown + ".")
     End_Function
 
     // The list of the methods no unit test can run (CS_BuilderNotTestedRecord): a line each, the name, then "//" and
@@ -5750,7 +5829,7 @@ Class cTestBuilder is a cObject
     // line marks the file as this program's (CS_BuilderAgentsMark): only such a file is replaced. Pure, but for
     // whether the test program's .cfg is there (--cfg).
     Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Integer iDFUnitKind Returns String[]
-        String[] asOut asGroups
+        String[] asOut asGroups asDeleted
         String sHome sShown sClass sProgramFolder sExe sBase sWhere sNotTested sDoneFile
         Handle hoCoverage
         Integer iItem iKnown iNumber
@@ -5865,14 +5944,33 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
+        // a method whose stub was deleted has no stub to fill in: not listed (DeletedStubNames - 2026-12-18 AGENTS.md
+        // listed 20 such methods while the Stubs folder was empty, and the AI tool found nothing to do)
+        Move (DeletedStubNames(Self, Analysis, sFolder)) to asDeleted
+        Move 0 to iNumber
+        For iItem from 0 to (iTop - 1)
+            If (SearchArray(Analysis.aRisk[iItem].sName, asDeleted) = -1) Begin
+                Increment iNumber
+            End
+        Loop
         Move "## The methods, riskiest first" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
-        Move "Work from the top. Each method's stub is the procedure `Test_<method>` in the stub file of its source file." to asOut[SizeOfArray(asOut)]
+        If (iNumber = 0) Begin
+            Move "There are no stubs to fill in now. Each of the methods that most need a test had a test stub before, and the" to asOut[SizeOfArray(asOut)]
+            Move "stub was deleted." to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move "Work from the top. Each method's stub is the procedure `Test_<method>` in the stub file of its source file." to asOut[SizeOfArray(asOut)]
+        End
         Move "" to asOut[SizeOfArray(asOut)]
+        Move 0 to iNumber
         For iItem from 0 to (iTop - 1)
-            Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile sHome to sShown
-            Move (If((Analysis.aRisk[iItem].sClass = ""), "", (" (class " + Analysis.aRisk[iItem].sClass + ")"))) to sClass
-            Move (String(iItem + 1) + ". `" + Analysis.aRisk[iItem].sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aRisk[iItem].iLine) + " - " + Reason(hoCoverage, Analysis.aRisk[iItem])) to asOut[SizeOfArray(asOut)]
+            If (SearchArray(Analysis.aRisk[iItem].sName, asDeleted) = -1) Begin
+                Increment iNumber
+                Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile sHome to sShown
+                Move (If((Analysis.aRisk[iItem].sClass = ""), "", (" (class " + Analysis.aRisk[iItem].sClass + ")"))) to sClass
+                Move (String(iNumber) + ". `" + Analysis.aRisk[iItem].sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aRisk[iItem].iLine) + " - " + Reason(hoCoverage, Analysis.aRisk[iItem])) to asOut[SizeOfArray(asOut)]
+            End
         Loop
         Move "" to asOut[SizeOfArray(asOut)]
 

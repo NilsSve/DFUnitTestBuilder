@@ -1305,6 +1305,48 @@
             Move (rfDeleteFile(sFile)) to bOk
         End_Procedure
 
+        // A method no test calls whose stub was deleted - the record of stubs written names it, no test file has its
+        // test procedure - gets no new stub, and the report says so in whole sentences, not "54 have no test yet"
+        {Published = True}
+        Procedure TestBuilder_DeletedStubNames
+            tBuilderResult Analysis
+            String[] asLines asDeleted
+            String sRoot sKeptBefore
+            Boolean bOk
+            Move (_Root(Self) + "Deleted\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move "Total" to Analysis.aRisk[0].sName
+            Move "Recalc" to Analysis.aRisk[1].sName
+            Move "Open" to Analysis.aRisk[2].sName
+            Move "// the stubs written" to asLines[0]
+            Move "total" to asLines[1]
+            Move "open" to asLines[2]
+            Send _WriteFile (sRoot + "Kept\" + CS_BuilderStubsRecord) asLines
+            // Open has a stub still, in the Stubs folder: not deleted
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "Object oOrder_Tests is a cTestFixture" to asLines[0]
+            Move "    Procedure Test_Open" to asLines[1]
+            Move "    End_Procedure" to asLines[2]
+            Move "End_Object" to asLines[3]
+            Send _WriteFile (sRoot + "Stubs\oOrder-Tests.pkg") asLines
+            Get psKeptTestsFolder of oBuilder to sKeptBefore
+            Set psKeptTestsFolder of oBuilder to (sRoot + "Kept\")
+            Get DeletedStubNames of oBuilder Analysis (sRoot + "Stubs\") to asDeleted
+            Set psKeptTestsFolder of oBuilder to sKeptBefore
+            Send AssertIAreEqual 1 (SizeOfArray(asDeleted)) "Total only: Recalc was never written, Open has its stub"
+            If (SizeOfArray(asDeleted) = 1) Begin
+                Send AssertSAreEqual "Total" asDeleted[0]
+            End
+            Set psKeptTestsFolder of oBuilder to ""
+            Send AssertIAreEqual 0 (SizeOfArray(DeletedStubNames(oBuilder, Analysis, (sRoot + "Stubs\")))) "no kept tests: no record"
+            Set psKeptTestsFolder of oBuilder to sKeptBefore
+
+            Send AssertSAreEqual "None of the 54 methods without a test gets a new stub. Each of them had a test stub before, and the stub was deleted. To have a stub written again for a method, take its line out of StubsWritten.txt." (DeletedStubsText(oBuilder, 54, 54, "StubsWritten.txt"))
+            Send AssertSAreEqual "3 of the 54 methods without a test get no new stub. Each of them had a test stub before, and the stub was deleted. To have a stub written again for a method, take its line out of StubsWritten.txt." (DeletedStubsText(oBuilder, 3, 54, "StubsWritten.txt"))
+            Send AssertSAreEqual "" (DeletedStubsText(oBuilder, 0, 54, "StubsWritten.txt")) "none deleted: nothing to say"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // the coverage line counts methods, not tests - beside "Tests run: 99" its 76 must not read as a mismatch
         {Published = True}
         Procedure TestBuilder_TestedLine
