@@ -100,6 +100,12 @@ Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
 Define CS_BuilderDFUnitVersion for "0.1.5"
+// A workspace of an earlier release than DataFlex 26 (an INI .sws) gets DFUnit as a library: cloned from GitHub at
+// CS_BuilderDFUnitVersion (its release tag) into this folder under its home, named by the DFUnit-<release>.sws there.
+// The releases DFUnit has such a file for (2026-12-18, DFUnit 0.1.5).
+Define CS_BuilderDFUnitIniFolder   for "Libraries\DFUnit"
+Define CS_BuilderDFUnitIniVersions for "19.1,20.1,23.0,24.0,25.0"
+Define CS_BuilderDFUnitGitUrl      for "https://github.com/NilsSve/Library-DFUnit.git"
 
 // What SetUpTestProgram did
 Define CI_BuilderSetUpDone    for 0
@@ -151,6 +157,8 @@ Struct tBuilderWorkspace
     String   sFilelist        // the full path of its Filelist.cfg (FileList= / "fileList"; Data\Filelist.cfg when it names none)
     String   sDfVersion       // the DataFlex it is for, as its .sws says: "26.0"; [Properties] Version= of an INI one;
                               // "" when it does not say (SourceBom)
+    Boolean  bIni             // True for a workspace of an earlier release: an INI .sws, its paths in a .ws file
+    String   sWsFile          // ...that .ws file (Programs\Config.ws), full path; "" for a DataFlex 26 workspace
     String   sError           // "" when the workspace was read; else why not, in plain words
 End_Struct
 
@@ -332,6 +340,213 @@ Class cTestBuilder is a cObject
         Function_Return ""
     End_Function
 
+    // The values of the keys in section sSection of an INI file's lines, in their order. Pure.
+    Function IniSectionValues String[] asLines String sSection Returns String[]
+        String[] asValues
+        String sLine sCurrent
+        Integer iItem iPos
+
+        Move ("[" + Lowercase(sSection) + "]") to sSection
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            If (Left(sLine, 1) = "[") Begin
+                Move (Lowercase(sLine)) to sCurrent
+            End
+            Else If (sCurrent = sSection and Left(sLine, 1) <> ";") Begin
+                Move (Pos("=", sLine)) to iPos
+                If (iPos > 0) Begin
+                    Move (Trim(Mid(sLine, Length(sLine), (iPos + 1)))) to asValues[SizeOfArray(asValues)]
+                End
+            End
+        Loop
+        Function_Return asValues
+    End_Function
+
+    // The next free key sPrefix<N> in section sSection - Project3 after Project0..Project2, Lib6 after Lib5 - or
+    // sPrefix<iFirst> when the section has none. Pure.
+    Function IniNextKey String[] asLines String sSection String sPrefix Integer iFirst Returns String
+        String sLine sLow sCurrent sKey sLowPrefix
+        Integer iItem iPos iNumber iNext
+        Boolean bNumber
+
+        Move ("[" + Lowercase(sSection) + "]") to sSection
+        Move (Lowercase(sPrefix)) to sLowPrefix
+        Move iFirst to iNext
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            Move (Lowercase(sLine)) to sLow
+            If (Left(sLine, 1) = "[") Begin
+                Move sLow to sCurrent
+            End
+            Else If (sCurrent = sSection) Begin
+                Move (Pos("=", sLow)) to iPos
+                If (iPos > 0) Begin
+                    Move (Trim(Left(sLow, (iPos - 1)))) to sKey
+                    // the Get form: IsWholeNumber is defined further down
+                    Get IsWholeNumber (Mid(sKey, Length(sKey), (Length(sPrefix) + 1))) to bNumber
+                    If (Left(sKey, Length(sLowPrefix)) = sLowPrefix and bNumber) Begin
+                        Move (Mid(sKey, Length(sKey), (Length(sLowPrefix) + 1))) to iNumber
+                        If (iNumber >= iNext) Begin
+                            Move (iNumber + 1) to iNext
+                        End
+                    End
+                End
+            End
+        Loop
+        Function_Return (sPrefix + String(iNext))
+    End_Function
+
+    // Whether sText is a whole number of digits, at least one. Pure.
+    Function IsWholeNumber String sText Returns Boolean
+        Integer iItem
+        If (sText = "") Begin
+            Function_Return False
+        End
+        For iItem from 1 to (Length(sText))
+            If (Pos(Mid(sText, 1, iItem), "0123456789") = 0) Begin
+                Function_Return False
+            End
+        Loop
+        Function_Return True
+    End_Function
+
+    // An INI file's lines with sKey=sValue in section sSection: the key's line changed when it is there (its name
+    // kept as written), else a line added after the section's last one; the section added at the end of the file when
+    // it is not there. Pure.
+    Function IniLinesWithValue String[] asLines String sSection String sKey String sValue Returns String[]
+        String sLine sLow sCurrent sWanted
+        Integer iItem iPos iEnd iLast
+
+        Move ("[" + Lowercase(sSection) + "]") to sWanted
+        Move -1 to iEnd
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            Move (Lowercase(sLine)) to sLow
+            If (Left(sLine, 1) = "[") Begin
+                Move sLow to sCurrent
+                If (sLow = sWanted) Begin
+                    Move (iItem + 1) to iEnd
+                End
+            End
+            Else If (sCurrent = sWanted) Begin
+                If (sLine <> "") Begin
+                    Move (iItem + 1) to iEnd
+                End
+                Move (Pos("=", sLine)) to iPos
+                If (iPos > 0 and Left(sLine, 1) <> ";") Begin
+                    If (Trim(Left(sLow, (iPos - 1))) = Lowercase(sKey)) Begin
+                        Move (Trim(Left(sLine, (iPos - 1))) + "=" + sValue) to asLines[iItem]
+                        Function_Return asLines
+                    End
+                End
+            End
+        Loop
+        If (iEnd >= 0) Begin
+            Function_Return (InsertInArray(asLines, iEnd, (sKey + "=" + sValue)))
+        End
+        // a new section: before the empty lines the file ends with (the line end after its last line)
+        Move (SizeOfArray(asLines)) to iLast
+        While (iLast > 0 and Trim(asLines[iLast - 1]) = "")
+            Decrement iLast
+        Loop
+        Move (InsertInArray(asLines, iLast, ("[" + sSection + "]"))) to asLines
+        Function_Return (InsertInArray(asLines, (iLast + 1), (sKey + "=" + sValue)))
+    End_Function
+
+    // An INI workspace file's lines (DataFlex 25 and earlier) with, when bAddProject, the test program among its
+    // [Projects] - by its name, as the others are: the compiler finds it on the source path - and, when sLibrary is
+    // not "", that library among its [Libraries] when none of them is DFUnit. What is there is kept. Pure.
+    Function IniSwsWithTestProgram String[] asSws Boolean bAddProject String sLibrary Returns String[]
+        String[] asValues
+        String sValue
+        Integer iItem
+        Boolean bThere
+
+        If (bAddProject) Begin
+            Move False to bThere
+            Get IniSectionValues asSws "Projects" to asValues
+            For iItem from 0 to (SizeOfArray(asValues) - 1)
+                Move (Replaces("/", asValues[iItem], "\")) to sValue
+                Move (Lowercase(Mid(sValue, Length(sValue), (RightPos("\", sValue) + 1)))) to sValue
+                If (sValue = Lowercase(CS_BuilderTestProgram)) Begin
+                    Move True to bThere
+                End
+            Loop
+            If (bThere = False) Begin
+                Get IniLinesWithValue asSws "Projects" (IniNextKey(Self, asSws, "Projects", "Project", 0)) CS_BuilderTestProgram to asSws
+            End
+        End
+        If (sLibrary <> "") Begin
+            Move False to bThere
+            Get IniSectionValues asSws "Libraries" to asValues
+            For iItem from 0 to (SizeOfArray(asValues) - 1)
+                If (Lowercase(asValues[iItem]) contains "dfunit") Begin
+                    Move True to bThere
+                End
+            Loop
+            If (bThere = False) Begin
+                Get IniLinesWithValue asSws "Libraries" (IniNextKey(Self, asSws, "Libraries", "Lib", 1)) sLibrary to asSws
+            End
+        End
+        Function_Return asSws
+    End_Function
+
+    // An INI workspace's .ws file lines (Programs\Config.ws) with each folder of asFolders - from the home folder,
+    // "\" or "/" - among its source folders, AppSrcPath=, when it is not there already. Pure.
+    Function IniWsWithSourceFolders String[] asWs String[] asFolders Returns String[]
+        String[] asNamed asLow
+        String sPath sFolder sLow
+        Integer iItem
+        Boolean bChanged
+
+        Get IniValue (&asWs) "Workspace" "AppSrcPath" to sPath
+        Move (StrSplitToArray(sPath, ";")) to asNamed
+        For iItem from 0 to (SizeOfArray(asNamed) - 1)
+            Move (Lowercase(Trim(asNamed[iItem]))) to sFolder
+            If (Left(sFolder, 2) = ".\") Begin
+                Move (Mid(sFolder, Length(sFolder), 3)) to sFolder
+            End
+            If (Right(sFolder, 1) = "\") Begin
+                Move (Left(sFolder, (Length(sFolder) - 1))) to sFolder
+            End
+            Move sFolder to asLow[SizeOfArray(asLow)]
+        Loop
+        Move False to bChanged
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Replaces("/", Trim(asFolders[iItem]), "\")) to sFolder
+            // compared as the folders named are: without ".\" before it or "\" after it
+            Move (Lowercase(sFolder)) to sLow
+            If (Left(sLow, 2) = ".\") Begin
+                Move (Mid(sLow, Length(sLow), 3)) to sLow
+            End
+            If (Right(sLow, 1) = "\") Begin
+                Move (Left(sLow, (Length(sLow) - 1))) to sLow
+            End
+            If (sLow <> "" and SearchArray(sLow, asLow) = -1) Begin
+                Move (If((Trim(sPath) = ""), sFolder, (sPath + ";" + sFolder))) to sPath
+                Move sLow to asLow[SizeOfArray(asLow)]
+                Move True to bChanged
+            End
+        Loop
+        If (bChanged = False) Begin
+            Function_Return asWs
+        End
+        Function_Return (IniLinesWithValue(Self, asWs, "Workspace", "AppSrcPath", sPath))
+    End_Function
+
+    // The DFUnit library file of DataFlex sVersion's workspaces, as the workspace file names it under [Libraries]
+    // (CS_BuilderDFUnitIniFolder + DFUnit-<release>.sws); "" for a release DFUnit has no such file for. Pure.
+    Function DFUnitIniLibrary String sVersion Returns String
+        Move (Trim(sVersion)) to sVersion
+        If (sVersion = "" or SearchArray(sVersion, (StrSplitToArray(CS_BuilderDFUnitIniVersions, ","))) = -1) Begin
+            Function_Return ""
+        End
+        Function_Return (CS_BuilderDFUnitIniFolder + "\DFUnit-" + sVersion + ".sws")
+    End_Function
+
     // sPath as a full path, ending in "\": a relative path (".\AppSrc", "..\Data", "AppSrc") is taken from sBase.
     // "/" counts as "\". "" stays "". Pure.
     Function FullFolder String sPath String sBase Returns String
@@ -465,6 +680,7 @@ Class cTestBuilder is a cObject
         End
         Else Begin
             // Earlier releases: the .sws names a .ws file, which holds the paths - and the release it is for
+            Move True to WS.bIni
             Get IniValue (&asSws) "Properties" "Version" to WS.sDfVersion
             Get IniValue (&asSws) "WorkspacePaths" "ConfigFile" to sWsFile
             If (sWsFile = "") Begin
@@ -479,6 +695,7 @@ Class cTestBuilder is a cObject
                 Move ("The workspace's configuration file was not found: " + sWsFile) to WS.sError
                 Function_Return WS
             End
+            Move sWsFile to WS.sWsFile
             Move (rfReadEncodedFileAsStringArray(sWsFile)) to asWs
             Send ReadWsLines (&asWs) sWsFile (&WS)
         End
@@ -2720,6 +2937,7 @@ Class cTestBuilder is a cObject
     // the tests there. asLog says what was done. False when it could not be done.
     Function AddKeptTestsToSws tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
         UChar[] ucOld
+        String[] asFolders
         String sFolder sStubs sJson sNew sError sBackup
         Integer iItem
         Boolean bOk bHasFolder bHasStubs
@@ -2743,6 +2961,17 @@ Class cTestBuilder is a cObject
         Loop
         If (bHasFolder and bHasStubs) Begin
             Function_Return True
+        End
+        // an INI workspace: its source folders are in its Config.ws
+        If (WS.bIni) Begin
+            If (bHasFolder = False) Begin
+                Move (Replaces("/", KeptTestsSwsPath(Self), "\")) to asFolders[SizeOfArray(asFolders)]
+            End
+            If (bHasStubs = False) Begin
+                Move (Replaces("/", StubsSwsPath(Self), "\")) to asFolders[SizeOfArray(asFolders)]
+            End
+            Get ChangeIniWorkspace WS False False asFolders (&asLog) to bOk
+            Function_Return bOk
         End
         Get ReadBytes WS.sSwsFile to ucOld
         Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
@@ -3911,6 +4140,25 @@ Class cTestBuilder is a cObject
 
     // The workspace's DFUnit test program: the first program (.src) read that makes a cDFUnitTestApplication; ""
     // when there is none.
+    // True when SetUpTestProgram can set up a test program in the workspace sSwsFile: a DataFlex 26 workspace, its
+    // .sws file in JSON, or one of a release DFUnit has a library file for (DFUnitIniLibrary: 25.0, say), an INI .sws -
+    // it gets DFUnit as a library. Any other gets stubs only - '2. Write test stubs'.
+    Function CanSetUpTestProgram String sSwsFile Returns Boolean
+        tBuilderWorkspace WS
+        // reading a file that is not there shows a "Filename missing" box: asked first
+        If (vFilePathExists(sSwsFile) = False) Begin
+            Function_Return False
+        End
+        Get ReadWorkspace sSwsFile to WS
+        If (WS.sError <> "") Begin
+            Function_Return False
+        End
+        If (WS.bIni) Begin
+            Function_Return (DFUnitIniLibrary(Self, WS.sDfVersion) <> "")
+        End
+        Function_Return True
+    End_Function
+
     Function ExistingTestProgram tBuilderResult Analysis Returns String
         String[] asCode
         Integer iItem iInner
@@ -4461,6 +4709,17 @@ Class cTestBuilder is a cObject
             End
         Loop
         Move False to bNamed
+        // an INI workspace: a library its .sws names under [Libraries] - there when that library's file is
+        If (Analysis.WS.bIni) Begin
+            Get DFUnitIniNamed Analysis.WS to sNamed
+            If (sNamed = "") Begin
+                Function_Return CI_DFUnitNone
+            End
+            If (vFilePathExists(sNamed)) Begin
+                Function_Return CI_DFUnitThere
+            End
+            Function_Return CI_DFUnitNotInstalled
+        End
         // no workspace file (a bare analysis): reading "" shows a "Filename missing" box
         If (Analysis.WS.sSwsFile <> "") Begin
             Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
@@ -4526,6 +4785,20 @@ Class cTestBuilder is a cObject
         Loop
         // no workspace file (a bare analysis): nothing more to look in - reading "" shows a "Filename missing" box
         If (Analysis.WS.sSwsFile = "") Begin
+            Function_Return ""
+        End
+        // an INI workspace: the folder of the DFUnit library its .sws names, or its AppSrc
+        If (Analysis.WS.bIni) Begin
+            Get DFUnitIniNamed Analysis.WS to sPath
+            If (sPath <> "") Begin
+                Move (Left(sPath, RightPos("\", sPath))) to sFolder
+                If (vFilePathExists(sFolder + "DFUnit.pkg")) Begin
+                    Function_Return sFolder
+                End
+                If (vFilePathExists(sFolder + "AppSrc\DFUnit.pkg")) Begin
+                    Function_Return (sFolder + "AppSrc\")
+                End
+            End
             Function_Return ""
         End
         Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
@@ -4640,15 +4913,27 @@ Class cTestBuilder is a cObject
     // The install folder of the DataFlex this program runs on, from the registry, ending in "\"; "" when it is not
     // there - a computer without DataFlex 26.
     Function DataFlexRoot Returns String
+        String sRoot
+        // the Get form: DataFlexRootOf is defined just below
+        Get DataFlexRootOf C_DFVersion to sRoot
+        Function_Return sRoot
+    End_Function
+
+    // The install folder of DataFlex sVersion ("25.0"), from the registry, ending in "\"; "" when this computer does
+    // not have it.
+    Function DataFlexRootOf String sVersion Returns String
         Handle hoRegistry
         String sRoot
         Boolean bOpen
 
         Move "" to sRoot
+        If (Trim(sVersion) = "") Begin
+            Function_Return ""
+        End
         Get Create (RefClass(cRegistry)) to hoRegistry
         Set phRootKey      of hoRegistry to HKEY_LOCAL_MACHINE
         Set pfAccessRights of hoRegistry to KEY_READ
-        Get OpenKey of hoRegistry (C_DFVersionRegistryRoot + "\Defaults") to bOpen
+        Get OpenKey of hoRegistry (C_DFRegistryRoot + "\" + Trim(sVersion) + "\Defaults") to bOpen
         If (bOpen) Begin
             If (ValueExists(hoRegistry, "VDFRootDir")) Begin
                 Get ReadString of hoRegistry "VDFRootDir" to sRoot
@@ -4678,16 +4963,31 @@ Class cTestBuilder is a cObject
         Function_Return ""
     End_Function
 
-    // The libraries a DataFlex 26 workspace file (JSON) names by path that are not there: each path as written in
-    // it. The Studio cannot load a workspace without them ("Failed to load workspace") - a copy of a workspace
-    // made without the libraries beside it, say. A library from git (an object) is the Studio's to fetch.
+    // The libraries a workspace file names by path that are not there: each path as written in it - a DataFlex 26
+    // one (JSON) among its dependencies, an INI one under [Libraries]. The Studio cannot load a workspace without them
+    // ("Failed to load workspace") - a copy of a workspace made without the libraries beside it, say. A library from
+    // git (an object) is the Studio's to fetch.
     Function MissingLibraries String sSwsFile Returns String[]
         tSwsFile Sws
-        String[] asMissing
+        String[] asMissing asLines asValues
         String sPath sFull
         Integer iItem
 
         If (vFilePathExists(sSwsFile) = 0) Begin
+            Function_Return asMissing
+        End
+        Move (rfReadEncodedFileAsStringArray(sSwsFile)) to asLines
+        Get IniSectionValues asLines "Libraries" to asValues
+        If (SizeOfArray(asValues) > 0) Begin
+            For iItem from 0 to (SizeOfArray(asValues) - 1)
+                Move (Replaces("/", asValues[iItem], "\")) to sFull
+                If (Mid(sFull, 1, 2) <> ":" and Left(sFull, 2) <> "\\") Begin
+                    Move (rfCanonicalPath(Left(sSwsFile, RightPos("\", sSwsFile)) + sFull)) to sFull
+                End
+                If (vFilePathExists(sFull) = 0) Begin
+                    Move asValues[iItem] to asMissing[SizeOfArray(asMissing)]
+                End
+            Loop
             Function_Return asMissing
         End
         Move (rfReadSwsJsonFile(sSwsFile)) to Sws
@@ -4712,6 +5012,25 @@ Class cTestBuilder is a cObject
     Function StudioFile Returns String
         String sRoot
         Get DataFlexRoot to sRoot
+        // the Get form: StudioFileIn is defined further down
+        Get StudioFileIn sRoot to sRoot
+        Function_Return sRoot
+    End_Function
+
+    // The Studio a workspace is opened in: its own release's for an INI workspace (WS.bIni) - the DataFlex 26 Studio
+    // would rewrite its .sws as JSON - else this program's (StudioFile). "" when that DataFlex is not on this computer.
+    Function StudioFileFor tBuilderWorkspace WS Returns String
+        String sStudio
+        If (WS.bIni) Begin
+            Get StudioFileIn (DataFlexRootOf(Self, WS.sDfVersion)) to sStudio
+            Function_Return sStudio
+        End
+        Function_Return (StudioFile(Self))
+    End_Function
+
+    // Studio.exe in the DataFlex install folder sRoot; "" when it is not there.
+    { Visibility=Private }
+    Function StudioFileIn String sRoot Returns String
         If (sRoot = "") Begin
             Function_Return ""
         End
@@ -4820,14 +5139,24 @@ Class cTestBuilder is a cObject
     // installed (InstallPackages). Nothing to do when it is there already (DFUnitState). False - and asLog says
     // why - when it could not be.
     Function EnsureDFUnit tBuilderResult Analysis String[] ByRef asLog Returns Boolean
+        String[] asNone
         String sBackup
         Integer iState
-        Boolean bOk
+        Boolean bOk bInstalled
 
         Get DFUnitState Analysis to iState
         If (iState = CI_DFUnitThere) Begin
             Move "DFUnit is in the workspace already." to asLog[SizeOfArray(asLog)]
             Function_Return True
+        End
+        // an INI workspace: fetched first - the .sws names it only once it is there to load
+        If (Analysis.WS.bIni) Begin
+            Get InstallDFUnitIni Analysis.WS (&asLog) to bInstalled
+            Move True to bOk
+            If (iState = CI_DFUnitNone) Begin
+                Get ChangeIniWorkspace Analysis.WS False True asNone (&asLog) to bOk
+            End
+            Function_Return (bOk and bInstalled)
         End
         If (iState = CI_DFUnitNone) Begin
             Get ChangeSws Analysis.WS False True (&sBackup) (&asLog) to bOk
@@ -4838,6 +5167,213 @@ Class cTestBuilder is a cObject
         End
         Get InstallPackages Analysis.WS (&asLog) to bOk
         Function_Return bOk
+    End_Function
+
+    // ---- DFUnit in a workspace of an earlier release (an INI .sws) ----------------------------------------------
+
+    // The full path of the DFUnit library file an INI workspace's .sws names under [Libraries] (the first one with
+    // "DFUnit" in it), from the .sws's folder; "" when it names none.
+    Function DFUnitIniNamed tBuilderWorkspace WS Returns String
+        String[] asSws asValues
+        String sPath
+        Integer iItem
+
+        If (WS.bIni = False or vFilePathExists(WS.sSwsFile) = False) Begin
+            Function_Return ""
+        End
+        Move (rfReadEncodedFileAsStringArray(WS.sSwsFile)) to asSws
+        Get IniSectionValues asSws "Libraries" to asValues
+        For iItem from 0 to (SizeOfArray(asValues) - 1)
+            If (Lowercase(asValues[iItem]) contains "dfunit") Begin
+                Move (Trim(Replaces("/", asValues[iItem], "\"))) to sPath
+                If (Mid(sPath, 1, 2) = ":" or Left(sPath, 2) = "\\") Begin
+                    Function_Return sPath
+                End
+                Function_Return (rfCanonicalPath(Left(WS.sSwsFile, RightPos("\", WS.sSwsFile)) + sPath))
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The folder DFUnit goes into in an INI workspace, without "\" at the end: the folder of the DFUnit library its
+    // .sws names (DFUnitIniNamed), else CS_BuilderDFUnitIniFolder under its home.
+    Function DFUnitIniFolder tBuilderWorkspace WS Returns String
+        String sNamed
+        Get DFUnitIniNamed WS to sNamed
+        If (sNamed <> "") Begin
+            Function_Return (Left(sNamed, (RightPos("\", sNamed) - 1)))
+        End
+        Function_Return (vFolderFormat(WS.sHome) + CS_BuilderDFUnitIniFolder)
+    End_Function
+
+    // The INI file sFile changed to asNew, its old bytes kept first (BackupName), its form kept (TextLinesKeepingForm:
+    // the BOM, the line end). sBackup gets the backup's name. False - and asLog says why - when it could not be
+    // changed; the file is then as it was.
+    { Visibility=Private }
+    Function WriteIniWithBackup String sFile String[] asNew Boolean bBom String sBreak String ByRef sBackup String[] ByRef asLog Returns Boolean
+        UChar[] ucOld
+        Boolean bOk
+
+        Get ReadBytes sFile to ucOld
+        Get BackupName sFile to sBackup
+        Get WriteBytes sBackup ucOld to bOk
+        If (bOk = False) Begin
+            Move ("The backup " + sBackup + " could not be written, so " + sFile + " was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get WriteTextKeepingForm sFile asNew bBom sBreak to bOk
+        If (bOk = False) Begin
+            Move (sFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Function_Return True
+    End_Function
+
+    // An INI workspace changed, each file only when something is added to it, its old one kept as a backup: its .sws
+    // gets the test program among its projects when bTestProgram, and the DFUnit library of its release
+    // (DFUnitIniLibrary) when bAddDFUnit; its .ws file (Config.ws) gets the folders of asFolders - from the home folder
+    // - among its source folders. asLog says what changed, in plain words. False when a file could not be changed.
+    Function ChangeIniWorkspace tBuilderWorkspace WS Boolean bTestProgram Boolean bAddDFUnit String[] asFolders String[] ByRef asLog Returns Boolean
+        String[] asOld asNew
+        String sBreak sBackup sLibrary
+        Boolean bBom bOk
+
+        If (bTestProgram or bAddDFUnit) Begin
+            Get TextLinesKeepingForm WS.sSwsFile (&bBom) (&sBreak) to asOld
+            If (sBreak = "") Begin
+                Move ("The workspace file " + WS.sSwsFile + " is not in UTF-8 or plain ASCII, so it was not changed.") to asLog[SizeOfArray(asLog)]
+                Function_Return False
+            End
+            Move (If(bAddDFUnit, DFUnitIniLibrary(Self, WS.sDfVersion), "")) to sLibrary
+            Get IniSwsWithTestProgram asOld bTestProgram sLibrary to asNew
+            If (StrJoinFromArray(asNew, sBreak) <> StrJoinFromArray(asOld, sBreak)) Begin
+                Get WriteIniWithBackup WS.sSwsFile asNew bBom sBreak (&sBackup) (&asLog) to bOk
+                If (bOk = False) Begin
+                    Function_Return False
+                End
+                Move ("The workspace file now names " + If(bTestProgram, CS_BuilderTestProgram, "") + If((bTestProgram and sLibrary <> ""), " and ", "") + If((sLibrary <> ""), ("the DFUnit library, " + sLibrary), "") + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            End
+        End
+        If (SizeOfArray(asFolders) > 0) Begin
+            Get TextLinesKeepingForm WS.sWsFile (&bBom) (&sBreak) to asOld
+            If (sBreak = "") Begin
+                Move ("The workspace's " + WS.sWsFile + " is not in UTF-8 or plain ASCII, so it was not changed.") to asLog[SizeOfArray(asLog)]
+                Function_Return False
+            End
+            Get IniWsWithSourceFolders asOld asFolders to asNew
+            If (StrJoinFromArray(asNew, sBreak) <> StrJoinFromArray(asOld, sBreak)) Begin
+                Get WriteIniWithBackup WS.sWsFile asNew bBom sBreak (&sBackup) (&asLog) to bOk
+                If (bOk = False) Begin
+                    Function_Return False
+                End
+                Move ("The workspace's " + WS.sWsFile + " now has " + StrJoinFromArray(asFolders, " and ") + " among its source folders. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            End
+        End
+        Function_Return True
+    End_Function
+
+    // DFUnit fetched into an INI workspace: git clones RDC DFUnit at its release tag CS_BuilderDFUnitVersion from
+    // GitHub into DFUnitIniFolder. Nothing to do when DFUnit.pkg is there already. The tool's output goes to a file in
+    // the temp folder, so a question it might ask ends it, and a run that hangs is ended after CI_BuilderInstallSeconds.
+    // False - and asLog says why, and how to get it by hand - when it could not be fetched.
+    Function InstallDFUnitIni tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
+        tRFSearchResult[] aInside
+        String[] asOutput asShown
+        String sFolder sGit sTemp sComSpec sOutput sParams sLibrary
+        Integer iToolExit iItem
+        Boolean bVoid bInGit
+
+        Get DFUnitIniFolder WS to sFolder
+        If (vFilePathExists(sFolder + "\DFUnit.pkg")) Begin
+            Move ("DFUnit is in " + sFolder + " already.") to asLog[SizeOfArray(asLog)]
+            Function_Return True
+        End
+        Move ("Get RDC DFUnit " + CS_BuilderDFUnitVersion + " from " + CS_BuilderDFUnitPage + " (its release " + CS_BuilderDFUnitVersion + ", Source code zip) and unpack it into " + sFolder + ", so that DFUnit.pkg is in that folder.") to sParams
+        Get AIToolFile "git" to sGit
+        If (sGit = "") Begin
+            Move ("git was not found on this computer, so DFUnit was not fetched. " + sParams) to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Move (rfFileSearch((sFolder + "\*"), DIRMODE_FILES_AND_DIRECTORIES, False)) to aInside
+        If (SizeOfArray(aInside) > 0) Begin
+            Move ("The folder " + sFolder + " is there already, but has no DFUnit.pkg, so DFUnit was not fetched into it. Rename or remove the folder first, or: " + sParams) to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-git.txt") to sOutput
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c ""' + sGit + '" -c advice.detachedHead=false clone --depth 1 --branch ' + CS_BuilderDFUnitVersion + " " + CS_BuilderDFUnitGitUrl + ' "' + sFolder + '" > "' + sOutput + '" 2>&1"') to sParams
+        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, WS.sHome, CI_BuilderInstallSeconds)) to iToolExit
+        If (iToolExit = 0 and vFilePathExists(sFolder + "\DFUnit.pkg")) Begin
+            Move ("RDC DFUnit " + CS_BuilderDFUnitVersion + " fetched from GitHub into " + sFolder + " (git clone).") to asLog[SizeOfArray(asLog)]
+            Get DFUnitIniLibrary WS.sDfVersion to sLibrary
+            If (sLibrary <> "" and vFilePathExists(vFolderFormat(WS.sHome) + sLibrary) = False and DFUnitIniNamed(Self, WS) = "") Begin
+                Move ("  It has no " + sLibrary + " for this release: the workspace cannot load it as a library.") to asLog[SizeOfArray(asLog)]
+            End
+            Get InGitRepository WS.sHome to bInGit
+            If (bInGit) Begin
+                Move ("  It is a git clone of its own inside the workspace's repository: add it as a submodule, or to .gitignore.") to asLog[SizeOfArray(asLog)]
+            End
+            Function_Return True
+        End
+
+        If (iToolExit = CI_RDCRunToolTimedOut) Begin
+            Move ("DFUnit could not be fetched: git was still running after " + String(CI_BuilderInstallSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+        End
+        Else Begin
+            Move ("DFUnit could not be fetched: git clone ended with exit code " + String(iToolExit) + ". Its last lines:") to asLog[SizeOfArray(asLog)]
+            Move (rfReadToolOutputLines(sOutput)) to asOutput
+            For iItem from 0 to (SizeOfArray(asOutput) - 1)
+                If (Trim(asOutput[iItem]) <> "") Begin
+                    Move ("    " + Trim(asOutput[iItem])) to asShown[SizeOfArray(asShown)]
+                End
+            Loop
+            For iItem from (If((SizeOfArray(asShown) > 8), (SizeOfArray(asShown) - 8), 0)) to (SizeOfArray(asShown) - 1)
+                Move asShown[iItem] to asLog[SizeOfArray(asLog)]
+            Loop
+        End
+        Move ("Get RDC DFUnit " + CS_BuilderDFUnitVersion + " from " + CS_BuilderDFUnitPage + " and unpack it into " + sFolder + ", so that DFUnit.pkg is in that folder.") to asLog[SizeOfArray(asLog)]
+        Function_Return False
+    End_Function
+
+    // The program that compiles the workspace's test program sProgram: df-cli of this program's DataFlex for a
+    // DataFlex 26 workspace (DfCliFile); for an INI one, the console compiler of its own release, DfCompConsole.exe -
+    // its Bin64 folder's, or Bin's when the test program is 32-bit (TestProgramIs32Bit). "" when it is not there.
+    Function CompilerFile tBuilderWorkspace WS String sProgram Returns String
+        String sRoot
+        Boolean b32Bit
+        If (WS.bIni = False) Begin
+            Function_Return (DfCliFile(Self))
+        End
+        Get DataFlexRootOf WS.sDfVersion to sRoot
+        If (sRoot = "") Begin
+            Function_Return ""
+        End
+        Get TestProgramIs32Bit sProgram to b32Bit
+        If (b32Bit = False and vFilePathExists(sRoot + "Bin64\DfCompConsole.exe")) Begin
+            Function_Return (sRoot + "Bin64\DfCompConsole.exe")
+        End
+        If (b32Bit and vFilePathExists(sRoot + "Bin\DfCompConsole.exe")) Begin
+            Function_Return (sRoot + "Bin\DfCompConsole.exe")
+        End
+        Function_Return ""
+    End_Function
+
+    // The command line that compiles the test program sProgram with sCompiler (CompilerFile): df-cli build-file
+    // (BuildArguments), or for an INI workspace DfCompConsole with the program and -x and the workspace file - as
+    // measured 2026-12-18: exit code 0, or 1 with an "ERROR: ... OF FILE: <file>" line per error. Pure, but for
+    // reading the .cfg.
+    Function CompileCommandLine tBuilderResult Analysis String sProgram String sCompiler Returns String
+        String sArguments
+        If (Analysis.WS.bIni) Begin
+            Function_Return ('"' + sCompiler + '" "' + sProgram + '" -x"' + Analysis.WS.sSwsFile + '"')
+        End
+        Get BuildArguments Analysis sProgram to sArguments
+        Function_Return ('"' + sCompiler + '" ' + sArguments)
     End_Function
 
     // ---- Filling in the stubs: the instructions for an AI coding tool ------------------------------------------
@@ -5875,7 +6411,8 @@ Class cTestBuilder is a cObject
 
     // AGENTS.md for the stubs in sFolder: what an AI coding tool needs to fill them in - the riskiest methods (the
     // iTop first of Analysis.aRisk), how to fill in a stub, and how to compile and run the test program sProgram ("" when
-    // the workspace has none) with sDfCli ("" when this computer has no df-cli). sWritten is the date. The first
+    // the workspace has none) with sDfCli, the compiler (CompilerFile: df-cli, or an INI workspace's DfCompConsole; ""
+    // when this computer has none). sWritten is the date. The first
     // line marks the file as this program's (CS_BuilderAgentsMark): only such a file is replaced. Pure, but for
     // whether the test program's .cfg is there (--cfg).
     Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Integer iDFUnitKind Returns String[]
@@ -6169,7 +6706,7 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
             // 2026-12-17: Codex ran the test program in its elevated sandbox - as the Windows user CodexSandboxOffline,
             // on a hidden desktop. Every run hung at a message box nobody saw (its sound was heard), and wrote no results.
-            Move "**In a sandbox (Codex CLI on Windows, say): run df-cli and the test program outside it.** Ask the user's permission" to asOut[SizeOfArray(asOut)]
+            Move "**In a sandbox (Codex CLI on Windows, say): run the compiler and the test program outside it.** Ask the user's permission" to asOut[SizeOfArray(asOut)]
             Move "to run each of the two commands below unsandboxed (escalated). Inside the sandbox they run as another Windows user," to asOut[SizeOfArray(asOut)]
             Move "on a desktop nobody sees: a DataFlex message box there waits for a click that never comes, the run hangs, and no" to asOut[SizeOfArray(asOut)]
             Move "results are written. Writing the test files needs no such permission." to asOut[SizeOfArray(asOut)]
@@ -6178,14 +6715,14 @@ Class cTestBuilder is a cObject
                 Move ("After each file you fill in: compile the test program, from the workspace folder `" + sHome + "`:") to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
                 Move "```" to asOut[SizeOfArray(asOut)]
-                Move ('"' + sDfCli + '" ' + BuildArguments(Self, Analysis, sProgram)) to asOut[SizeOfArray(asOut)]
+                Move (CompileCommandLine(Self, Analysis, sProgram, sDfCli)) to asOut[SizeOfArray(asOut)]
                 Move "```" to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
                 Move ("A compile error names the file and line: fix the test file, not the code under test. Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
             End
             Else Begin
-                Move "After each file you fill in: ask the user to compile the test program in the DataFlex Studio (this computer has" to asOut[SizeOfArray(asOut)]
-                Move ("no df-cli). Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
+                Move ("After each file you fill in: ask the user to compile the test program in the DataFlex" + If(Analysis.WS.bIni, (" " + Analysis.WS.sDfVersion), "") + " Studio (this computer has") to asOut[SizeOfArray(asOut)]
+                Move ("no command-line compiler for it). Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
             End
             Move "" to asOut[SizeOfArray(asOut)]
             Move "```" to asOut[SizeOfArray(asOut)]
@@ -6358,7 +6895,7 @@ Class cTestBuilder is a cObject
         Move False to bClaude
         If (IsOwnAgentsFile(Self, (sFolder + CS_BuilderAgentsFile))) Begin
             Get LastRunFailures Analysis sProgram (&iTests) to aFailures
-            Get WriteTextLines (sFolder + CS_BuilderAgentsFile) (AgentLines(Self, Analysis, iTop, sFolder, sProgram, DfCliFile(Self), sWritten, aFailures, DFUnitKind(Self, Analysis))) to bAgents
+            Get WriteTextLines (sFolder + CS_BuilderAgentsFile) (AgentLines(Self, Analysis, iTop, sFolder, sProgram, CompilerFile(Self, Analysis.WS, sProgram), sWritten, aFailures, DFUnitKind(Self, Analysis))) to bAgents
         End
         Else Begin
             Move ("  " + CS_BuilderAgentsFile + " is there already, and not DFUnitTestBuilder's: it was left as it is.") to asLog[SizeOfArray(asLog)]
@@ -6591,7 +7128,9 @@ Class cTestBuilder is a cObject
             If (Trim(asOutput[iItem]) <> "") Begin
                 Move ("    " + Trim(asOutput[iItem])) to asAll[SizeOfArray(asAll)]
                 // an error, and the "While compiling <file>:" line that names the file of the errors under it
-                If (Lowercase(asOutput[iItem]) contains "error" or Left(Lowercase(Trim(asOutput[iItem])), 15) = "while compiling") Begin
+                // not DfCompConsole's summary ("Total Errors   : 1") nor the files it reads ("Including file:
+                // ErrorSystem.pkg"): the error lines say it
+                If ((Lowercase(asOutput[iItem]) contains "error" and Left(Lowercase(Trim(asOutput[iItem])), 6) <> "total " and Left(Lowercase(Trim(asOutput[iItem])), 10) <> "including " and Left(Lowercase(Trim(asOutput[iItem])), 6) <> "using ") or Left(Lowercase(Trim(asOutput[iItem])), 15) = "while compiling") Begin
                     Move ("    " + Trim(asOutput[iItem])) to asErrors[SizeOfArray(asErrors)]
                 End
             End
@@ -6754,7 +7293,12 @@ Class cTestBuilder is a cObject
         Integer iToolExit iItem
         Boolean bVoid
 
-        Get DfCliFile to sDfCli
+        // df-cli for a DataFlex 26 workspace; DfCompConsole of its own release for an INI one (CompilerFile)
+        Get CompilerFile Analysis.WS sProgram to sDfCli
+        If (sDfCli = "" and Analysis.WS.bIni) Begin
+            Move ("The console compiler of DataFlex " + Analysis.WS.sDfVersion + ", DfCompConsole.exe, was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex " + Analysis.WS.sDfVersion + " Studio.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
         If (sDfCli = "") Begin
             Move "DataFlex's df-cli.exe was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex Studio ('Open in Studio')." to asLog[SizeOfArray(asLog)]
             Function_Return False
@@ -6766,7 +7310,7 @@ Class cTestBuilder is a cObject
         End
         Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-build.txt") to sOutput
         Move (rfDeleteFile(sOutput)) to bVoid
-        Move ('/c ""' + sDfCli + '" ' + BuildArguments(Self, Analysis, sProgram) + ' > "' + sOutput + '" 2>&1"') to sParams
+        Move ('/c "' + CompileCommandLine(Self, Analysis, sProgram, sDfCli) + ' > "' + sOutput + '" 2>&1"') to sParams
         Move (RunShown(Self, Trim(sComSpec), sParams, Analysis.WS.sHome, CI_BuilderBuildSeconds, piExpectedBuildSeconds(Self))) to iToolExit
         Set piBuildSeconds to (piRunSeconds(Self))
         Set pasCompileErrors to asShown
@@ -6775,7 +7319,7 @@ Class cTestBuilder is a cObject
         End
 
         If (iToolExit = CI_RDCRunToolTimedOut) Begin
-            Move ("The test program was not compiled: df-cli was still running after " + String(CI_BuilderBuildSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+            Move ("The test program was not compiled: the compiler was still running after " + String(CI_BuilderBuildSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
         End
         Else Begin
             Move "The test program did not compile. Fix the test file the error names - not the code under test:" to asLog[SizeOfArray(asLog)]
@@ -6935,9 +7479,9 @@ Class cTestBuilder is a cObject
             Move Analysis.WS.sError to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpRefused
         End
-        Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
-        If (Sws.sDfVersion = "") Begin
-            Move ("A test program is set up in a DataFlex 26 workspace only (a .sws file in JSON), and " + Analysis.WS.sSwsFile + " is of an earlier release.") to asLog[SizeOfArray(asLog)]
+        // the button offers Write test stubs instead for such a workspace (CanSetUpTestProgram): not reached from it
+        If (CanSetUpTestProgram(Self, Analysis.WS.sSwsFile) = False) Begin
+            Move ("A test program cannot be set up in " + Analysis.WS.sSwsFile + ": DFUnit has no library file for DataFlex " + Analysis.WS.sDfVersion + ".") to asLog[SizeOfArray(asLog)]
             Move "Use '2. Write test stubs' instead, and add DFUnit's test program to the workspace by hand (SetupUnitTests.bat in DFUnit)." to asLog[SizeOfArray(asLog)]
             Function_Return CI_BuilderSetUpRefused
         End
@@ -7009,6 +7553,30 @@ Class cTestBuilder is a cObject
         // installed - when asked
         Get DFUnitState Analysis to iState
         Move (bAddDFUnit and iState <> CI_DFUnitThere) to bInstall
+        // an INI workspace (DataFlex 25, say): DFUnit fetched as a library, the .sws and Config.ws changed
+        If (Analysis.WS.bIni) Begin
+            Move False to bOk
+            If (bInstall) Begin
+                Get InstallDFUnitIni Analysis.WS (&asLog) to bOk
+            End
+            Move CS_BuilderTestFolder to asFixtures[0]
+            Move (ResizeArray(asFixtures, 1)) to asFixtures
+            // named when the user agreed to get it, also when it could not be fetched: asLog then says how to get it,
+            // and once it is unpacked there the workspace loads it
+            Get ChangeIniWorkspace Analysis.WS True (bInstall and iState = CI_DFUnitNone) asFixtures (&asLog) to bOk
+            If (bOk = False) Begin
+                Function_Return CI_BuilderSetUpFailed
+            End
+            If (bInstall = False and iState = CI_DFUnitNone) Begin
+                Move ("DFUnit was not added: add it to the workspace as a library - " + CS_BuilderDFUnitPage + " - before you compile " + CS_BuilderTestProgram + ".") to asLog[SizeOfArray(asLog)]
+            End
+            Move ("Next: if the workspace is open in the DataFlex " + Analysis.WS.sDfVersion + " Studio, close it and open it again.") to asLog[SizeOfArray(asLog)]
+            Move ("Compile " + CS_BuilderTestProgram + ", and fill in each TODO of the stubs: by hand, or with an AI coding tool - " + CS_BuilderAgentsFile + " tells it how.") to asLog[SizeOfArray(asLog)]
+            If (bInstall and DFUnitState(Self, Analysis) <> CI_DFUnitThere) Begin
+                Function_Return CI_BuilderSetUpNotInstalled
+            End
+            Function_Return CI_BuilderSetUpDone
+        End
         Get ChangeSws Analysis.WS True (bAddDFUnit and iState = CI_DFUnitNone) (&sBackup) (&asLog) to bOk
         If (bOk = False) Begin
             Function_Return CI_BuilderSetUpFailed

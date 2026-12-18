@@ -514,7 +514,7 @@
             Send Assert (sAll contains ('--output-dir "' + sRoot + 'Programs"')) "into the Programs folder - no \ before the closing quote"
             Send Assert (sAll contains "Start-Process .\UnitTests64.exe -ArgumentList '-c -o UnitTests.results.xml --coverage UnitTests.coverage.txt' -Wait") "the run command, from the current folder, waiting for it"
             Send Assert (sAll contains "Read the results in `UnitTests.results.xml`") "where to read the results: the console report cannot be redirected"
-            Send Assert (sAll contains "run df-cli and the test program outside it") "a sandboxed AI tool runs the compile and the tests as the user"
+            Send Assert (sAll contains "run the compiler and the test program outside it") "a sandboxed AI tool runs the compile and the tests as the user"
             Send Assert (sAll contains ("write that same summary into `" + sRoot + "UnitTests\AIDone.txt`")) "the done file, beside AGENTS.md"
             Send Assert (sAll contains "never `Lock` before `Reread`") "Lock + Reread is two lock levels: error 4236 at exit"
             Send Assert (sAll contains "must send `UnExpectError` itself") "DFUnit keeps an expected error until the test ends it"
@@ -882,6 +882,78 @@
 
         // The AI tools step 3 can start: each one's program and how it takes its first instruction; Other...'s
         // command line as typed; and the cmd.exe parameters with the instruction in place
+        // Step 2 sets up a test program in a DataFlex 26 workspace only, a .sws in JSON: an INI one gets stubs only
+        {Published = True}
+        Procedure TestBuilder_CanSetUpTestProgram
+            String[] asLines asWs
+            Move "[Workspace]" to asWs[0]
+            Move "Home=..\" to asWs[1]
+            Move "AppSrcPath=.\AppSrc" to asWs[2]
+            Send _WriteFile (_Root(Self) + "Old\Programs\Config.ws") asWs
+            Send _WriteFile (_Root(Self) + "Old\AppSrc\App.src") asWs
+            Move "[Properties]" to asLines[0]
+            Move "Version=25.0" to asLines[1]
+            Move "[WorkspacePaths]" to asLines[2]
+            Move "ConfigFile=.\Programs\Config.ws" to asLines[3]
+            Send _WriteFile (_Root(Self) + "Old\Old25.0.sws") asLines
+            Send Assert (CanSetUpTestProgram(oBuilder, (_Root(Self) + "Old\Old25.0.sws"))) "a DataFlex 25 workspace: DFUnit has a library file for it"
+            Move "Version=18.2" to asLines[1]
+            Send _WriteFile (_Root(Self) + "Old\Older.sws") asLines
+            Send AssertFalse (CanSetUpTestProgram(oBuilder, (_Root(Self) + "Old\Older.sws"))) "a release DFUnit has no library file for: Write test stubs"
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move '{ "version": 1, "df": "26.0", "paths": { "appSrc": [ "AppSrc" ] }, "projects": [ "App.src" ] }' to asLines[0]
+            Send _WriteFile (_Root(Self) + "Old\New.sws") asLines
+            Send Assert (CanSetUpTestProgram(oBuilder, (_Root(Self) + "Old\New.sws"))) "a DataFlex 26 workspace: Set up test program"
+            Send AssertFalse (CanSetUpTestProgram(oBuilder, (_Root(Self) + "NoSuch.sws"))) "no workspace file"
+        End_Procedure
+
+        // An INI workspace (DataFlex 25 and earlier): the test program and DFUnit named in its .sws, the test folder
+        // added to its Config.ws - each only once, the rest kept as it is
+        {Published = True}
+        Procedure TestBuilder_IniWorkspaceChanges
+            String[] asSws asNew asWs
+            Move "[Properties]" to asSws[0]
+            Move "Version=25.0" to asSws[1]
+            Move "[Libraries]" to asSws[2]
+            Move "Lib1=Libraries\A\A25.0.sws" to asSws[3]
+            Move "Lib4=Libraries\B\B25.0.sws" to asSws[4]
+            Move "[Projects]" to asSws[5]
+            Move "Project0=App.src" to asSws[6]
+            Move "Project1=Tool.src" to asSws[7]
+            Move "" to asSws[8]
+            Send AssertSAreEqual "Project2" (IniNextKey(oBuilder, asSws, "Projects", "Project", 0)) "after the highest"
+            Send AssertSAreEqual "Lib5" (IniNextKey(oBuilder, asSws, "Libraries", "Lib", 1)) "after Lib4, not Lib3"
+            Send AssertSAreEqual "Lib1" (IniNextKey(oBuilder, asSws, "Nothing", "Lib", 1)) "none yet"
+            Send AssertSAreEqual "Libraries\DFUnit\DFUnit-25.0.sws" (DFUnitIniLibrary(oBuilder, "25.0"))
+            Send AssertSAreEqual "" (DFUnitIniLibrary(oBuilder, "18.2")) "no library file for it"
+
+            Get IniSwsWithTestProgram of oBuilder asSws True (DFUnitIniLibrary(oBuilder, "25.0")) to asNew
+            Send AssertIAreEqual 11 (SizeOfArray(asNew)) "two lines added"
+            Send AssertSAreEqual "Lib5=Libraries\DFUnit\DFUnit-25.0.sws" asNew[5] "at the end of [Libraries]"
+            Send AssertSAreEqual "Project2=UnitTests.src" asNew[9] "at the end of [Projects], before the empty last line"
+            Send AssertSAreEqual "" asNew[10] "the file still ends with a line end"
+            Get IniSwsWithTestProgram of oBuilder asNew True (DFUnitIniLibrary(oBuilder, "25.0")) to asSws
+            Send AssertIAreEqual 11 (SizeOfArray(asSws)) "nothing added twice"
+
+            Move "[Workspace]" to asWs[0]
+            Move "Home=..\" to asWs[1]
+            Move "AppSrcPath=.\AppSrc" to asWs[2]
+            Move "ProgramPath=.\Programs" to asWs[3]
+            Move "UnitTests" to asNew[0]
+            Move (ResizeArray(asNew, 1)) to asNew
+            Get IniWsWithSourceFolders of oBuilder asWs asNew to asWs
+            Send AssertSAreEqual "AppSrcPath=.\AppSrc;UnitTests" asWs[2] "added to the source folders"
+            Move ".\unittests\" to asNew[0]
+            Get IniWsWithSourceFolders of oBuilder asWs asNew to asWs
+            Send AssertSAreEqual "AppSrcPath=.\AppSrc;UnitTests" asWs[2] "there already, written another way"
+            Send AssertIAreEqual 4 (SizeOfArray(asWs)) "no line added"
+
+            Move (ResizeArray(asWs, 1)) to asWs
+            Get IniLinesWithValue of oBuilder asWs "Libraries" "Lib1" "X.sws" to asWs
+            Send AssertSAreEqual "[Libraries]" asWs[1] "a section added"
+            Send AssertSAreEqual "Lib1=X.sws" asWs[2]
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_AITools
             String[] asNames
@@ -2858,7 +2930,7 @@
         End_Procedure
 
         {Published = True}
-        Procedure TestBuilder_SetUpRefusesAnIniWorkspace
+        Procedure TestBuilder_SetUpRefusesAnUnknownIniRelease
             String sRoot
             String[] asLines asLog
             tBuilderWorkspace WS
@@ -2880,8 +2952,54 @@
             Get Analyze of oBuilder WS to Analysis
             Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
             Send AssertIAreEqual CI_BuilderSetUpRefused iResult
-            Send Assert (asLog[0] contains "DataFlex 26 workspace only") "says why"
+            Send Assert (asLog[0] contains "DFUnit has no library file for DataFlex") "says why: an INI workspace that names no release"
             Send AssertFalse (vFilePathExists(sRoot + "UnitTests")) "nothing written"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // A DataFlex 25 workspace gets a test program as a DataFlex 26 one does: the test folder and its files, the
+        // test program named in its .sws and the folder in its Config.ws, each old file kept as a backup. Without the
+        // answer to get DFUnit, nothing is fetched and DFUnit is not named.
+        {Published = True}
+        Procedure TestBuilder_SetUpInAnIniWorkspace
+            String sRoot
+            String[] asLines asLog asSws asWs
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            Integer iResult
+            Boolean bOk
+
+            Move (_Root(Self) + "SetUpIni25\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move "[Properties]" to asLines[0]
+            Move "Version=25.0" to asLines[1]
+            Move "[WorkspacePaths]" to asLines[2]
+            Move "ConfigFile=.\Programs\Config.ws" to asLines[3]
+            Move "[Projects]" to asLines[4]
+            Move "Project0=Shop.src" to asLines[5]
+            Send _WriteFile (sRoot + "Shop25.0.sws") asLines
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move "[Workspace]" to asLines[0]
+            Move "Home=..\" to asLines[1]
+            Move "AppSrcPath=.\AppSrc" to asLines[2]
+            Move "ProgramPath=.\Programs" to asLines[3]
+            Send _WriteFile (sRoot + "Programs\Config.ws") asLines
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") (_SamplePackage(Self))
+
+            Get ReadWorkspace of oBuilder (sRoot + "Shop25.0.sws") to WS
+            Send Assert WS.bIni "read as an INI workspace"
+            Get Analyze of oBuilder WS to Analysis
+            Get SetUpTestProgram of oBuilder Analysis 20 False (&asLog) to iResult
+            Send AssertIAreEqual CI_BuilderSetUpDone iResult (StrJoinFromArray(asLog, " | "))
+            Send Assert (vFilePathExists(sRoot + "UnitTests\UnitTests.src")) "the test program written"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "Shop25.0.sws")) to asSws
+            Send AssertSAreEqual "UnitTests.src" (IniValue(oBuilder, &asSws, "Projects", "Project1")) "named among the projects"
+            Send AssertSAreEqual "" (IniValue(oBuilder, &asSws, "Libraries", "Lib1")) "DFUnit not named without the answer to get it"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "Programs\Config.ws")) to asWs
+            Send AssertSAreEqual ".\AppSrc;UnitTests" (IniValue(oBuilder, &asWs, "Workspace", "AppSrcPath")) "the test folder among the source folders"
+            Send Assert (vFilePathExists(sRoot + "Shop25.0.sws.bak")) "the old workspace file kept"
+            Send Assert (vFilePathExists(sRoot + "Programs\Config.ws.bak")) "the old Config.ws kept"
+            Send AssertFalse (vFilePathExists(sRoot + "Libraries")) "nothing fetched"
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 

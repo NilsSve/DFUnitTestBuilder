@@ -48,6 +48,10 @@ Object oTestBuilder is a cRDCView
     Property String[] pasTestResults
     // True when the workspace has a test program to compile - Run tests is enabled only then
     Property Boolean pbHasTestProgram False
+    // True when step 2 can set up a test program in the workspace (CanSetUpTestProgram: a DataFlex 26 workspace).
+    // False for one of an earlier release: step 2 writes test stubs there, even without a test program (2026-12-18:
+    // a DataFlex 25 workspace was offered Set up test program, refused it, and was never offered anything else)
+    Property Boolean pbCanSetUp True
     // For the Next line: the stubs still with a TODO (-1 = not known: set up since the last analysis), the last
     // Run tests' failed tests (-1 = none run yet, -2 = the tests did not run), and the folder Write test stubs wrote
     // into since the last analysis ("" = none)
@@ -160,6 +164,7 @@ Object oTestBuilder is a cRDCView
         Set pResult to NoResult
         Set pasTestResults to asNone
         Set pbHasTestProgram to False
+        Set pbCanSetUp to True
         Set piPendingStubs to 0
         Set piNewStubs to -1
         Set pasNoStub to asNone
@@ -246,6 +251,7 @@ Object oTestBuilder is a cRDCView
         End
         // Run tests needs a test program to compile: Set up test program writes one
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
+        Set pbCanSetUp to (WS.sError = "" and CanSetUpTestProgram(oBuilder, Analysis.WS.sSwsFile))
         Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
         Set psStubsWritten to ""
         Set psAIStarted to ""
@@ -699,11 +705,33 @@ Object oTestBuilder is a cRDCView
     // step. A package the workspace file names already, on a computer without df-cli, is not asked about: only the
     // Studio can install it, and it does so by itself.
     Function AskInstallDFUnit Integer iState String sIntro String sNo Returns Boolean
-        String sCRLF sWhat sYes
+        tBuilderResult Analysis
+        String sCRLF sWhat sYes sFolder
         Integer iAnswer
         Boolean bDfCli
 
         Move (Character(13) + Character(10)) to sCRLF
+        // a workspace of an earlier release (an INI .sws): DFUnit is fetched with git, as a library (InstallDFUnitIni)
+        Get pResult to Analysis
+        If (Analysis.WS.bIni) Begin
+            Get DFUnitIniFolder of oBuilder Analysis.WS to sFolder
+            If (iState = CI_DFUnitNotInstalled) Begin
+                Move ("The workspace file names DFUnit as a library, but " + sFolder + " does not have it.") to sWhat
+            End
+            Else Begin
+                Move "The workspace does not have DFUnit - neither as a library nor in its source folders." to sWhat
+            End
+            If (AIToolFile(oBuilder, "git") <> "") Begin
+                Move ("Yes: git fetches RDC DFUnit " + CS_BuilderDFUnitVersion + " from GitHub (" + CS_BuilderDFUnitPage + ") into " + sFolder + If((iState = CI_DFUnitNone), (", and the workspace file names it as a library, " + DFUnitIniLibrary(oBuilder, Analysis.WS.sDfVersion)), "") + ". That can take a minute.") to sYes
+            End
+            Else Begin
+                Move ("Yes: you are told how to get it - git is not on this computer, so it cannot be fetched from here. Download RDC DFUnit " + CS_BuilderDFUnitVersion + " from " + CS_BuilderDFUnitPage + " and unpack it into " + sFolder + ".") to sYes
+            End
+            Get FTYesNoBox (sIntro + sWhat + sCRLF + sCRLF + "Get DFUnit now?" + sCRLF + sCRLF + ;
+                sYes + sCRLF + sCRLF + ;
+                "No: " + sNo) "Install DFUnit" MB_DEFBUTTON1 to iAnswer
+            Function_Return (iAnswer = MBR_Yes)
+        End
         Move (DfCliFile(oBuilder) <> "") to bDfCli
         If (iState = CI_DFUnitNotInstalled and bDfCli = False) Begin
             Function_Return False
@@ -804,7 +832,7 @@ Object oTestBuilder is a cRDCView
                     "For more tests: Write test stubs, and copy the stubs you want into the test program's folder.") "Set up test program"
                 Procedure_Return
             End
-            If (iState = CI_DFUnitNotInstalled and DfCliFile(oBuilder) = "") Begin
+            If (iState = CI_DFUnitNotInstalled and DfCliFile(oBuilder) = "" and Analysis.WS.bIni = False) Begin
                 Send FTInfoBox (Analysis.WS.sName + " has a test program already, " + sExisting + "." + sCRLF + sCRLF + ;
                     "The workspace file names DFUnit, but DFUnit is not installed, and it cannot be installed from here: DataFlex's df-cli.exe is not on this computer." + sCRLF + sCRLF + ;
                     "Open the workspace in the Studio: it installs DFUnit by itself.") "Set up test program"
@@ -832,7 +860,9 @@ Object oTestBuilder is a cRDCView
         End
         Get FTYesNoBox ("Set up a DFUnit test program for " + Analysis.WS.sName + "?" + sCRLF + sCRLF + ;
             "The test program, its root fixture and the test stubs for the methods the combo names go into a new folder: " + sFolder + sCRLF + sCRLF + ;
-            "The workspace file is changed to name that folder and the test program. The old one is kept beside it, as a .bak file." + sCRLF + sCRLF + ;
+            If(Analysis.WS.bIni, ;
+                ("The workspace file is changed to name the test program, and its " + Analysis.WS.sWsFile + " to have that folder among its source folders. The old ones are kept beside them, as .bak files."), ;
+                "The workspace file is changed to name that folder and the test program. The old one is kept beside it, as a .bak file.") + sCRLF + sCRLF + ;
             sWarning + ;
             "If the workspace is open in the Studio, close it first.") "Set up test program" (If((sWarning = ""), MB_DEFBUTTON1, MB_DEFBUTTON2)) to iAnswer
         If (iAnswer <> MBR_Yes) Begin
@@ -1383,8 +1413,10 @@ Object oTestBuilder is a cRDCView
         Get AnalyzeWorkspace to bOk
     End_Procedure
 
-    // The workspace opened in the DataFlex Studio this program runs on - to run the tests in its debugger.
+    // The workspace opened in the DataFlex Studio this program runs on - to run the tests in its debugger. A workspace
+    // of an earlier release opens in its own release's Studio (StudioFileFor): this one would rewrite its .sws as JSON.
     Procedure OpenInStudio
+        tBuilderWorkspace WS
         String[] asMissing
         String sSws sStudio sCRLF
         Integer iAnswer
@@ -1400,7 +1432,12 @@ Object oTestBuilder is a cRDCView
             Procedure_Return
         End
         Move (Character(13) + Character(10)) to sCRLF
-        Get StudioFile of oBuilder to sStudio
+        Get ReadWorkspace of oBuilder sSws to WS
+        Get StudioFileFor of oBuilder WS to sStudio
+        If (sStudio = "" and WS.bIni) Begin
+            Send FTInfoBox ("The DataFlex " + WS.sDfVersion + " Studio was not found on this computer. The workspace is of that release: the DataFlex 26 Studio would change its workspace file to its own form, which DataFlex " + WS.sDfVersion + " cannot read.") "Open in Studio"
+            Procedure_Return
+        End
         If (sStudio = "") Begin
             Send FTInfoBox "The DataFlex Studio was not found on this computer." "Open in Studio"
             Procedure_Return
@@ -1431,7 +1468,7 @@ Object oTestBuilder is a cRDCView
                 Procedure_Return
             End
         End
-        If (pbHasTestProgram(Self)) Begin
+        If (pbHasTestProgram(Self) or pbCanSetUp(Self) = False) Begin
             Send WriteTestStubs
         End
         Else Begin
@@ -1597,6 +1634,13 @@ Object oTestBuilder is a cRDCView
             End
             Function_Return (psAIStarted(Self) + " When it has finished, click 1. Analyze - then this line says what is next.")
         End
+        // a workspace of an earlier release than DataFlex 26: stubs, but no test program set up from here
+        If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) = False) Begin
+            If (psStubsWritten(Self) <> "") Begin
+                Function_Return "click 3. Fill in stubs to have an AI tool fill in the test stubs, or fill them in by hand. They are in the Stubs folder in 'Files go to'. To run them, the workspace needs DFUnit's test program. The builder cannot set one up for this DataFlex release, so add it by hand with SetupUnitTests.bat from DFUnit."
+            End
+            Function_Return "click 2. Write test stubs. The workspace has no unit tests yet, and the builder cannot set up a test program for this DataFlex release. It writes a test stub for each of the riskiest methods."
+        End
         If (pbHasTestProgram(Self) = False) Begin
             Function_Return "click 2. Set up test program - the workspace has no unit tests yet. It writes a test program, with a stub for each of the riskiest methods."
         End
@@ -1699,7 +1743,7 @@ Object oTestBuilder is a cRDCView
         String sNext
         // Which one is known only after an analysis: until then the step both have. It names how many stubs it writes,
         // when that is known and it has some to write.
-        If (pbHasTestProgram(Self) = False and psAnalyzed(Self) <> "") Begin
+        If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) and psAnalyzed(Self) <> "") Begin
             Set Label of oStep2_btn to "2. Set up test program..."
         End
         Else If (piNewStubs(Self) > 0 and Step2HasWork(Self)) Begin
