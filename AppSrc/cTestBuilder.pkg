@@ -79,16 +79,16 @@ Define CS_BuilderPromptMark    for "{prompt}"
 Define CS_BuilderCodexArguments for "-c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request"
 
 // The subfolder of CS_BuilderFolder new stubs are written to (NewStubsFolder)
-Define CS_BuilderStubsFolder for "Stubs"
+Define CS_BuilderStubsFolder    for "Stubs"
 // Kept tests: the methods Write test stubs has written a stub for, one a line - a stub deleted is not written again
-Define CS_BuilderStubsRecord for "StubsWritten.txt"
+Define CS_BuilderStubsRecord    for "StubsWritten.txt"
 // The record of the methods an Add more tests round added tests for, beside it: the next round gets the next ones
-Define CS_BuilderMoreRecord  for "MoreTestsDone.txt"
-Define CS_BuilderMoreRound   for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
+Define CS_BuilderMoreRecord     for "MoreTestsDone.txt"
+Define CS_BuilderMoreRound      for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
 // The methods no unit test can run, each with why, beside them - written by the AI tool or by hand: left off the lists
 Define CS_BuilderNotTestedRecord for "NotUnitTested.txt"
-Define CS_BuilderClaudeFile for "CLAUDE.md"
-Define CS_BuilderAgentsMark for "<!-- Written by DFUnitTestBuilder"
+Define CS_BuilderClaudeFile     for "CLAUDE.md"
+Define CS_BuilderAgentsMark     for "<!-- Written by DFUnitTestBuilder"
 
 // The test program SetUpTestProgram writes, and the DFUnit library it adds to the workspace: the release this
 // program is built with. The folder is the builder's own, DFUnitTests (StubFolder): until 2026-12-18 it was a
@@ -101,6 +101,7 @@ Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
 Define CS_BuilderDFUnitVersion for "0.1.5"
+
 // A workspace of an earlier release than DataFlex 26 (an INI .sws) gets DFUnit as a library: cloned from GitHub at
 // CS_BuilderDFUnitVersion (its release tag) into this folder under its home, named by the DFUnit-<release>.sws there.
 // The releases DFUnit has such a file for (2026-12-18, DFUnit 0.1.5).
@@ -109,38 +110,44 @@ Define CS_BuilderDFUnitIniVersions for "19.1,20.1,23.0,24.0,25.0"
 Define CS_BuilderDFUnitGitUrl      for "https://github.com/NilsSve/Library-DFUnit.git"
 
 // What SetUpTestProgram did
-Define CI_BuilderSetUpDone    for 0
-Define CI_BuilderSetUpRefused for 1     // nothing written: the log says why (a test program there already, ...)
-Define CI_BuilderSetUpFailed  for 2     // a file could not be written
-Define CI_BuilderSetUpNotInstalled for 3    // set up, but DFUnit could not be installed: the log says why
-Define CI_BuilderSetUpHasProgram for 4      // nothing set up: the workspace has a test program already
-Define CI_BuilderInstallSeconds for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
-Define CI_BuilderBuildSeconds   for 300     // df-cli build-file, compiling the test program, is ended after this
-Define CI_BuilderTestSeconds    for 600     // the test program, running the tests, is ended after this
+Define CI_BuilderSetUpDone          for 0
+Define CI_BuilderSetUpRefused       for 1       // nothing written: the log says why (a test program there already, ...)
+Define CI_BuilderSetUpFailed        for 2       // a file could not be written
+Define CI_BuilderSetUpNotInstalled  for 3       // set up, but DFUnit could not be installed: the log says why
+Define CI_BuilderSetUpHasProgram    for 4       // nothing set up: the workspace has a test program already
+Define CI_BuilderInstallSeconds     for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
+Define CI_BuilderBuildSeconds       for 300     // df-cli build-file, compiling the test program, is ended after this
+Define CI_BuilderTestSeconds        for 600     // the test program, running the tests, is ended after this
+
 // Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
-Define CI_BuilderMoreTop for 10
+Define CI_BuilderMoreTop            for 10
 // Add more tests: a method this many rounds added no test for - while they added tests for others - leaves the rounds
-Define CI_BuilderMoreRounds for 2
+Define CI_BuilderMoreRounds         for 2
 // A run's results: the tests that skip themselves listed with their reasons, at most - the rest are counted
-Define CI_BuilderSkipsShown for 10
+Define CI_BuilderSkipsShown         for 10
 // A run's results: the found bugs' lines are broken at spaces to fit this width, their indent included
-Define CI_BuilderWrapWidth for 100
+Define CI_BuilderWrapWidth          for 100
 // How many lines below a psAppSrcPath read into a variable are searched for that variable taken apart, at most - up
 // to the method's end (FolderListUseLines)
-Define CI_BuilderNearbyLines for 40
+Define CI_BuilderNearbyLines        for 40
 // The places a warning about the source folders names; the rest are counted (FolderListWarningLines)
-Define CI_BuilderFolderListShown for 10
+Define CI_BuilderFolderListShown    for 10
 
 // Where DFUnit is in a workspace (DFUnitState)
-Define CI_DFUnitNone         for 0
-Define CI_DFUnitNotInstalled for 1
-Define CI_DFUnitThere        for 2
+Enum_List
+    Define CI_DFUnitNone            
+    Define CI_DFUnitNotInstalled    
+    Define CI_DFUnitThere           
+End_Enum_List
 
 // Which DFUnit a workspace has (DFUnitKind): what its test program can do
-Define CI_DFUnitKindUnknown    for 0    // no DFUnit found in the workspace
-Define CI_DFUnitKindRDC        for 1    // RDC DFUnit 0.1.3 or later: records the methods the tests call (--coverage), runs one fixture (-f)
-Define CI_DFUnitKindNoCoverage for 2    // a test program of its own (cDFUnitTestApplication), no coverage: Data Access's DFUnit, or RDC DFUnit before 0.1.3
-Define CI_DFUnitKindOriginal   for 3    // no test program of its own: the tests run from a view of the program
+Enum_List
+    Define CI_DFUnitKindUnknown    // no DFUnit found in the workspace
+    Define CI_DFUnitKindRDC        // RDC DFUnit 0.1.3 or later: records the methods the tests call (--coverage), runs one fixture (-f)
+    Define CI_DFUnitKindNoCoverage // a test program of its own (cDFUnitTestApplication), no coverage: Data Access's DFUnit, or RDC DFUnit before 0.1.3
+    Define CI_DFUnitKindOriginal   // no test program of its own: the tests run from a view of the program
+End_Enum_List
+
 Define CS_BuilderDFUnitPage    for "https://github.com/NilsSve/Library-DFUnit"
 // The mark in a stub's TODO line (cTestCoverage writes it): a skipped test with it is a stub not filled in yet
 Define CS_BuilderStubTodo      for "TODO - not filled in yet"
@@ -223,11 +230,13 @@ Struct tBuilderResult
 End_Struct
 
 // The window's lists of methods (ListRows), one at a time
-Define CB_ListTestFirst  for 0     // worth a test, and no test calls them: riskiest first
-Define CB_ListMoreTests  for 1     // a test calls them, but they decide more than their tests try
-Define CB_ListHardToTest for 2     // in views, dialogs and programs, or of a window class
-Define CB_ListNotTested  for 3     // no unit test can run them, as NotUnitTested.txt says, with why
-Define CB_ListDeleted    for 4     // no test calls them, and their test stub was deleted (Analysis.asDeleted)
+Enum_List
+    Define CB_ListTestFirst  // worth a test, and no test calls them: riskiest first
+    Define CB_ListMoreTests  // a test calls them, but they decide more than their tests try
+    Define CB_ListHardToTest // in views, dialogs and programs, or of a window class
+    Define CB_ListNotTested  // no unit test can run them, as NotUnitTested.txt says, with why
+    Define CB_ListDeleted    // no test calls them, and their test stub was deleted (Analysis.asDeleted)
+End_Enum_List
 
 // One row of a list in the window (ListRows)
 Struct tBuilderListRow

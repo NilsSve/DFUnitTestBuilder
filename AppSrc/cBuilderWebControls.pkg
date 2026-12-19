@@ -1,0 +1,190 @@
+//****************************************************************************
+// $Module type: Class Package
+// $Module name: cBuilderWebControls.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-19
+//
+// Description : The builder window's fields and combos as FlexTron web controls (RDCFlexTron's cFTWebForm and
+//               cFTWebCombo), with what the window's code asked of the Windows controls they replace: a value it
+//               can read at any time, set at any time, and a list of choices it fills and reads back.
+//
+//               A web control's value lives in its page. It reaches the program in the control's OnChange, and
+//               a value the program sets reaches the page only once the page is up - before that, it is stored
+//               and served when the page loads (FTHostPageIsUp). So each class keeps the value it shows in a
+//               property of its own, psShown: set by the user's change (OnChange) and by ShowValue, and read
+//               by the window's code instead of the page.
+//
+//               A Windows form sends OnChange also when the program sets its value; a web control does not. So
+//               ShowValue sends the class's own event, OnValueChanged, when the value is a new one - the window's
+//               code that followed the Windows control's OnChange sits there and runs either way.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cFTLocalWebControlHost.pkg      // a web control needs a host Used before it
+Use cFTWebForm.pkg
+Use cFTWebCombo.pkg
+Use FTPageIsUp.pkg                  // FTHostPageIsUp - can the host's page take a live push now?
+
+// A field: the value it shows (psShown), set by the user or by ShowValue
+Class cBuilderWebForm is a cFTWebForm
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        { DesignTime=False }
+        Property String psShown ""
+    End_Procedure
+
+    // The value shown: stored for a page that loads, pushed to a page that is up. A new value sends OnValueChanged,
+    // as a Windows form's OnChange came when the program set its value.
+    Procedure ShowValue String sValue
+        Boolean bNew
+        Move (sValue <> psShown(Self)) to bNew
+        Set psShown to sValue
+        Set psValue to sValue
+        If (FTHostPageIsUp(Owner(Self))) Begin
+            WebSet psValue to sValue
+        End
+        If (bNew) Begin
+            Send OnValueChanged
+        End
+    End_Procedure
+
+    // The user changed the value (on leaving the field)
+    Procedure OnChange String sNewValue String sOldValue
+        Forward Send OnChange sNewValue sOldValue
+        If (sNewValue <> psShown(Self)) Begin
+            Set psShown to sNewValue
+            Send OnValueChanged
+        End
+    End_Procedure
+
+    // The value shown is a new one: the user's change, or ShowValue's
+    { MethodType=Event }
+    Procedure OnValueChanged
+    End_Procedure
+
+    // Shown at all, and enabled: stored, pushed to a page that is up, and only when new
+    Procedure ShowRender Boolean bRender
+        If (pbRender(Self) = bRender) Begin
+            Procedure_Return
+        End
+        Set pbRender to bRender
+        If (FTHostPageIsUp(Owner(Self))) Begin
+            WebSet pbRender to bRender
+        End
+    End_Procedure
+
+    Procedure ShowEnabled Boolean bEnabled
+        If (pbEnabled(Self) = bEnabled) Begin
+            Procedure_Return
+        End
+        Set pbEnabled to bEnabled
+        If (FTHostPageIsUp(Owner(Self))) Begin
+            WebSet pbEnabled to bEnabled
+        End
+    End_Procedure
+End_Class
+
+// A combo: its choices (pasItems), filled and read back as a Windows combo's (Combo_Delete_Data, Combo_Add_Item,
+// Combo_Value, Combo_Item_Count), and the choice it shows (psShown), set by the user or by ShowValue
+Class cBuilderWebCombo is a cFTWebCombo
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        { DesignTime=False }
+        Property String[] pasItems
+        { DesignTime=False }
+        Property String psShown ""
+    End_Procedure
+
+    // The choices, as a Windows combo's: emptied, added one by one, read back. They reach the page with ShowValue
+    // (Refill), or as the page loads (OnFill).
+    Procedure Combo_Delete_Data
+        String[] asNone
+        Set pasItems to asNone
+    End_Procedure
+
+    Procedure Combo_Add_Item String sItem
+        String[] asItems
+        Get pasItems to asItems
+        Move sItem to asItems[SizeOfArray(asItems)]
+        Set pasItems to asItems
+    End_Procedure
+
+    Function Combo_Value Integer iItem Returns String
+        String[] asItems
+        Get pasItems to asItems
+        If (iItem < 0 or iItem >= SizeOfArray(asItems)) Begin
+            Function_Return ""
+        End
+        Function_Return asItems[iItem]
+    End_Function
+
+    Function Combo_Item_Count Returns Integer
+        Function_Return (SizeOfArray(pasItems(Self)))
+    End_Function
+
+    // The page's list: the choices, each its own description
+    Procedure OnFill
+        String[] asItems
+        Integer iItem
+        Get pasItems to asItems
+        For iItem from 0 to (SizeOfArray(asItems) - 1)
+            Send AddComboItem asItems[iItem] asItems[iItem]
+        Loop
+    End_Procedure
+
+    // The choice shown, with the list as it is now: stored for a page that loads, pushed to a page that is up (the
+    // list first: a value not in the page's list would not show). A new choice sends OnValueChanged, as a Windows
+    // combo's OnChange came when the program set its value.
+    Procedure ShowValue String sValue
+        Boolean bNew
+        Move (sValue <> psShown(Self)) to bNew
+        Set psShown to sValue
+        Set psValue to sValue
+        If (FTHostPageIsUp(Owner(Self))) Begin
+            Send Refill
+            WebSet psValue to sValue
+        End
+        If (bNew) Begin
+            Send OnValueChanged
+        End
+    End_Procedure
+
+    // The user chose
+    Procedure OnChange String sNewValue String sOldValue
+        Forward Send OnChange sNewValue sOldValue
+        If (sNewValue <> psShown(Self)) Begin
+            Set psShown to sNewValue
+            Send OnValueChanged
+        End
+    End_Procedure
+
+    // The choice shown is a new one: the user's, or ShowValue's. It runs inside the web event when the user chose:
+    // a modal panel cannot open from there - hand that to the click relay (RelaySend, cFTClickRelay).
+    { MethodType=Event }
+    Procedure OnValueChanged
+    End_Procedure
+
+    // Shown at all, and enabled: stored, pushed to a page that is up, and only when new
+    Procedure ShowRender Boolean bRender
+        If (pbRender(Self) = bRender) Begin
+            Procedure_Return
+        End
+        Set pbRender to bRender
+        If (FTHostPageIsUp(Owner(Self))) Begin
+            WebSet pbRender to bRender
+        End
+    End_Procedure
+
+    Procedure ShowEnabled Boolean bEnabled
+        If (pbEnabled(Self) = bEnabled) Begin
+            Procedure_Return
+        End
+        Set pbEnabled to bEnabled
+        If (FTHostPageIsUp(Owner(Self))) Begin
+            WebSet pbEnabled to bEnabled
+        End
+    End_Procedure
+End_Class

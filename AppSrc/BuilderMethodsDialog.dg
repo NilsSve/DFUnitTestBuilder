@@ -2,17 +2,22 @@
 // test calls them, riskiest first), Need more tests (many branches, few tests) and Hard to test (in views, dialogs
 // and programs). Read only: a click on a column's header sorts by it, again the other way round.
 //
+// A FlexTron dialog (cFTModalPanel, RDCFlexTron, since 2026-12-19): the list stays a CodeJock grid, the counts a
+// native edit; the choice of list is a FlexTron combo (cBuilderWebCombo, cBuilderWebControls.pkg) and Close a framework
+// button (cFTWebButton), each on a grid host of 8 px columns (cFTGridHost).
+//
 // Main access message:  'Send ShowBuilderMethods'
-Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
-Use cRDCComboForm.pkg
+Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+Use cBuilderWebControls.pkg         // cBuilderWebCombo: the choice of list, with the value it shows
 Use cTextEdit.pkg
-Use cRDCButton.pkg
+Use cFTGridHost.pkg                 // the button's host - a grid of 8 px columns (RDCFlexTron)
+Use FTAllWebControlClasses.pkg      // cFTWebButton - Close
 Use cCJGrid.pkg
 Use cCJGridColumn.pkg
 Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid
 Use cTestBuilder.pkg
 
-Object oBuilderMethodsDialog is a cRDCModalPanel
+Object oBuilderMethodsDialog is a cFTModalPanel
     Set Label to "Methods"
     Set Size to 300 640
     Set piMinSize to 150 320
@@ -26,11 +31,9 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
     Property Handle phoBuilder 0
     Property Integer piTop 0
 
-    // The list the List combo names: CB_ListTestFirst, CB_ListMoreTests, CB_ListHardToTest, CB_ListNotTested or
-    // CB_ListDeleted
-    Function ListWanted Returns Integer
-        String sValue
-        Get Value of oList_cf to sValue
+    // The list a choice of the List combo names, by its first word: CB_ListTestFirst, CB_ListMoreTests,
+    // CB_ListHardToTest, CB_ListNotTested or CB_ListDeleted
+    Function ListOfItem String sValue Returns Integer
         If (Left(sValue, 4) = "Dele") Begin
             Function_Return CB_ListDeleted
         End
@@ -44,6 +47,11 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
             Function_Return CB_ListNotTested
         End
         Function_Return CB_ListTestFirst
+    End_Function
+
+    // The list the List combo names now
+    Function ListWanted Returns Integer
+        Function_Return (ListOfItem(Self, psShown(oList_cf(oListHost(Self)))))
     End_Function
 
     // The grid shows the list the List combo names
@@ -67,55 +75,63 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
         Set peAnchors to anTopLeftRight
     End_Object
 
-    // Which list the grid shows (ShowList)
-    Object oList_cf is a cRDCComboForm
-        Set Size to 13 260
-        Set Location to 70 54
-        Set Label to "Show in grid:"
-        Set Label_Justification_Mode to JMode_Right
-        Set Label_Col_Offset to 2
-        Set Entry_State to False
-        Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods no unit test can run, as NotUnitTested.txt in the tests' folder says, each with why - they are on no other list. 'Deleted stubs': methods with no test whose test stub was deleted, as not worth a test - shown only when there are any. Click a column header to sort by it."
+    // The choice of list, a FlexTron combo on a host of its own: 26 high, as a row of FlexTron controls needs
+    Object oListHost is a cFTGridHost
+        Set Location to 66 6
+        Set Size to 26 628
+        Set peAnchors to anTopLeftRight
+        Set piColumnCount to 59         // the combo's 58, with its label - and column 58
+        Set psColumnWidths to "58/minmax(0,1fr)"
 
-        // The choices, with how many methods each list holds - from the analysis shown, once there is one
-        Procedure Combo_Fill_List
-            tBuilderResult Analysis
-            If (phoBuilder(oBuilderMethodsDialog) = 0) Begin
-                Send Combo_Add_Item "Test first: methods that need a test and have none"
-                Send Combo_Add_Item "Need more tests: methods with more branches than tests"
-                Send Combo_Add_Item "Hard to test: methods in views, dialogs and programs"
-                Send Combo_Add_Item ("Not unit tested: methods that " + CS_BuilderNotTestedRecord + " lists, with why")
-                Procedure_Return
-            End
-            Get pResult of oBuilderMethodsDialog to Analysis
-            // the methods whose test stub was deleted are not in Test first: a list of their own, when there are any
-            // whole phrases with "methods" in them (2026-12-18: "54 worth a test, and no test calls them" read badly)
-            Send Combo_Add_Item ("Test first: " + String(SizeOfArray(Analysis.aRisk) - Analysis.iDeleted) + " methods that need a test and have none")
-            If (Analysis.iDeleted > 0) Begin
-                Send Combo_Add_Item ("Deleted stubs: " + String(Analysis.iDeleted) + " methods whose test stub was deleted")
-            End
-            Send Combo_Add_Item ("Need more tests: " + String(SizeOfArray(Analysis.aMore)) + " methods with more branches than tests")
-            Send Combo_Add_Item ("Hard to test: " + String(Analysis.iUI) + " methods in views, dialogs and programs")
-            Send Combo_Add_Item ("Not unit tested: " + String(SizeOfArray(Analysis.aNotTested)) + " methods that " + CS_BuilderNotTestedRecord + " lists, with why")
-        End_Procedure
+        // Which list the grid shows (ShowList)
+        Object oList_cf is a cBuilderWebCombo
+            Set piColumnIndex to 0
+            Set piColumnSpan to 58
+            Set psLabel to "Show in grid:"
+            Set piLabelOffset to 72
+            Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods no unit test can run, as NotUnitTested.txt in the tests' folder says, each with why - they are on no other list. 'Deleted stubs': methods with no test whose test stub was deleted, as not worth a test - shown only when there are any. Click a column header to sort by it."
 
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send Combo_Fill_List
-            Set Value to (Combo_Value(Self, 0))
-        End_Procedure
+            // The choices, with how many methods each list holds - from the analysis shown, once there is one
+            Procedure Combo_Fill_List
+                tBuilderResult Analysis
+                If (phoBuilder(oBuilderMethodsDialog) = 0) Begin
+                    Send Combo_Add_Item "Test first: methods that need a test and have none"
+                    Send Combo_Add_Item "Need more tests: methods with more branches than tests"
+                    Send Combo_Add_Item "Hard to test: methods in views, dialogs and programs"
+                    Send Combo_Add_Item ("Not unit tested: methods that " + CS_BuilderNotTestedRecord + " lists, with why")
+                    Procedure_Return
+                End
+                Get pResult of oBuilderMethodsDialog to Analysis
+                // the methods whose test stub was deleted are not in Test first: a list of their own, when there are any
+                // whole phrases with "methods" in them (2026-12-18: "54 worth a test, and no test calls them" read badly)
+                Send Combo_Add_Item ("Test first: " + String(SizeOfArray(Analysis.aRisk) - Analysis.iDeleted) + " methods that need a test and have none")
+                If (Analysis.iDeleted > 0) Begin
+                    Send Combo_Add_Item ("Deleted stubs: " + String(Analysis.iDeleted) + " methods whose test stub was deleted")
+                End
+                Send Combo_Add_Item ("Need more tests: " + String(SizeOfArray(Analysis.aMore)) + " methods with more branches than tests")
+                Send Combo_Add_Item ("Hard to test: " + String(Analysis.iUI) + " methods in views, dialogs and programs")
+                Send Combo_Add_Item ("Not unit tested: " + String(SizeOfArray(Analysis.aNotTested)) + " methods that " + CS_BuilderNotTestedRecord + " lists, with why")
+            End_Procedure
 
-        // Not while the window is made: setting the first choice sends OnChange before the grid exists
-        Procedure OnChange
-            If (phoBuilder(oBuilderMethodsDialog) <> 0) Begin
-                Send ShowList
-            End
-        End_Procedure
+            Procedure End_Construct_Object
+                Forward Send End_Construct_Object
+                Send Combo_Fill_List
+                Send ShowValue (Combo_Value(Self, 0))
+            End_Procedure
+
+            // Not while the window is made: setting the first choice sends OnValueChanged before the grid exists. A choice
+            // made in the page runs here inside the web event - the grid is filled there, which is safe; nothing opens.
+            Procedure OnValueChanged
+                If (phoBuilder(oBuilderMethodsDialog) <> 0) Begin
+                    Send ShowList
+                End
+            End_Procedure
+        End_Object
     End_Object
 
     Object oMethods_grd is a cCJGrid
-        Set Size to 191 628
-        Set Location to 86 6
+        Set Size to 177 628
+        Set Location to 94 6
         Set peAnchors to anAll
         Set pbReadOnly to True
         Set pbFocusSubItems to False
@@ -222,25 +238,36 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
         End_Procedure
     End_Object
 
-    Object oClose_btn is a cRDCButton
-        Set Label to "Close"
-        Set Size to 14 50
-        Set Location to 280 584
-        Set Default_State to True
+    // CLOSE at the bottom right, right-aligned with the grid. It runs in OnButtonClick, after the web click has
+    // returned (the library's click relay).
+    Object oMethodsButtons is a cFTGridHost
+        // 26 high: a row of FlexTron buttons needs that much (cFTGridHost) - with 20 its page scrolled, with a scroll bar
+        Set Location to 272 564
+        Set Size to 26 70
         Set peAnchors to anBottomRight
+        Set piColumnCount to 13         // column 0, then Close's 12
+        Set psColumnWidths to "0/1fr"   // column 0 takes the extra width
 
-        Procedure OnClick
-            Send Close_Panel
-        End_Procedure
+        Object oCloseBtn is a cFTWebButton
+            Set piColumnIndex to 1
+            Set piColumnSpan to 12
+            Set psCaption to "Close"
+            Set psCSSClass to "ftbtn ftbtn-primary ftg-close"
+            Set psToolTip to "Close the window. Esc does the same."
+
+            Procedure OnButtonClick
+                Send Close_Panel of oBuilderMethodsDialog
+            End_Procedure
+        End_Object
     End_Object
 
-    On_Key Key_Escape Send Close_Panel
+    On_Key kCancel Send Close_Panel
 
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject
-        Integer iTop eList
+        Integer iTop eList iItem iPick
         tBuilderResult Analysis
-        Handle hoBuilder
+        Handle hoBuilder hoList
         
         Forward Send Page iPageObject
         Get phoBuilder to hoBuilder
@@ -249,15 +276,28 @@ Object oBuilderMethodsDialog is a cRDCModalPanel
         Send BuilderDarkTitleBar (Window_Handle(Self))
         Set Label to ("Methods - " + Analysis.WS.sSwsFile)
         Set Value of oCounts_edt to (StrJoinFromArray(ListCountLines(hoBuilder, Analysis, iTop), (Character(13) + Character(10))))
-        Send Combo_Delete_Data of oList_cf
-        Send Combo_Fill_List   of oList_cf
-        Get ListWanted to eList  
-        Set Value of oList_cf to (Combo_Value(oList_cf, eList))
+        Move (oList_cf(oListHost(Self))) to hoList
+        Send Combo_Delete_Data of hoList
+        Send Combo_Fill_List   of hoList
+        // The list chosen the last time, found by what it names - not by its number, which is its place only while
+        // there is no 'Deleted stubs' choice: with one, the lists after Test first moved one down, and the window
+        // came back with the one above (2026-12-19). A list no longer offered: the first.
+        Get ListWanted to eList
+        Move 0 to iPick
+        For iItem from 0 to (Combo_Item_Count(hoList) - 1)
+            If (ListOfItem(Self, Combo_Value(hoList, iItem)) = eList) Begin
+                Move iItem to iPick
+            End
+        Loop
+        Send ShowValue of hoList (Combo_Value(hoList, iPick))
     End_Procedure  
     
     Procedure End_Construct_Object
         Forward Send End_Construct_Object
         Send BuilderDarkView Self
+        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too: BuilderDarkView gives the
+        // panel the native view grey, and the host stood out on it as a patch of another colour
+        Set Color to (FTWebBg())
     End_Procedure 
     
 End_Object

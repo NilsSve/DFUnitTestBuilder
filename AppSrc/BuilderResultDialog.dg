@@ -2,15 +2,19 @@
 //
 // It can be long - a line per stub file, and a run for every method worth a test writes hundreds - so it is a
 // window to resize, with the text in a read-only edit that scrolls, not a message box: FTInfoBox's box has a fixed
-// size, as Windows' own message box has. Esc and OK close it.
+// size, as Windows' own message box has. Esc, Enter and Close close it.
+//
+// A FlexTron dialog (cFTModalPanel, RDCFlexTron, since 2026-12-19): the text stays a native edit, and Close is a
+// framework button (cFTWebButton) on a grid host of 8 px columns (cFTGridHost), as DFRefactorFT's dialogs have.
 //
 // Main access message:  'Send ShowBuilderResult'
-Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
+Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
 Use cTextEdit.pkg
-Use cRDCButton.pkg
+Use cFTGridHost.pkg                 // the button's host - a grid of 8 px columns (RDCFlexTron)
+Use FTAllWebControlClasses.pkg      // cFTWebButton - Close
 Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
 
-Object oBuilderResultDialog is a cRDCModalPanel
+Object oBuilderResultDialog is a cFTModalPanel
     Set Label to "Write test stubs"
     Set Size to 230 460
     Set piMinSize to 120 240
@@ -22,7 +26,7 @@ Object oBuilderResultDialog is a cRDCModalPanel
     Property String psText ""
 
     Object oResult_edt is a cTextEdit
-        Set Size to 192 428
+        Set Size to 186 428
         Set Location to 6 6
         Set Read_Only_State to True
         Set psTypeFace to "Consolas"
@@ -30,19 +34,31 @@ Object oBuilderResultDialog is a cRDCModalPanel
         Set peAnchors to anAll
     End_Object
 
-    Object oOK_btn is a cRDCButton
-        Set Label to "Close"
-        Set Size to 14 50
-        Set Location to 202 404
-        Set Default_State to True
+    // CLOSE at the bottom right, right-aligned with the text. It runs in OnButtonClick, after the web click has
+    // returned (the library's click relay).
+    Object oResultButtons is a cFTGridHost
+        // 26 high: a row of FlexTron buttons needs that much (cFTGridHost) - with 20 its page scrolled, with a scroll bar
+        Set Location to 194 364
+        Set Size to 26 70
         Set peAnchors to anBottomRight
+        Set piColumnCount to 13         // column 0, then Close's 12
+        Set psColumnWidths to "0/1fr"   // column 0 takes the extra width
 
-        Procedure OnClick
-            Send Close_Panel
-        End_Procedure
+        Object oCloseBtn is a cFTWebButton
+            Set piColumnIndex to 1
+            Set piColumnSpan to 12
+            Set psCaption to "Close"
+            Set psCSSClass to "ftbtn ftbtn-primary ftg-close"
+            Set psToolTip to "Close the window. Esc or Enter does the same."
+
+            Procedure OnButtonClick
+                Send Close_Panel of oBuilderResultDialog
+            End_Procedure
+        End_Object
     End_Object
 
-    On_Key Key_Escape Send Close_Panel
+    On_Key kCancel Send Close_Panel
+    On_Key kEnter  Send Close_Panel
 
     // In the dark theme the title bar is dark too - once the window exists. The title and text ShowBuilderResult set.
     Procedure Page Integer iPageObject
@@ -55,6 +71,9 @@ Object oBuilderResultDialog is a cRDCModalPanel
     Procedure End_Construct_Object
         Forward Send End_Construct_Object
         Send BuilderDarkView Self
+        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too: BuilderDarkView gives the
+        // panel the native view grey, and the host stood out on it as a patch of another colour
+        Set Color to (FTWebBg())
     End_Procedure
 End_Object
 

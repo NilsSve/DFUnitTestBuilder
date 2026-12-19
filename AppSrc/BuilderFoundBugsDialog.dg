@@ -3,17 +3,21 @@
 // fails - and its test's code, with its line numbers. 'Show in Explorer' opens its test file's folder, the file
 // selected. Read only.
 //
+// A FlexTron dialog (cFTModalPanel, RDCFlexTron, since 2026-12-19): the list stays a CodeJock grid and the code a
+// native edit; the buttons are framework buttons (cFTWebButton) on a grid host of 8 px columns (cFTGridHost).
+//
 // Main access message:  'Send ShowFoundBugs'
-Use cRDCModalPanel.pkg              // Border_Thick: a size grip at the bottom right - RDCToolsLib
+Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
 Use cTextEdit.pkg
-Use cRDCButton.pkg
+Use cFTGridHost.pkg                 // the buttons' host - a grid of 8 px columns (RDCFlexTron)
+Use FTAllWebControlClasses.pkg      // cFTWebButton - Show in Explorer and Close
 Use cCJGrid.pkg
 Use cCJGridColumn.pkg
 Use vWin32fh.pkg                    // vShellExecute
 Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid, FTInfoBox
 Use cTestBuilder.pkg
 
-Object oBuilderFoundBugsDialog is a cRDCModalPanel
+Object oBuilderFoundBugsDialog is a cFTModalPanel
     Set Label to "Found bugs"
     Set Size to 300 640
     Set piMinSize to 150 320
@@ -27,6 +31,9 @@ Object oBuilderFoundBugsDialog is a cRDCModalPanel
     Property tBuilderTestFailure[] paBugs
     Property Handle phoBuilder 0
     Property String psHome ""
+    // The found bug chosen when Show in Explorer was clicked, read in its OnClick - inside the web click.
+    // ShowInExplorer, run after the click, uses it: a grid read from after the click faults err 98 (DFRefactorFT).
+    Property Integer piCapBug -1
 
     // The found bug the grid's row is: its rows are in the order of paBugs - the header does not sort. -1: none.
     Function SelectedBug Returns Integer
@@ -130,7 +137,7 @@ Object oBuilderFoundBugsDialog is a cRDCModalPanel
 
     // The chosen found bug: its test, file, bug, how it fails, and its test's code with line numbers
     Object oCode_edt is a cTextEdit
-        Set Size to 170 628
+        Set Size to 164 628
         Set Location to 106 6
         Set Read_Only_State to True
         Set psTypeFace to "Consolas"
@@ -138,50 +145,73 @@ Object oBuilderFoundBugsDialog is a cRDCModalPanel
         Set peAnchors to anAll
     End_Object
 
-    // The chosen test's file in Windows Explorer, selected - to open from there in the Studio. Opening it in the
-    // Studio from here failed whenever the Studio had the workspace open, which locks it (2026-12-13).
-    Object oExplorer_btn is a cRDCButton
-        Set Label to "Show in Explorer"
-        Set Size to 14 70
-        Set Location to 280 508
+    /* SHOW IN EXPLORER / CLOSE at the bottom right, right-aligned with the code. Each runs in OnButtonClick, after
+       the web click has returned (the library's click relay). Show in Explorer reads the chosen row in its OnClick
+       first, inside the click. */
+    Object oBugsButtons is a cFTGridHost
+        // 26 high: a row of FlexTron buttons needs that much (cFTGridHost) - with 20 its page scrolled, with a scroll bar
+        Set Location to 272 474
+        Set Size to 26 160
         Set peAnchors to anBottomRight
-        Set psToolTip to "Open the folder of the chosen test's file in Windows Explorer, with the file selected - to open it from there in the Studio. Its line number is in the box above: Ctrl+G in the Studio goes to it."
+        Set piColumnCount to 31         // column 0, then Show in Explorer's 18 and Close's 12
+        Set psColumnWidths to "0/1fr"   // column 0 takes the extra width
 
-        Procedure OnClick
-            tBuilderTestFailure[] aBugs
-            Integer iBug
+        Object oExplorerBtn is a cFTWebButton
+            Set piColumnIndex to 1
+            Set piColumnSpan to 18
+            Set psCaption to "Show in Explorer"
+            Set psCSSClass to "ftbtn ftg-folderopen"
+            Set psToolTip to "Open the folder of the chosen test's file in Windows Explorer, with the file selected, to open it from there in the Studio. Its line number is in the box above, and Ctrl+G in the Studio goes to it."
 
-            Get SelectedBug to iBug
-            Get paBugs to aBugs
-            If (iBug < 0) Begin
-                Send FTInfoBox "Choose a found bug in the list first." "Show in Explorer"
-                Procedure_Return
-            End
-            If (aBugs[iBug].sFile = "") Begin
-                Send FTInfoBox "Its test was not found in the test files, so there is no file to show." "Show in Explorer"
-                Procedure_Return
-            End
-            If (vFilePathExists(aBugs[iBug].sFile) = 0) Begin
-                Send FTInfoBox (aBugs[iBug].sFile + " is not there any more.") "Show in Explorer"
-                Procedure_Return
-            End
-            Send vShellExecute "open" "explorer.exe" ('/select,"' + aBugs[iBug].sFile + '"') ""
-        End_Procedure
+            // The chosen row, read here inside the click (see above); OnButtonClick shows its file after.
+            Procedure OnClick
+                Set piCapBug of oBuilderFoundBugsDialog to (SelectedBug(oBuilderFoundBugsDialog))
+                Forward Send OnClick
+            End_Procedure
+
+            Procedure OnButtonClick
+                Send ShowInExplorer of oBuilderFoundBugsDialog
+            End_Procedure
+        End_Object
+
+        Object oCloseBtn is a cFTWebButton
+            Set piColumnIndex to 19
+            Set piColumnSpan to 12
+            Set psCaption to "Close"
+            Set psCSSClass to "ftbtn ftbtn-primary ftg-close"
+            Set psToolTip to "Close the window. Esc does the same."
+
+            Procedure OnButtonClick
+                Send Close_Panel of oBuilderFoundBugsDialog
+            End_Procedure
+        End_Object
     End_Object
 
-    Object oClose_btn is a cRDCButton
-        Set Label to "Close"
-        Set Size to 14 50
-        Set Location to 280 584
-        Set Default_State to True
-        Set peAnchors to anBottomRight
+    // Show in Explorer: the test file of the found bug its OnClick read (piCapBug) in Windows Explorer, selected, to
+    // open from there in the Studio. Opening it in the Studio from here failed whenever the Studio had the workspace
+    // open, which locks it (2026-12-13).
+    Procedure ShowInExplorer
+        tBuilderTestFailure[] aBugs
+        Integer iBug
 
-        Procedure OnClick
-            Send Close_Panel
-        End_Procedure
-    End_Object
+        Get piCapBug to iBug
+        Get paBugs to aBugs
+        If (iBug < 0 or iBug >= SizeOfArray(aBugs)) Begin
+            Send FTInfoBox "Choose a found bug in the list first." "Show in Explorer"
+            Procedure_Return
+        End
+        If (aBugs[iBug].sFile = "") Begin
+            Send FTInfoBox "Its test was not found in the test files, so there is no file to show." "Show in Explorer"
+            Procedure_Return
+        End
+        If (vFilePathExists(aBugs[iBug].sFile) = 0) Begin
+            Send FTInfoBox (aBugs[iBug].sFile + " is not there any more.") "Show in Explorer"
+            Procedure_Return
+        End
+        Send vShellExecute "open" "explorer.exe" ('/select,"' + aBugs[iBug].sFile + '"') ""
+    End_Procedure
 
-    On_Key Key_Escape Send Close_Panel
+    On_Key kCancel Send Close_Panel
 
     // In the dark theme the title bar is dark too - once the window exists. The first found bug shows, as its row is
     // the one chosen.
@@ -198,6 +228,9 @@ Object oBuilderFoundBugsDialog is a cRDCModalPanel
     Procedure End_Construct_Object
         Forward Send End_Construct_Object
         Send BuilderDarkView Self
+        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too: BuilderDarkView gives the
+        // panel the native view grey, and the host stood out on it as a patch of another colour
+        Set Color to (FTWebBg())
     End_Procedure
 
 End_Object
