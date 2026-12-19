@@ -1554,6 +1554,11 @@ Object oTestBuilder is a cRDCView
         If (pbHasTestProgram(Self) = False) Begin
             Function_Return True
         End
+        // the tests have not run yet: the Next line says '4. Run tests' first, and stubs written now could be for
+        // methods the tests already call (2026-12-19: a workspace new to the builder had both 2 and 4 to click)
+        If (piLastFailed(Self) = -1 and piPendingStubs(Self) = 0 and HasCompileErrors(Self) = False and psAIStarted(Self) = "") Begin
+            Function_Return False
+        End
         If (piNewStubs(Self) = 0) Begin
             Function_Return False
         End
