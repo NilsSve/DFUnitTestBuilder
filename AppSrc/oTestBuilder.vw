@@ -83,6 +83,10 @@ Object oTestBuilder is a cRDCView
     // The file the AI tool writes when it is done, the tool as the Next line names it, and whether its window is
     // watched (oAIProcess started it) - set when step 3 starts it
     Property String psAIDoneFile ""
+    // The report as it was before the last done file's summary went on top, and when: a second summary within a minute
+    // replaces that one (CheckAIDone) - Codex may write the file itself, and its notify script then writes it again
+    Property String psReportBeforeDone ""
+    Property DateTime pdtDoneAt
     Property String psAIToolStarted ""
     Property Boolean pbAIWindowWatched False
     // The workspace's Filelist.cfg kept aside while an AI tool runs - it runs the tests itself - and its path
@@ -979,7 +983,7 @@ Object oTestBuilder is a cRDCView
         String sSws sFolder sPrompt sCommand sTool sCRLF sComSpec sGit sProgram sTestFolder sTitle sAsk sReads sAsks sStarts
         Integer iAnswer iRecorded
         Boolean bOk bMore bStarted bFix
-        String sDone
+        String sDone sScript
 
         Move (Character(13) + Character(10)) to sCRLF
         Get psShown of (oWorkspace_fm(oWorkspaceHost(Self))) to sSws
@@ -1138,6 +1142,13 @@ Object oTestBuilder is a cRDCView
             Move (rfDeleteFile(sDone)) to bOk
         End
         Set psAIDoneFile to sDone
+        // Codex said it had written the done file, and had not (2026-12-19): its own notify setting has a script write
+        // its last message there at the end of each of its turns (WithCodexNotify)
+        If (sTool = CS_BuilderAIToolCodex) Begin
+            Get WriteAIDoneScript of oBuilder to sScript
+            Move (WithCodexNotify(oBuilder, sCommand, sScript, sDone)) to sCommand
+        End
+        Set psReportBeforeDone to ""
         Set psAIFinished to ""
         Set psAIToolStarted to (AIToolSubject(Self))
         // The tool runs the tests too: a test that changes Filelist.cfg must not leave the change behind. A copy
@@ -1190,6 +1201,12 @@ Object oTestBuilder is a cRDCView
             Move (rfDeleteFile(psAIDoneFile(Self))) to bOk
             If (SizeOfArray(asDone) > 0) Begin
                 Get psReportText to sReport
+                // the same stop said twice - by Codex and by its notify script - shows once: the second replaces the first
+                If (psReportBeforeDone(Self) <> "" and SpanTotalSeconds(CurrentDateTime() - pdtDoneAt(Self)) < 60) Begin
+                    Get psReportBeforeDone to sReport
+                End
+                Set psReportBeforeDone to sReport
+                Set pdtDoneAt to (CurrentDateTime())
                 Send SetReportText (StrJoinFromArray(asDone, sCRLF) + sCRLF + sReport)
             End
             Set psAIFinished to (sTool + " has finished - what it says it did is at the top of the report.")

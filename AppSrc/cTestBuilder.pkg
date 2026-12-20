@@ -49,6 +49,9 @@ Define CS_BuilderOldFolder   for "DFUnitTestBuilder"  // the builder's folder up
 Define CS_BuilderAgentsFile for "AGENTS.md"
 // What an AI tool writes beside AGENTS.md when it is done - its summary; the window watches for it (AIDoneFile)
 Define CS_BuilderAIDoneFile for "AIDone.txt"
+// The script Codex runs at the end of each of its turns (its notify setting), in TEMP: it writes the done file
+// (AIDoneScriptLines, WithCodexNotify)
+Define CS_BuilderAIDoneScript for "DFUnitTestBuilderAIDone.ps1"
 // 'New stubs go:' (for '2. Write test stubs'): the answers to whether a workspace keeps its tests in the builder's folder (KeepTestsWanted)
 Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
 Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
@@ -6794,6 +6797,60 @@ Class cTestBuilder is a cObject
             Function_Return ""
         End
         Function_Return (vFolderFormat(Trim(sFolder)) + CS_BuilderAIDoneFile)
+    End_Function
+
+    /* CODEX'S DONE FILE, WRITTEN FOR IT. Codex read AGENTS.md, said it had written AIDone.txt, and had not - three
+       times, over two sessions (2026-12-19) - so the window never heard it had stopped. Codex has a setting for this:
+       notify, a program it runs at the end of each of its turns, given one JSON argument, the last one, with its last
+       message (last-assistant-message). Set on its command line (-c, WithCodexNotify), it runs this PowerShell script,
+       which writes that message into the done file, named by its first argument. Measured with codex-cli 0.177.4:
+       -c notify through cmd /k, and the JSON reaching Windows PowerShell whole. It runs at the end of every turn - a
+       question to the user too: the window then says Codex has finished, and the answer starts another turn. */
+
+    // The script's lines. Pure.
+    Function AIDoneScriptLines Returns String[]
+        String[] asLines
+        Move "# Written by DFUnitTestBuilder. Codex runs it at the end of each of its turns (its notify setting): its last" to asLines[0]
+        Move "# message, from the JSON Codex gives as the last argument, goes into the done file named by the first." to asLines[1]
+        Move "if ($args.Count -lt 2) { exit 0 }" to asLines[2]
+        Move "try { $notice = $args[$args.Count - 1] | ConvertFrom-Json } catch { exit 0 }" to asLines[3]
+        Move "if ($notice.type -ne 'agent-turn-complete') { exit 0 }" to asLines[4]
+        Move "$text = [string]$notice.'last-assistant-message'" to asLines[5]
+        Move "if ($text.Trim() -eq '') { exit 0 }" to asLines[6]
+        Move "[System.IO.File]::WriteAllText($args[0], $text, (New-Object System.Text.UTF8Encoding($false)))" to asLines[7]
+        Function_Return asLines
+    End_Function
+
+    // The script, written into TEMP (CS_BuilderAIDoneScript) - where it is, or "" when it could not be written
+    Function WriteAIDoneScript Returns String
+        String sTemp sFile
+        Boolean bOk
+        Get_Environment "TEMP" to sTemp
+        If (Trim(sTemp) = "") Begin
+            Function_Return ""
+        End
+        Move (vFolderFormat(Trim(sTemp)) + CS_BuilderAIDoneScript) to sFile
+        Get WriteTextLines sFile (AIDoneScriptLines(Self)) to bOk
+        If (bOk = False) Begin
+            Function_Return ""
+        End
+        Function_Return sFile
+    End_Function
+
+    // Codex's command line sCommand with the notify setting that runs the script sScript for the done file sDone, put
+    // before its first instruction (CS_BuilderPromptMark) - the paths in TOML's literal strings, between ' and '. As
+    // it is without a script or a done file, and when a path has a ' or a " in it: neither can be written there. Pure.
+    Function WithCodexNotify String sCommand String sScript String sDone Returns String
+        String sArgument sMark
+        If (sScript = "" or sDone = "" or (sScript + sDone) contains "'" or (sScript + sDone) contains '"') Begin
+            Function_Return sCommand
+        End
+        Move ('-c "notify=[' + "'powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File','" + sScript + "','" + sDone + "']" + '"') to sArgument
+        Move (' "' + CS_BuilderPromptMark + '"') to sMark
+        If (sCommand contains sMark) Begin
+            Function_Return (Replaces(sMark, sCommand, (" " + sArgument + sMark)))
+        End
+        Function_Return (sCommand + " " + sArgument)
     End_Function
 
     // The AI tool's summary in sFile (AIDoneFile), as lines for the report: a heading, the summary's lines with the

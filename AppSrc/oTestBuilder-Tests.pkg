@@ -1318,6 +1318,25 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // Codex's notify setting on its command line, before its first instruction, running the script that writes the
+        // done file - left out when a path cannot be written in TOML's literal strings
+        {Published = True}
+        Procedure TestBuilder_CodexNotify
+            String[] asLines
+            String sCommand sWith
+            Move ('codex --sandbox workspace-write "' + CS_BuilderPromptMark + '"') to sCommand
+            Get WithCodexNotify of oBuilder sCommand "C:\Temp\x.ps1" "C:\WS\DFUnitTests\AIDone.txt" to sWith
+            Send AssertSAreEqual ('codex --sandbox workspace-write -c "notify=[' + "'powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File','C:\Temp\x.ps1','C:\WS\DFUnitTests\AIDone.txt']" + '" "' + CS_BuilderPromptMark + '"') sWith "before the instruction"
+            Get WithCodexNotify of oBuilder "codex" "C:\Temp\x.ps1" "C:\WS\AIDone.txt" to sWith
+            Send AssertSAreEqual ("codex -c " + '"' + "notify=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File','C:\Temp\x.ps1','C:\WS\AIDone.txt']" + '"') sWith "no instruction mark: at the end"
+            Send AssertSAreEqual sCommand (WithCodexNotify(oBuilder, sCommand, "", "C:\WS\AIDone.txt")) "no script: as it is"
+            Send AssertSAreEqual sCommand (WithCodexNotify(oBuilder, sCommand, "C:\Temp\x.ps1", "")) "no done file: as it is"
+            Send AssertSAreEqual sCommand (WithCodexNotify(oBuilder, sCommand, "C:\Temp\x.ps1", "C:\O'Neil\AIDone.txt")) "a ' in a path: as it is"
+            Get AIDoneScriptLines of oBuilder to asLines
+            Send Assert (StrJoinFromArray(asLines, " ") contains "last-assistant-message") "the script writes Codex's last message"
+            Send Assert (StrJoinFromArray(asLines, " ") contains "agent-turn-complete") "only at the end of a turn"
+        End_Procedure
+
         // The AI tool's done file: beside AGENTS.md, and its summary as report lines - none for no file or a blank one
         {Published = True}
         Procedure TestBuilder_AIDone
