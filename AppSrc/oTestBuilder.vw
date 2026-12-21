@@ -1093,6 +1093,16 @@ Object oTestBuilder is a cRDCView
                 "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") sTitle
             Procedure_Return
         End
+        // A command line typed under Other... is run as it is: a program that is not there only showed "is not
+        // recognized" in the console window, while this window took the tool as started (2026-12-21)
+        If (sTool = CS_BuilderAIToolOther and AIOwnCommandFound(oBuilder, sCommand) = False) Begin
+            Send FTInfoBox ("The program the command line under Other... starts, " + AIOwnCommandProgram(oBuilder, sCommand) + ", was not found on this computer, so it is not started." + sCRLF + sCRLF + ;
+                "Install it, or correct the command line: choose Other... under '3. Fill in stubs' again to type it. The program must be on the PATH, or give its full path in double quotes." + sCRLF + sCRLF + ;
+                "Any AI coding tool can do it: start it in the workspace folder, " + Analysis.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
+                sPrompt + sCRLF + sCRLF + ;
+                "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") sTitle
+            Procedure_Return
+        End
 
         Move "" to sGit
         If (InGitRepository(oBuilder, Analysis.WS.sHome) = False) Begin

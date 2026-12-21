@@ -996,6 +996,30 @@
             Send AssertSAreEqual '/k "aider --read AGENTS.md"' (AIToolParameters(oBuilder, "aider --read AGENTS.md", "Read it")) "no {prompt}: started without it"
         End_Procedure
 
+        // An Other... command line is started only when its program is on this computer (2026-12-21)
+        {Published = True}
+        Procedure TestBuilder_OwnCommandProgram
+            String[] asLines
+            String sRoot
+            Send AssertSAreEqual "mytool" (AIOwnCommandProgram(oBuilder, '  mytool -x "{prompt}" ')) "the first word"
+            Send AssertSAreEqual "C:\My Tools\tool.exe" (AIOwnCommandProgram(oBuilder, '"C:\My Tools\tool.exe" -x "{prompt}"')) "a quoted path, spaces and all"
+            Send AssertSAreEqual "aider" (AIOwnCommandProgram(oBuilder, "aider")) "a program with no arguments"
+            Send AssertSAreEqual "" (AIOwnCommandProgram(oBuilder, "   ")) "an empty command line has none"
+
+            Send Assert (AIOwnCommandFound(oBuilder, "cmd /c echo")) "cmd: found on the PATH, .exe added"
+            Send Assert (AIOwnCommandFound(oBuilder, "cmd.exe /c echo")) "cmd.exe: the extension as typed"
+            Send Assert (AIOwnCommandFound(oBuilder, 'start "" notepad')) "start is built into cmd.exe: no file to find"
+            Send AssertFalse (AIOwnCommandFound(oBuilder, 'NoSuchAiTool_7f3e -i "{prompt}"')) "a program nowhere on this computer"
+            Send AssertFalse (AIOwnCommandFound(oBuilder, "")) "an empty command line"
+
+            Move (_Root(Self) + "Own Tool\") to sRoot
+            Move "@echo off" to asLines[0]
+            Send _WriteFile (sRoot + "mytool.cmd") asLines
+            Send Assert (AIOwnCommandFound(oBuilder, ('"' + sRoot + 'mytool.cmd" -x "{prompt}"'))) "a full path in double quotes, with spaces"
+            Send Assert (AIOwnCommandFound(oBuilder, ('"' + sRoot + 'mytool" -x'))) "a full path without its extension: .cmd added, as cmd.exe does"
+            Send AssertFalse (AIOwnCommandFound(oBuilder, ('"' + sRoot + 'other.cmd"'))) "a full path to a file that is not there"
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_PendingStubNames
             String[] asLines asFiles asPending asCalled

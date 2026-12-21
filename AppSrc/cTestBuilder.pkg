@@ -7100,18 +7100,12 @@ Class cTestBuilder is a cObject
         Function_Return ""
     End_Function
 
-    // An AI tool's program file, sProgram + .exe, .cmd or .bat (npm installs a .cmd), found on the PATH, where npm puts
-    // it (%APPDATA%\npm), where Claude Code's installer does (%USERPROFILE%\.local\bin) or Antigravity's
-    // (%LOCALAPPDATA%\agy\bin); "" when this computer does
-    // not have it.
-    Function AIToolFile String sProgram Returns String
-        String sPath sProfile sAppData sLocal sFolder
-        String[] asFolders asExtensions
-        Integer iItem iExtension
+    // The folders an AI tool's program is looked for in: the PATH, then where npm puts it (%APPDATA%\npm), where
+    // Claude Code's installer does (%USERPROFILE%\.local\bin) and Antigravity's (%LOCALAPPDATA%\agy\bin).
+    Function AIToolFolders Returns String[]
+        String sPath sProfile sAppData sLocal
+        String[] asFolders
 
-        If (sProgram = "") Begin
-            Function_Return ""
-        End
         Get_Environment "PATH" to sPath
         Move (StrSplitToArray(sPath, ";")) to asFolders
         Get_Environment "APPDATA" to sAppData
@@ -7127,6 +7121,20 @@ Class cTestBuilder is a cObject
         If (Trim(sLocal) <> "") Begin
             Move (vFolderFormat(Trim(sLocal)) + "agy\bin") to asFolders[SizeOfArray(asFolders)]
         End
+        Function_Return asFolders
+    End_Function
+
+    // An AI tool's program file, sProgram + .exe, .cmd or .bat (npm installs a .cmd), found in one of AIToolFolders;
+    // "" when this computer does not have it.
+    Function AIToolFile String sProgram Returns String
+        String sFolder
+        String[] asFolders asExtensions
+        Integer iItem iExtension
+
+        If (sProgram = "") Begin
+            Function_Return ""
+        End
+        Get AIToolFolders to asFolders
         Move ".exe" to asExtensions[0]
         Move ".cmd" to asExtensions[1]
         Move ".bat" to asExtensions[2]
@@ -7142,6 +7150,86 @@ Class cTestBuilder is a cObject
             End
         Loop
         Function_Return ""
+    End_Function
+
+    // The program an Other... command line starts: its first word, or the text between its first pair of double
+    // quotes when it starts with one ("C:\My Tools\tool.exe" -x). "" for an empty command line. Pure.
+    Function AIOwnCommandProgram String sCommand Returns String
+        Integer iPos
+        Move (Trim(sCommand)) to sCommand
+        If (Left(sCommand, 1) = '"') Begin
+            Move (Right(sCommand, (Length(sCommand) - 1))) to sCommand
+            Move (Pos('"', sCommand)) to iPos
+            If (iPos = 0) Begin
+                Function_Return (Trim(sCommand))
+            End
+            Function_Return (Trim(Left(sCommand, (iPos - 1))))
+        End
+        Move (Pos(" ", sCommand)) to iPos
+        If (iPos = 0) Begin
+            Function_Return sCommand
+        End
+        Function_Return (Left(sCommand, (iPos - 1)))
+    End_Function
+
+    // The file the program sProgram of an Other... command line (AIOwnCommandProgram) is: a path as it is given, or
+    // a name looked for in AIToolFolders - with .exe, .cmd, .bat or .com added when it has no extension, as cmd.exe
+    // does. "" when this computer does not have it.
+    Function AIOwnProgramFile String sProgram Returns String
+        String sFolder sName
+        String[] asFolders asExtensions
+        Integer iItem iExtension
+        Boolean bExtension
+
+        Move (Trim(sProgram)) to sProgram
+        If (sProgram = "") Begin
+            Function_Return ""
+        End
+        Move (RightPos(".", sProgram) > RightPos("\", sProgram)) to bExtension
+        Move "" to asExtensions[0]
+        If (bExtension = False) Begin
+            Move ".exe" to asExtensions[0]
+            Move ".cmd" to asExtensions[1]
+            Move ".bat" to asExtensions[2]
+            Move ".com" to asExtensions[3]
+        End
+        // A path: the file itself, nothing looked for
+        If (Pos("\", sProgram) > 0 or Pos(":", sProgram) > 0) Begin
+            For iExtension from 0 to (SizeOfArray(asExtensions) - 1)
+                If (vFilePathExists(sProgram + asExtensions[iExtension])) Begin
+                    Function_Return (sProgram + asExtensions[iExtension])
+                End
+            Loop
+            Function_Return ""
+        End
+        Get AIToolFolders to asFolders
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Trim(Replaces('"', asFolders[iItem], ""))) to sFolder
+            If (sFolder <> "") Begin
+                Move (vFolderFormat(sFolder)) to sFolder
+                For iExtension from 0 to (SizeOfArray(asExtensions) - 1)
+                    Move (sFolder + sProgram + asExtensions[iExtension]) to sName
+                    If (vFilePathExists(sName)) Begin
+                        Function_Return sName
+                    End
+                Loop
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // True when the program an Other... command line starts is on this computer (AIOwnProgramFile), or the line
+    // starts with a command cmd.exe has built in (start, call): those it runs without a file.
+    Function AIOwnCommandFound String sCommand Returns Boolean
+        String sProgram
+        Get AIOwnCommandProgram sCommand to sProgram
+        If (sProgram = "") Begin
+            Function_Return False
+        End
+        If (Lowercase(sProgram) = "start" or Lowercase(sProgram) = "call") Begin
+            Function_Return True
+        End
+        Function_Return (AIOwnProgramFile(Self, sProgram) <> "")
     End_Function
 
     // The command line that starts the AI tool sTool, CS_BuilderPromptMark where its first instruction goes: its
