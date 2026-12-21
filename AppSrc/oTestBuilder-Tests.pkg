@@ -296,6 +296,30 @@
             Send AssertFalse (SourceBom(oBuilder, WS)) "not a number"
         End_Procedure
 
+        // The test program compiles with df-cli for a DataFlex 26 workspace, INI as well as JSON: DataFlex 26 has no
+        // DfCompConsole.exe (2026-12-21: an INI .sws with Version=26.0 looked for one); an earlier INI one with its own
+        // release's DfCompConsole
+        {Published = True}
+        Procedure TestBuilder_CompilesWithDfCli
+            tBuilderWorkspace WS
+            Move False to WS.bIni
+            Move "" to WS.sDfVersion
+            Send Assert (CompilesWithDfCli(oBuilder, WS)) "a JSON workspace"
+            Move True to WS.bIni
+            Move "26.0" to WS.sDfVersion
+            Send Assert (CompilesWithDfCli(oBuilder, WS)) "an INI workspace of 26.0"
+            Move "27.0" to WS.sDfVersion
+            Send Assert (CompilesWithDfCli(oBuilder, WS)) "an INI workspace of a later release"
+            Move "25.0" to WS.sDfVersion
+            Send AssertFalse (CompilesWithDfCli(oBuilder, WS)) "an INI workspace of 25.0: its DfCompConsole"
+            Move "19.1" to WS.sDfVersion
+            Send AssertFalse (CompilesWithDfCli(oBuilder, WS)) "an INI workspace of 19.1"
+            Move "" to WS.sDfVersion
+            Send AssertFalse (CompilesWithDfCli(oBuilder, WS)) "an INI workspace that does not say"
+            Move "x" to WS.sDfVersion
+            Send AssertFalse (CompilesWithDfCli(oBuilder, WS)) "not a number"
+        End_Procedure
+
         // A program in a folder of its own under AppSrc, as the .sws names it ("Grids/Grids.src"): that folder is
         // read too. A program at the top of AppSrc adds no folder, nor one whose file is not there.
         {Published = True}

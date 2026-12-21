@@ -5361,13 +5361,39 @@ Class cTestBuilder is a cObject
         Function_Return False
     End_Function
 
+    // Whether the test program of the workspace WS compiles with df-cli: a JSON workspace, and an INI one of
+    // DataFlex 26 or later (Version=26.0) - df-cli reads both (measured 2026-12-21), and DataFlex 26 has no
+    // DfCompConsole.exe. An INI workspace of an earlier release compiles with that release's DfCompConsole. Pure.
+    Function CompilesWithDfCli tBuilderWorkspace WS Returns Boolean
+        String sMajor
+        Integer iItem
+        If (WS.bIni = False) Begin
+            Function_Return True
+        End
+        Move (Trim(WS.sDfVersion)) to sMajor
+        If (Pos(".", sMajor) > 0) Begin
+            Move (Left(sMajor, (Pos(".", sMajor) - 1))) to sMajor
+        End
+        // digits only: "26", not "" or "x"
+        If (sMajor = "" or Length(sMajor) > 4) Begin
+            Function_Return False
+        End
+        For iItem from 1 to (Length(sMajor))
+            If (Pos(Mid(sMajor, 1, iItem), "0123456789") = 0) Begin
+                Function_Return False
+            End
+        Loop
+        Function_Return ((Integer(sMajor)) >= 26)
+    End_Function
+
     // The program that compiles the workspace's test program sProgram: df-cli of this program's DataFlex for a
-    // DataFlex 26 workspace (DfCliFile); for an INI one, the console compiler of its own release, DfCompConsole.exe -
-    // its Bin64 folder's, or Bin's when the test program is 32-bit (TestProgramIs32Bit). "" when it is not there.
+    // DataFlex 26 workspace, JSON or INI (CompilesWithDfCli, DfCliFile); for an INI one of an earlier release, the
+    // console compiler of its own release, DfCompConsole.exe - its Bin64 folder's, or Bin's when the test program is
+    // 32-bit (TestProgramIs32Bit). "" when it is not there.
     Function CompilerFile tBuilderWorkspace WS String sProgram Returns String
         String sRoot
         Boolean b32Bit
-        If (WS.bIni = False) Begin
+        If (CompilesWithDfCli(Self, WS)) Begin
             Function_Return (DfCliFile(Self))
         End
         Get DataFlexRootOf WS.sDfVersion to sRoot
@@ -5385,12 +5411,12 @@ Class cTestBuilder is a cObject
     End_Function
 
     // The command line that compiles the test program sProgram with sCompiler (CompilerFile): df-cli build-file
-    // (BuildArguments), or for an INI workspace DfCompConsole with the program and -x and the workspace file - as
+    // (BuildArguments), or for an INI workspace of an earlier release DfCompConsole with the program and -x and the workspace file - as
     // measured 2026-12-18: exit code 0, or 1 with an "ERROR: ... OF FILE: <file>" line per error. Pure, but for
     // reading the .cfg.
     Function CompileCommandLine tBuilderResult Analysis String sProgram String sCompiler Returns String
         String sArguments
-        If (Analysis.WS.bIni) Begin
+        If (CompilesWithDfCli(Self, Analysis.WS) = False) Begin
             Function_Return ('"' + sCompiler + '" "' + sProgram + '" -x"' + Analysis.WS.sSwsFile + '"')
         End
         Get BuildArguments Analysis sProgram to sArguments
@@ -6742,7 +6768,7 @@ Class cTestBuilder is a cObject
                 Move ("A compile error names the file and line: fix the test file, not the code under test. Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
             End
             Else Begin
-                Move ("After each file you fill in: ask the user to compile the test program in the DataFlex" + If(Analysis.WS.bIni, (" " + Analysis.WS.sDfVersion), "") + " Studio (this computer has") to asOut[SizeOfArray(asOut)]
+                Move ("After each file you fill in: ask the user to compile the test program in the DataFlex" + If((CompilesWithDfCli(Self, Analysis.WS) = False), (" " + Analysis.WS.sDfVersion), "") + " Studio (this computer has") to asOut[SizeOfArray(asOut)]
                 Move ("no command-line compiler for it). Then run it, from `" + Analysis.WS.sPrograms + "`:") to asOut[SizeOfArray(asOut)]
             End
             Move "" to asOut[SizeOfArray(asOut)]
@@ -7478,9 +7504,10 @@ Class cTestBuilder is a cObject
         Integer iToolExit iItem
         Boolean bVoid
 
-        // df-cli for a DataFlex 26 workspace; DfCompConsole of its own release for an INI one (CompilerFile)
+        // df-cli for a DataFlex 26 workspace, JSON or INI; DfCompConsole of its own release for an earlier INI one
+        // (CompilerFile). 2026-12-21: an INI .sws with Version=26.0 looked for a DataFlex 26 DfCompConsole - there is none
         Get CompilerFile Analysis.WS sProgram to sDfCli
-        If (sDfCli = "" and Analysis.WS.bIni) Begin
+        If (sDfCli = "" and CompilesWithDfCli(Self, Analysis.WS) = False) Begin
             Move ("The console compiler of DataFlex " + Analysis.WS.sDfVersion + ", DfCompConsole.exe, was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex " + Analysis.WS.sDfVersion + " Studio.") to asLog[SizeOfArray(asLog)]
             Function_Return False
         End
