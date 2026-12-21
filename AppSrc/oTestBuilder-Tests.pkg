@@ -976,18 +976,17 @@
         Procedure TestBuilder_AITools
             String[] asNames
             Get AIToolNames of oBuilder to asNames
-            Send AssertIAreEqual 6 (SizeOfArray(asNames)) "five tools, and Other..."
+            Send AssertIAreEqual 5 (SizeOfArray(asNames)) "four tools, and Other... - Gemini CLI is retired"
             Send AssertSAreEqual CS_BuilderAIToolClaude asNames[0] "Claude Code first: the one before there was a choice"
-            Send AssertSAreEqual CS_BuilderAIToolOther asNames[5] "Other... last"
+            Send AssertSAreEqual CS_BuilderAIToolOther asNames[4] "Other... last"
+            Send AssertIAreEqual -1 (SearchArray("Gemini CLI", asNames)) "Gemini CLI no longer on the list: a saved choice of it falls back to Claude Code"
             Send AssertSAreEqual "claude" (AIToolProgram(oBuilder, CS_BuilderAIToolClaude))
             Send AssertSAreEqual "codex" (AIToolProgram(oBuilder, CS_BuilderAIToolCodex))
-            Send AssertSAreEqual "gemini" (AIToolProgram(oBuilder, CS_BuilderAIToolGemini))
             Send AssertSAreEqual "agy" (AIToolProgram(oBuilder, CS_BuilderAIToolAntigravity))
             Send AssertSAreEqual "copilot" (AIToolProgram(oBuilder, CS_BuilderAIToolCopilot))
             Send AssertSAreEqual "" (AIToolProgram(oBuilder, CS_BuilderAIToolOther)) "Other... has no program of its own"
             Send AssertSAreEqual ('-c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCodex)) "Codex: the elevated sandbox, no beep, write in the workspace, ask for more - then the instruction"
-            Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolGemini)) "Gemini CLI needs -i to stay open"
-            Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolAntigravity)) "Antigravity CLI too"
+            Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolAntigravity)) "Antigravity CLI needs -i to stay open"
             Send AssertSAreEqual ('-i "' + CS_BuilderPromptMark + '"') (AIToolArguments(oBuilder, CS_BuilderAIToolCopilot)) "Copilot CLI too"
             Send AssertSAreEqual "" (AIToolArguments(oBuilder, "Nobody's tool"))
             Send AssertSAreEqual 'mytool -x "{prompt}"' (AIToolCommandLine(oBuilder, CS_BuilderAIToolOther, '  mytool -x "{prompt}" ')) "Other...: the command line as typed, trimmed"

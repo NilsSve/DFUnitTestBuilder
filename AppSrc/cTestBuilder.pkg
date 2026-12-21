@@ -66,9 +66,10 @@ Define CS_BuilderAlsoRunNoProgram for "No test program yet"
 // The AI coding tools step 3 can start (AIToolNames), and the one whose command line the user types
 Define CS_BuilderAIToolClaude  for "Claude Code"
 Define CS_BuilderAIToolCodex   for "Codex CLI"
-Define CS_BuilderAIToolGemini  for "Gemini CLI"
-Define CS_BuilderAIToolAntigravity for "Antigravity CLI"   // Google's agy: 2026-12-18 Gemini CLI's Google sign-in for
-                                                           // individuals was refused, pointing to Antigravity
+// Google's agy. Gemini CLI, on the list until 2026-12-20, is retired for personal accounts (2026-06-18, Google's
+// developer blog): its sign-in pointed to Antigravity. With a company licence or a paid API key it still runs - as
+// Other..., gemini -i "{prompt}".
+Define CS_BuilderAIToolAntigravity for "Antigravity CLI"
 Define CS_BuilderAIToolCopilot for "Copilot CLI"
 Define CS_BuilderAIToolOther   for "Other..."
 // Where an AI tool's command line takes the first instruction
@@ -7061,16 +7062,15 @@ Class cTestBuilder is a cObject
         String[] asNames
         Move CS_BuilderAIToolClaude to asNames[0]
         Move CS_BuilderAIToolCodex to asNames[1]
-        Move CS_BuilderAIToolGemini to asNames[2]
-        Move CS_BuilderAIToolAntigravity to asNames[3]
-        Move CS_BuilderAIToolCopilot to asNames[4]
-        Move CS_BuilderAIToolOther to asNames[5]
+        Move CS_BuilderAIToolAntigravity to asNames[2]
+        Move CS_BuilderAIToolCopilot to asNames[3]
+        Move CS_BuilderAIToolOther to asNames[4]
         Function_Return asNames
     End_Function
 
-    // The program an AI tool of AIToolNames starts with - claude, codex, gemini, agy, copilot - and how it is given its
+    // The program an AI tool of AIToolNames starts with - claude, codex, agy, copilot - and how it is given its
     // first instruction (CS_BuilderPromptMark) and then stays open for the user's answers, as each tool's own
-    // documentation says: Gemini CLI, Antigravity CLI (agy --help: -i, --prompt-interactive) and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
+    // documentation says: Antigravity CLI (agy --help: -i, --prompt-interactive) and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
     // is - Codex after the arguments that let it write in the workspace (CS_BuilderCodexArguments). "" for Other...
     // and an unknown name. Pure.
     Function AIToolProgram String sTool Returns String
@@ -7079,8 +7079,6 @@ Class cTestBuilder is a cObject
                 Function_Return "claude"
             Case (sTool = CS_BuilderAIToolCodex)
                 Function_Return "codex"
-            Case (sTool = CS_BuilderAIToolGemini)
-                Function_Return "gemini"
             Case (sTool = CS_BuilderAIToolAntigravity)
                 Function_Return "agy"
             Case (sTool = CS_BuilderAIToolCopilot)
@@ -7090,7 +7088,7 @@ Class cTestBuilder is a cObject
     End_Function
 
     Function AIToolArguments String sTool Returns String
-        If (sTool = CS_BuilderAIToolGemini or sTool = CS_BuilderAIToolAntigravity or sTool = CS_BuilderAIToolCopilot) Begin
+        If (sTool = CS_BuilderAIToolAntigravity or sTool = CS_BuilderAIToolCopilot) Begin
             Function_Return ('-i "' + CS_BuilderPromptMark + '"')
         End
         If (sTool = CS_BuilderAIToolCodex) Begin
