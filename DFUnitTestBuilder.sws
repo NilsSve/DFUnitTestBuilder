@@ -30,7 +30,7 @@
         {
             "source": "https://github.com/NilsSve/Library-RDCFlexTron.git",
             "sws": "RDC-FlexTron-Library.sws",
-            "version": "0.9.41"
+            "version": "0.9.42"
         }
     ],
     "description": "Building DFUnit tests",

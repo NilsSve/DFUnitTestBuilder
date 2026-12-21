@@ -1874,6 +1874,8 @@ Object oTestBuilder is a cRDCView
     // breaks a long path too). Unwrapped, the longest line set the box's width: wider than the window, with a scroll
     // bar (2026-12-19). On the ground the report's edit had (the view grey in the dark theme, white in the light one). Shown at
     // once (PushHtml): a long step often follows.
+    // The selection shows, a right-click opens Copy and Select all, and Ctrl+A selects the report alone: the box's
+    // pbCopyMenu (RDCFlexTron 0.9.42) - the theme hides a selection everywhere but in an input (2026-12-21).
     Procedure SetReportText String sText
         String sStyle
         Set psReportText to sText
@@ -2413,6 +2415,7 @@ Object oTestBuilder is a cRDCView
             Set pbFillHeight to True
             Set pbScroll to True
             Set pbServerOnClick to False
+            Set pbCopyMenu to True
         End_Object
 
         Object oOutput_fm is a cBuilderWebForm
