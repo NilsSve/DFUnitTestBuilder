@@ -12,8 +12,8 @@
         },
         {
             "source": "https://github.com/NilsSve/Library-RDCToolsLib.git",
-            "sws": "RDC-Windows-Sub-Classes-Library.sws",
-            "version": "1.0.23"
+            "sws": "RDC-Tools-Library.sws",
+            "version": "1.0.24"
         },
         {
             "source": "https://github.com/NilsSve/Library-DFAbout.git",
@@ -30,7 +30,7 @@
         {
             "source": "https://github.com/NilsSve/Library-RDCFlexTron.git",
             "sws": "RDC-FlexTron-Library.sws",
-            "version": "0.9.42"
+            "version": "0.9.43"
         }
     ],
     "description": "Building DFUnit tests",
