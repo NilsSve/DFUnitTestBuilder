@@ -213,7 +213,7 @@ Object oTestBuilder is a cRDCView
         tBuilderWorkspace WS
         tBuilderResult Analysis
         tBuilderTestFailure[] aNoBugs
-        String[] asNone
+        String[] asNone asDone
         String sSws sSettings
         Integer iSeconds iMoved
         DateTime dtStart
@@ -279,8 +279,21 @@ Object oTestBuilder is a cRDCView
         Send RefreshTopChoices
         Set pbPickTop to False
         Send RefreshNewStubs
+        // An AI tool's summary in AIDone.txt that no builder read: the builder that started the tool was closed and
+        // started again while the tool worked, and only the one that starts a tool watches for the file (2026-12-23).
+        // It goes at the top of the report, and the Instructions line says the tool has finished.
+        If (WS.sError = "") Begin
+            Get LeftAIDoneLines of oBuilder (StubFolder(oBuilder, WS.sHome)) "The AI tool" to asDone
+        End
+        If (SizeOfArray(asDone) > 0) Begin
+            Set psAIStarted to "The AI tool was started by this program before."
+            Set psAIFinished to "The AI tool has finished, and what it says it did is at the top of the report."
+        End
         Send UpdateSteps
         Send ShowReport
+        If (SizeOfArray(asDone) > 0) Begin
+            Send SetReportText (StrJoinFromArray(asDone, (Character(13) + Character(10))) + Character(13) + Character(10) + psReportText(Self))
+        End
         // Closed once the report shows: it takes a moment too
         Send Stop_StatusPanel of oBuilderRunPanel
         If (WS.sError <> "") Begin

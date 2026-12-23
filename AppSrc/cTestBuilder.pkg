@@ -6941,6 +6941,28 @@ Class cTestBuilder is a cObject
         Function_Return asOut
     End_Function
 
+    // The summary an AI tool left in AIDone.txt in the folder of AGENTS.md (AgentsFolder of sStubFolder) with no
+    // builder watching for it - the builder that started the tool was closed and started again (2026-12-23) - as lines
+    // for the report (AIDoneLines, under sTool), and the file deleted, so it is shown once. None when there is no such
+    // file, or it holds nothing. Pure, but for the file.
+    Function LeftAIDoneLines String sStubFolder String sTool Returns String[]
+        String[] asFolders asDone asNone
+        String sFolder sDone
+        Boolean bOk
+        Move sStubFolder to asFolders[0]
+        Get AgentsFolder asFolders to sFolder
+        If (sFolder = "") Begin
+            Function_Return asNone
+        End
+        Get AIDoneFile sFolder to sDone
+        If (vFilePathExists(sDone) = False) Begin
+            Function_Return asNone
+        End
+        Get AIDoneLines sDone sTool to asDone
+        Move (rfDeleteFile(sDone)) to bOk
+        Function_Return asDone
+    End_Function
+
     // CLAUDE.md beside AGENTS.md: Claude Code reads CLAUDE.md, and this one brings in AGENTS.md (@AGENTS.md). Pure.
     Function ClaudeLines String sWritten Returns String[]
         String[] asOut

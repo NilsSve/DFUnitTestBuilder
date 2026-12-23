@@ -1458,6 +1458,35 @@
             Move (rfDeleteFile(sFile)) to bOk
         End_Procedure
 
+        // A done file no builder read - the one that started the tool was closed - is picked up by the next analysis:
+        // its lines once, then the file is gone (2026-12-23)
+        {Published = True}
+        Procedure TestBuilder_LeftAIDoneLines
+            String[] asLines asWrite asAgents
+            String sRoot sFile
+            Boolean bOk
+            Move (_Root(Self) + "LeftDone\") to sRoot
+            Move (sRoot + "AIDone.txt") to sFile
+            Move "Filled in 3 stubs." to asWrite[0]
+            Send _WriteFile sFile asWrite
+            Get LeftAIDoneLines of oBuilder sRoot "The AI tool" to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no AGENTS.md of this program's beside it: not the builder's folder, left alone"
+            Send Assert (vFilePathExists(sFile)) "and the file is not deleted"
+
+            Move (CS_BuilderAgentsMark + " test -->") to asAgents[0]
+            Send _WriteFile (sRoot + CS_BuilderAgentsFile) asAgents
+            Get LeftAIDoneLines of oBuilder sRoot "The AI tool" to asLines
+            Send AssertIAreEqual 4 (SizeOfArray(asLines)) "the heading, a blank line, the summary, a blank line"
+            If (SizeOfArray(asLines) = 4) Begin
+                Send AssertSAreEqual "The AI tool has finished - what it says it did:" asLines[0]
+                Send AssertSAreEqual "  Filled in 3 stubs." asLines[2]
+            End
+            Send AssertFalse (vFilePathExists(sFile)) "deleted: shown once"
+            Get LeftAIDoneLines of oBuilder sRoot "The AI tool" to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "the second analysis finds nothing"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // The workspace's Filelist.cfg: where it is, and put back after a run when a test changed it - left alone
         // when none did (2026-12-17: trial runs had left 8 entries in a workspace's real Filelist.cfg)
         {Published = True}
