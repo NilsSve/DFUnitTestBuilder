@@ -1260,7 +1260,7 @@ Object oTestBuilder is a cRDCView
         tBuilderSavedFile[] aSaved
         String[] asLog asResults asWaiting asGroups asAlso asFixtures asMoveErrors asExtra asTry asFailed
         String sSws sProgram sResults sExe sRoot sStubs sMoved sTried sKept
-        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iItem iTried
+        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iItem iTried iWaitingStubs
         Boolean bOk bKept bRestored
 
         Get psShown of (oWorkspace_fm(oWorkspaceHost(Self))) to sSws
@@ -1431,6 +1431,17 @@ Object oTestBuilder is a cRDCView
                     Move ("    ! " + String(SizeOfArray(asWaiting)) + If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + " in " + NewStubsFolder(oBuilder, Analysis.WS.sHome) + ;
                         If((SizeOfArray(asWaiting) = 1), " is", " are") + " not in the test program, so " + If((SizeOfArray(asWaiting) = 1), "it", "they") + " did not run. Copy those you want into " + ;
                         Left(sProgram, RightPos("\", sProgram)) + " and Use each in " + CS_BuilderTestRoot + ".") to asExtra[SizeOfArray(asExtra)]
+                End
+                // ...and where the tests are kept: a stub file gets its Use line once it is filled in, so the stubs of the
+                // files that have none yet are in no number above - but '3. Fill in stubs' counts them (2026-12-23)
+                If (bKept and sRoot <> "") Begin
+                    Get PendingStubFilesNotUsed of oBuilder (NewStubsFolder(oBuilder, Analysis.WS.sHome)) sRoot to asWaiting
+                    If (SizeOfArray(asWaiting) > 0) Begin
+                        Move (SizeOfArray(PendingStubNames(oBuilder, asWaiting))) to iWaitingStubs
+                        Move ("    + " + String(iWaitingStubs) + If((iWaitingStubs = 1), " more stub", " more stubs") + " not filled in yet, in " + String(SizeOfArray(asWaiting)) + ;
+                            If((SizeOfArray(asWaiting) = 1), " stub file that is", " stub files that are") + " not in the test program yet: " + ;
+                            If((SizeOfArray(asWaiting) = 1), "it gets", "each gets") + " its Use line, and " + If((iWaitingStubs = 1), "its stub runs", "its stubs run") + ", once filled in - step 3.") to asExtra[SizeOfArray(asExtra)]
+                    End
                 End
                 Get LinesBeforeKnownBugs of oBuilder asResults asExtra to asResults
             End

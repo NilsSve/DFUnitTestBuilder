@@ -2325,6 +2325,38 @@ Class cTestBuilder is a cObject
         Function_Return (StubsNotCopied(Self, asStubs, asFiles))
     End_Function
 
+    // The stub files in the Stubs folder sStubFolder (IsTestFileName) with a stub not filled in yet (PendingStubNames)
+    // that the root fixture sRoot does not Use - full paths, in the folder's order. In a workspace that keeps its tests,
+    // such a file gets its Use line only once it is filled in (AddKeptUsesToRoot), so a test run counts none of its
+    // stubs, while '3. Fill in stubs' does: the run's report says how many there are (2026-12-23, RDCToolsLib: the
+    // button said 20, the report 2). Pure, but for reading the files.
+    Function PendingStubFilesNotUsed String sStubFolder String sRoot Returns String[]
+        tRFSearchResult[] aFound
+        String[] asUsed asOne asOut
+        String sName
+        Integer iItem
+
+        Move (vFolderFormat(sStubFolder)) to sStubFolder
+        Send UsedNamesIn sRoot (&asUsed)
+        For iItem from 0 to (SizeOfArray(asUsed) - 1)
+            If (Right(asUsed[iItem], 4) <> ".pkg") Begin
+                Move (asUsed[iItem] + ".pkg") to asUsed[iItem]
+            End
+        Loop
+        Move (rfFileSearch((sStubFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[iItem].sFilename to sName
+            If (IsTestFileName(Self, sName) and SearchArray(Lowercase(sName), asUsed) = -1) Begin
+                Move (ResizeArray(asOne, 0)) to asOne
+                Move (sStubFolder + sName) to asOne[0]
+                If (SizeOfArray(PendingStubNames(Self, asOne)) > 0) Begin
+                    Move asOne[0] to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
     // The last run's files - the report in sFolder and the stub files (*.pkg) in sStubFolder - moved to the Recycle
     // Bin (or deleted, pbRecycle False), so a new run leaves no stub of a method that has a test by now. Only for the
     // builder's own folder: a folder the user named may hold files of its own. Returns how many went; asLog says so,

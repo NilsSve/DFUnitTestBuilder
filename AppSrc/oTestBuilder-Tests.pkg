@@ -1082,6 +1082,42 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // The stub files with a TODO that the root fixture does not Use: a test run counts none of their stubs, so the
+        // report says how many there are (2026-12-23)
+        {Published = True}
+        Procedure TestBuilder_PendingStubFilesNotUsed
+            String[] asTodo asDone asRoot asFound asNone
+            String sRoot sStubs
+            Boolean bOk
+            Move (_Root(Self) + "NotUsed\") to sRoot
+            Move (sRoot + "Stubs\") to sStubs
+            Move "Object oShop_Tests is a cTestFixture" to asTodo[0]
+            Move "    Procedure Test_Total" to asTodo[1]
+            Move '        Send Assert False "Total: TODO - the expected value"' to asTodo[2]
+            Move "    End_Procedure" to asTodo[3]
+            Move "End_Object" to asTodo[4]
+            Move "Object oTax_Tests is a cTestFixture" to asDone[0]
+            Move "    Procedure Test_Tax" to asDone[1]
+            Move '        Send AssertNAreEqual 25 nResult "Tax"' to asDone[2]
+            Move "    End_Procedure" to asDone[3]
+            Move "End_Object" to asDone[4]
+            Send _WriteFile (sStubs + "oShop-Tests.pkg") asTodo
+            Send _WriteFile (sStubs + "oBasket-Tests.pkg") asTodo
+            Send _WriteFile (sStubs + "oTax-Tests.pkg") asDone
+            Send _WriteFile (sStubs + "cShop.pkg") asTodo
+            Move "Use cTestFixture.pkg" to asRoot[0]
+            Move "Use oBasket-Tests   // Used without .pkg" to asRoot[1]
+            Send _WriteFile (sRoot + "oUnit_Tests.pkg") asRoot
+            Get PendingStubFilesNotUsed of oBuilder sStubs (sRoot + "oUnit_Tests.pkg") to asFound
+            Send AssertIAreEqual 1 (SizeOfArray(asFound)) "oShop only: oBasket is Used, oTax has no TODO, cShop is no test file"
+            Send AssertSAreEqual (Lowercase(sStubs + "oShop-Tests.pkg")) (Lowercase(asFound[0]))
+            Move "Use oShop-Tests.pkg" to asRoot[2]
+            Send _WriteFile (sRoot + "oUnit_Tests.pkg") asRoot
+            Get PendingStubFilesNotUsed of oBuilder sStubs (sRoot + "oUnit_Tests.pkg") to asNone
+            Send AssertIAreEqual 0 (SizeOfArray(asNone)) "every stub file with a TODO is Used now"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // One entry per published test, its words each once; a stub with a TODO, or a helper procedure, is no test,
         // and a comment line names nothing.
         {Published = True}
