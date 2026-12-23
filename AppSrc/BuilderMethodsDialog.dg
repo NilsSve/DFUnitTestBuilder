@@ -89,7 +89,7 @@ Object oBuilderMethodsDialog is a cFTModalPanel
             Set piColumnSpan to 58
             Set psLabel to "Show in grid:"
             Set piLabelOffset to 72
-            Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods no unit test can run, as NotUnitTested.txt in the tests' folder says, each with why - they are on no other list. 'Deleted stubs': methods with no test whose test stub was deleted, as not worth a test - shown only when there are any. Click a column header to sort by it."
+            Set psToolTip to "Choose which methods the grid below shows. This only changes what you see - nothing is written. 'Test first': no test calls them yet, riskiest first. 'Need more tests': tests call them, but they have more If, Case and loop branches than tests. 'Hard to test': methods in views, dialogs and programs. 'Not unit tested': methods that no unit test can run, each listed with the reason in NotUnitTested.txt in the tests' folder - they are on no other list. 'Deleted stubs': methods with no test, whose test stub was deleted as not worth a test - this list is offered only when at least one stub was deleted. Click a column header to sort by it."
 
             // The choices, with how many methods each list holds - from the analysis shown, once there is one
             Procedure Combo_Fill_List

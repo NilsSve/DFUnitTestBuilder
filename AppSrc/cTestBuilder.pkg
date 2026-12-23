@@ -61,7 +61,7 @@ Define CS_BuilderAlsoRunNothing for "Usual tests only"
 Define CS_BuilderAlsoRunGroup   for "Plus group: "
 Define CS_BuilderAlsoRunAll     for "Plus all groups"
 // What the greyed-out box under '4. Run tests' shows when it has no group to offer - why it is greyed out
-Define CS_BuilderAlsoRunNoGroup   for "All tests (no test group to add)"
+Define CS_BuilderAlsoRunNoGroup   for "All tests - no test group to choose"
 Define CS_BuilderAlsoRunNoProgram for "No test program yet"
 // The AI coding tools step 3 can start (AIToolNames), and the one whose command line the user types
 Define CS_BuilderAIToolClaude  for "Claude Code"
@@ -7667,10 +7667,10 @@ Class cTestBuilder is a cObject
         Move (rfDeleteFile(sFilelist)) to bVoid
         Move (vCopyFile(sCopy, sFilelist)) to iFailed
         If (iFailed <> 0 or vFilePathExists(sFilelist) = 0) Begin
-            Function_Return ("    ! A test changed " + sFilelist + " (added a table to it, say), and it could not be put back: copy " + sCopy + " over it by hand.")
+            Function_Return ("    ! A test changed " + sFilelist + " (for example, added a table to it), and it could not be put back: copy " + sCopy + " over it by hand.")
         End
         Move (rfDeleteFile(sCopy)) to bVoid
-        Function_Return ("    ! A test changed " + sFilelist + " (added a table to it, say). It is put back as it was before the tests ran; the changed one is kept as " + sChanged + ;
+        Function_Return ("    ! A test changed " + sFilelist + " (for example, added a table to it). It is put back as it was before the tests ran; the changed one is kept as " + sChanged + ;
             ". A test must leave the workspace's data as it found it - " + CS_BuilderAgentsFile + " says how.")
     End_Function
 

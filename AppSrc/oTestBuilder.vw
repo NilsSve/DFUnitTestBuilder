@@ -538,7 +538,7 @@ Object oTestBuilder is a cRDCView
                 Move (sList + "    " + asBroken[iItem] + sCRLF) to sList
             Loop
             Get FTYesNoBox ("These test files have a test that passed before the move and fails after it:" + sCRLF + sCRLF + sList + sCRLF + ;
-                "A test that reads a file beside it, say, no longer finds it. Move these back to where they were?") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
+                "For example, a test that reads a file beside it no longer finds it. Move these back to where they were?") "Move the existing tests" MB_DEFBUTTON1 to iAnswer
             If (iAnswer = MBR_Yes) Begin
                 Get MoveTestFilesBack of oBuilder asFrom asTo asBroken (&asLog) to iBack
             End
@@ -1087,7 +1087,7 @@ Object oTestBuilder is a cRDCView
         End
         Get AIToolCommandLine of oBuilder sTool (psFillInCommand(Self)) to sCommand
         If (sCommand = "") Begin
-            Send FTInfoBox (sTool + " was not found on this computer, so it cannot be started from here. Choose another AI tool under '3. Fill in stubs' - or Other..., and type the command line that starts it." + sCRLF + sCRLF + ;
+            Send FTInfoBox (sTool + " was not found on this computer, so it cannot be started from here. Choose another AI tool in the 'Tool used to Fill in stubs' box - or choose Other... there, and type the command line that starts it." + sCRLF + sCRLF + ;
                 "Any AI coding tool can do it: start it in the workspace folder, " + Analysis.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
                 sPrompt + sCRLF + sCRLF + ;
                 "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") sTitle
@@ -1097,7 +1097,7 @@ Object oTestBuilder is a cRDCView
         // recognized" in the console window, while this window took the tool as started (2026-12-21)
         If (sTool = CS_BuilderAIToolOther and AIOwnCommandFound(oBuilder, sCommand) = False) Begin
             Send FTInfoBox ("The program the command line under Other... starts, " + AIOwnCommandProgram(oBuilder, sCommand) + ", was not found on this computer, so it is not started." + sCRLF + sCRLF + ;
-                "Install it, or correct the command line: choose Other... under '3. Fill in stubs' again to type it. The program must be on the PATH, or give its full path in double quotes." + sCRLF + sCRLF + ;
+                "Install it, or correct the command line: choose Other... in the 'Tool used to Fill in stubs' box again to type it. The program must be on the PATH, or give its full path in double quotes." + sCRLF + sCRLF + ;
                 "Any AI coding tool can do it: start it in the workspace folder, " + Analysis.WS.sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
                 sPrompt + sCRLF + sCRLF + ;
                 "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".") sTitle
@@ -1258,7 +1258,7 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         tBuilderTestFailure[] aFailures
         tBuilderSavedFile[] aSaved
-        String[] asLog asResults asWaiting asGroups asAlso asFixtures asMoveErrors asExtra asTry asFailed
+        String[] asLog asResults asWaiting asGroups asAlso asFixtures asMoveErrors asExtra asTry asFailed asNotRun
         String sSws sProgram sResults sExe sRoot sStubs sMoved sTried sKept
         Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iItem iTried iWaitingStubs
         Boolean bOk bKept bRestored
@@ -1333,7 +1333,7 @@ Object oTestBuilder is a cRDCView
             Get RestoreSavedFiles of oBuilder to bRestored
             If (bRestored) Begin
                 If (sMoved <> "") Begin
-                    Move ("    ! The filled-in stub files moved up above stopped the test program compiling, so they are back in " + sStubs + ", and the root fixture as it was: " + sMoved + ;
+                    Move ("    ! The filled-in stub files listed above, moved from the Stubs folder into DFUnitTests, stopped the test program from compiling, so they are back in " + sStubs + ", and the root fixture as it was: " + sMoved + ;
                         ". Each one probably counts on a Use line of another test file - give it its own: '3. Fix compile errors' asks the AI tool to, and the next '4. Run tests' moves it again.") to asLog[SizeOfArray(asLog)]
                 End
                 If (iTried > 0) Begin
@@ -1357,7 +1357,7 @@ Object oTestBuilder is a cRDCView
                 End
             End
             Else If (sMoved <> "") Begin
-                Move ("    ! The filled-in stub files moved up above stopped the test program compiling, and could not all be put back: " + sMoved + ". Fix the test files the errors name.") to asLog[SizeOfArray(asLog)]
+                Move ("    ! The filled-in stub files listed above, moved from the Stubs folder into DFUnitTests, stopped the test program from compiling, and could not all be put back: " + sMoved + ". Fix the test files the errors name.") to asLog[SizeOfArray(asLog)]
             End
             Else Begin
                 Move ("    ! The test program did not compile with the Use lines tried above, and " + sRoot + " could not be put back: take out the Use lines of " + sTried + " by hand.") to asLog[SizeOfArray(asLog)]
@@ -1383,11 +1383,20 @@ Object oTestBuilder is a cRDCView
                 End
                 // These lines go with the counts, above the known bugs - their list ends the results (LinesBeforeKnownBugs)
                 Move (ResizeArray(asExtra, 0)) to asExtra
-                // A test group that runs only when asked for, and was not: its tests are in none of the numbers above
+                // A test group a normal run leaves out (pbTestGroupOnRequest), not chosen in 'Tests to run': its tests are in
+                // none of the numbers above. Named, with where to choose it (2026-12-23: "only when asked for" said neither).
                 Get pasOnRequestGroups to asGroups
                 If (SizeOfArray(asResults) > 0 and SizeOfArray(asGroups) > 0 and SizeOfArray(pasAlsoRunGroups(oBuilder)) < SizeOfArray(asGroups)) Begin
-                    Move ("    + Not run: " + If((SizeOfArray(pasAlsoRunGroups(oBuilder)) = 0), "the test groups that run only when asked for (" + StrJoinFromArray(asGroups, ", ") + ")", "some of the test groups that run only when asked for") + ;
-                        ". Choose them under '4. Run tests' to run their tests too.") to asExtra[SizeOfArray(asExtra)]
+                    Get pasAlsoRunGroups of oBuilder to asAlso
+                    Move (ResizeArray(asNotRun, 0)) to asNotRun
+                    For iItem from 0 to (SizeOfArray(asGroups) - 1)
+                        If (SearchArray(asGroups[iItem], asAlso) = -1) Begin
+                            Move asGroups[iItem] to asNotRun[SizeOfArray(asNotRun)]
+                        End
+                    Loop
+                    Move ("    + Not run: the tests of " + If((SizeOfArray(asNotRun) = 1), "test group ", "test groups ") + StrJoinFromArray(asNotRun, ", ") + ;
+                        ". A normal test run leaves " + If((SizeOfArray(asNotRun) = 1), "that group", "those groups") + " out: choose " + If((SizeOfArray(asNotRun) = 1), "it", "one") + ;
+                        " in the 'Tests to run' box to run its tests too.") to asExtra[SizeOfArray(asExtra)]
                 End
                 // ...and the ones that ran, as the box under '4. Run tests' asked: how many of the tests above are theirs - none means the
                 // group did not run (an older test program, say)
@@ -1655,14 +1664,14 @@ Object oTestBuilder is a cRDCView
             Get piNewStubs to iNew
             If (iNew > 0 and iNew < iTop) Begin
                 Function_Return ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub: 1 more method is", (" test stubs: " + String(iNew) + " more methods are")) + " now among the " + String(iTop) + ;
-                    " riskiest that no test calls - tests call the ones filled in now, so the next riskiest moved up.")
+                    " riskiest methods that no test calls: now that tests call the methods whose stubs were filled in, the next riskiest methods have taken their places.")
             End
             Function_Return "Click 2. Write test stubs - for the riskiest methods that no test calls yet."
         End
         // ...but only when a larger choice writes one: when not even All does (pbTopWritesNone), the Next line says why
         // instead (DeletedStubsText) - 2026-12-18 it said to choose more when every stub had been deleted
         If (iTop < SizeOfArray(Analysis.aRisk) and pbTopWritesNone(Self) = False) Begin
-            Function_Return ("Each of the " + String(iTop) + " riskiest methods has a test or a stub already: to write more stubs, choose a larger number under button 2.")
+            Function_Return ("Each of the " + String(iTop) + " riskiest methods has a test or a stub already: to write more stubs, choose a larger number in the 'Write test stubs for' box.")
         End
         Function_Return ""
     End_Function
@@ -1711,7 +1720,7 @@ Object oTestBuilder is a cRDCView
         End
         If (HasCompileErrors(Self)) Begin
             If (psCompileMoved(oBuilder) <> "") Begin
-                Function_Return ("filled-in stubs stopped the test program compiling once moved up, so they are back in the Stubs folder - click 3. Fix compile errors: " + AIToolShown(Self) + " gives them the Use lines they need. Then 4. Run tests.")
+                Function_Return ("the filled-in stubs moved from the Stubs folder into DFUnitTests stopped the test program from compiling, so they are back in the Stubs folder - click 3. Fix compile errors: " + AIToolShown(Self) + " gives them the Use lines they need. Then 4. Run tests.")
             End
             If (psCompileTried(oBuilder) <> "") Begin
                 Function_Return ("test files stopped the test program compiling once Used, so their Use lines are out again - click 3. Fix compile errors: " + AIToolShown(Self) + " fixes them. Then 4. Run tests tries them again.")
@@ -2189,7 +2198,7 @@ Object oTestBuilder is a cRDCView
             Set piColumnSpan to 26
             Set piRowIndex to 2
             Set psCaption to "3. Fill in stubs..."
-            Set psToolTip to "Starts the AI coding tool chosen under this button, in a window of its own in the workspace folder, told to read AGENTS.md. Its job follows the last test run, and the button says which: Fill in stubs - real values and results for the stubs' TODOs, for the methods no test calls; Fix compile errors; Check failing tests; Fix found bugs - the one job that changes the code under test, after you say yes; or, when every test passes, Add more tests - new tests, no stubs, added to existing unit tests that have few tests and many branches. The instruction goes on the clipboard too, for any other AI tool."
+            Set psToolTip to "Starts the AI coding tool chosen in the 'Tool used to Fill in stubs' box. It opens in a window of its own, in the workspace folder, and is told to read AGENTS.md. What it is asked to do depends on the last test run, and the button's text shows which: 'Fill in stubs' - write real values and expected results where the stubs say TODO; 'Fix compile errors'; 'Check failing tests'; 'Fix found bugs' - this changes the code under test, so it starts only after you answer Yes; 'Add more tests' - once every test passes, add new tests to unit tests that have few tests for code with many branches. The instruction is also put on the clipboard, so you can paste it into any other AI tool."
 
             Procedure OnButtonClick
                 Send FillInWithAI of oTestBuilder
@@ -2228,7 +2237,7 @@ Object oTestBuilder is a cRDCView
             Set piRowIndex to 3
             Set peLabelPosition to lpTop
             Set peLabelAlign to alignLeft
-            Set psToolTip to "Under 2: how many of the riskiest methods that no test calls get a stub, and how many new stubs that is - a method with a test or a stub already gets none. A stub is an empty unit test for one method, for the AI tool or you to fill in. Counted again after each test run: as tests come to call the ones filled in, the next riskiest move up. Greyed out before the first analysis, and when not even All writes a new stub - then step 3 adds more tests instead. Views, dialogs and programs get no stubs - DFUnit cannot test them well. It does not change what '4. Run tests' runs. Saved per workspace."
+            Set psToolTip to "How many methods get a test stub when you click '2. Write test stubs'. A test stub is an empty unit test for one method, for the AI tool or you to fill in. The stubs are for the riskiest methods that no test calls yet, and each choice says how many new stubs it writes: a method that has a test or a stub already gets no new one. The list is worked out again after each test run, so when a filled-in stub starts to test its method, the next riskiest method takes its place. Views, dialogs and programs never get stubs, as DFUnit cannot test them well. The box is greyed out before the first analysis, and when not even All would write a new stub - button 3 then adds more tests instead. It does not change which tests '4. Run tests' runs. The choice is saved for each workspace."
             Set psLabel to "Write test stubs for:"
 
             // Before an analysis: the usual choices. After one (RefreshTopChoices): only the numbers below the methods
@@ -2289,7 +2298,7 @@ Object oTestBuilder is a cRDCView
             Set piRowIndex to 3
             Set peLabelPosition to lpTop
             Set peLabelAlign to alignLeft
-            Set psToolTip to "Under 3: the AI coding tool '3. Fill in stubs' starts in a console window, with the instruction to read AGENTS.md: Claude Code, OpenAI's Codex CLI, Google's Antigravity CLI or GitHub's Copilot CLI - it must be installed - or Other..., and type the command line that starts another one. Enabled while step 3 is. Saved for every workspace."
+            Set psToolTip to "The AI coding tool that button 3 starts in a console window, told to read AGENTS.md: Claude Code, OpenAI's Codex CLI, Google's Antigravity CLI or GitHub's Copilot CLI. The tool must be installed on this computer. To use another tool, choose Other... and type the command line that starts it. The box is greyed out while button 3 is. The choice is saved for all workspaces."
             Set psLabel to "Tool used to Fill in stubs:"
 
             Procedure Combo_Fill_List
@@ -2345,7 +2354,7 @@ Object oTestBuilder is a cRDCView
             Set piRowIndex to 3
             Set peLabelPosition to lpTop
             Set peLabelAlign to alignLeft
-            Set psToolTip to "Under 4, enabled only when the workspace has them - greyed out, it says why: test groups that DFUnit runs only when asked for (pbTestGroupOnRequest in a fixture class) - DFRefactor's database tests, say. '4. Run tests' runs every other test; choose a group here and it runs that group's tests too (--include-group). Only groups found in the test program's folders are offered, and only with DFUnit 0.1.5 or later. Saved per workspace."
+            Set psToolTip to "Some tests are left out of a normal test run, because they take long or need something special - DFRefactor's database tests, for example. Such tests are in a test group of their own: a fixture class that sets pbTestGroupOnRequest to True puts its tests in one. Choose a group here, and '4. Run tests' runs the tests of that group as well as all the others. The box is greyed out when the workspace has no such test group, or no test program yet, and the text in the box then says which. Test groups need DFUnit 0.1.5 or later. The choice is saved for each workspace."
             Set psLabel to "Tests to run:"
 
             // Nothing to choose - analysed, but no test program, or no group in it - and the one item says why the box
@@ -2436,7 +2445,7 @@ Object oTestBuilder is a cRDCView
             Set psLabel to "Files go to:"
             Set piLabelOffset to 104
             Set pbReadOnly to True
-            Set psToolTip to "Where '2. Write test stubs' writes: the report, AGENTS.md, the stubs in its Stubs folder - and, when the workspace keeps its tests there, every test file"
+            Set psToolTip to "The folder '2. Write test stubs' writes to: the report, AGENTS.md, and the new stubs in its Stubs subfolder. When 'New stubs go' is set to 'kept with the tests', the workspace's test files are in this folder too."
         End_Object
 
         Object oOpen_btn is a cFTWebButton
@@ -2470,7 +2479,7 @@ Object oTestBuilder is a cRDCView
             Set piRowIndex to 10
             Set piLabelOffset to 104
             Set psLabel to "New stubs go:"
-            Set psToolTip to "For '2. Write test stubs', in a workspace that has tests: what happens to new stubs. 'Into DFUnitTests\Stubs, kept with the tests': they stay in DFUnitTests\Stubs and the test program runs them; once filled in, '4. Run tests' moves them to DFUnitTests. 'Into DFUnitTests\Stubs, copied by hand': they are replaced at each run, and you copy the ones you want. Saved per workspace."
+            Set psToolTip to "What happens to the new stubs that '2. Write test stubs' writes, in a workspace that has tests already. 'Into DFUnitTests\Stubs, kept with the tests': the stubs stay in DFUnitTests\Stubs and become part of the test program - at once when it already compiles the code they test, otherwise when they are filled in. Once a stub is filled in, '4. Run tests' moves it into DFUnitTests with the other tests. 'Into DFUnitTests\Stubs, copied by hand': the stubs are replaced each time you click button 2, and you copy the ones you want into the test program yourself. The choice is saved for each workspace."
 
             Procedure Combo_Fill_List
                 Send Combo_Add_Item CS_BuilderKeepAsk
