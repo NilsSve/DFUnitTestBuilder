@@ -814,6 +814,44 @@ Class cTestBuilder is a cObject
         Function_Return (SortArray(asPending))
     End_Function
 
+    // The test files of asFiles (IsTestFileName) with a stub not filled in yet (PendingStubNames): their names,
+    // without the folder, in asFiles' order. For the Instructions line, when an AI tool left every stub it was given
+    // (SameStubsLeft). Pure, but for reading the files.
+    Function PendingStubFileNames String[] asFiles Returns String[]
+        String[] asOne asOut
+        Integer iFile
+
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (IsTestFileName(Self, asFiles[iFile])) Begin
+                Move (ResizeArray(asOne, 0)) to asOne
+                Move asFiles[iFile] to asOne[0]
+                If (SizeOfArray(PendingStubNames(Self, asOne)) > 0) Begin
+                    Move (Mid(asFiles[iFile], Length(asFiles[iFile]), (RightPos("\", asFiles[iFile]) + 1))) to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // Whether an AI tool given the stubs asGiven to fill in (PendingStubNames, when step 3 started it) left every one
+    // of them: asPending, the stubs not filled in now, are the same stubs, and there are some. '3. Fill in stubs' would
+    // then give it the same stubs again, and it would stop at them again (2026-12-24, RDCToolsLib: 6 rounds in half an
+    // hour, each left the same 4 stubs - they need a change in the code under test, which the AI tool must not make).
+    // Pure.
+    Function SameStubsLeft String[] asGiven String[] asPending Returns Boolean
+        Integer iItem
+
+        If (SizeOfArray(asPending) = 0 or SizeOfArray(asPending) <> SizeOfArray(asGiven)) Begin
+            Function_Return False
+        End
+        For iItem from 0 to (SizeOfArray(asPending) - 1)
+            If (SearchArray(asPending[iItem], asGiven) = -1) Begin
+                Function_Return False
+            End
+        Loop
+        Function_Return True
+    End_Function
+
     // The methods the test files of asFiles (IsTestFileName) have a test procedure for, filled in or not, lowercase:
     // X for each Procedure Test_X - and X without the number a merge gives a name taken (Test_Total2: total2 and
     // total). Pure, but for reading the files.

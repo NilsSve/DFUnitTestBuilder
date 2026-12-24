@@ -1082,6 +1082,59 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // The test files with a stub still to fill in, by name, for the Instructions line when an AI tool left them all
+        // (2026-12-24)
+        {Published = True}
+        Procedure TestBuilder_PendingStubFileNames
+            String[] asTodo asDone asFiles asNames
+            String sRoot
+            Boolean bOk
+            Move (_Root(Self) + "PendingFiles\") to sRoot
+            Move "Object oShop_Tests is a cTestFixture" to asTodo[0]
+            Move "    Procedure Test_Save" to asTodo[1]
+            Move '        Send Assert False "Save: TODO - check what it changed"' to asTodo[2]
+            Move "    End_Procedure" to asTodo[3]
+            Move "End_Object" to asTodo[4]
+            Move "Object oTax_Tests is a cTestFixture" to asDone[0]
+            Move "    Procedure Test_Tax" to asDone[1]
+            Move '        Send AssertNAreEqual 25 nResult "Tax"' to asDone[2]
+            Move "    End_Procedure" to asDone[3]
+            Move "End_Object" to asDone[4]
+            Send _WriteFile (sRoot + "oShop-Tests.pkg") asTodo
+            Send _WriteFile (sRoot + "oTax-Tests.pkg") asDone
+            Send _WriteFile (sRoot + "cShop.pkg") asTodo
+            Move (sRoot + "oTax-Tests.pkg") to asFiles[0]
+            Move (sRoot + "cShop.pkg") to asFiles[1]
+            Move (sRoot + "oShop-Tests.pkg") to asFiles[2]
+            Get PendingStubFileNames of oBuilder asFiles to asNames
+            Send AssertIAreEqual 1 (SizeOfArray(asNames)) "only the test file with a TODO: not the filled-in one, not a source file"
+            If (SizeOfArray(asNames) = 1) Begin
+                Send AssertSAreEqual "oShop-Tests.pkg" asNames[0] "the name, without the folder, as it is written"
+            End
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // An AI tool that left every stub it was given: the next '3. Fill in stubs' would give it the same ones
+        // (2026-12-24, RDCToolsLib: 6 rounds, the same 4 stubs left each time)
+        {Published = True}
+        Procedure TestBuilder_SameStubsLeft
+            String[] asGiven asNow asNone
+            Move "save" to asGiven[0]
+            Move "total" to asGiven[1]
+            Move "save" to asNow[0]
+            Move "total" to asNow[1]
+            Send Assert (SameStubsLeft(oBuilder, asGiven, asNow)) "the same stubs as given: it left them all"
+            Move (ResizeArray(asNow, 1)) to asNow
+            Send AssertFalse (SameStubsLeft(oBuilder, asGiven, asNow)) "one filled in: the next round may fill in more"
+            Move "tax" to asNow[1]
+            Send AssertFalse (SameStubsLeft(oBuilder, asGiven, asNow)) "a stub it was not given: written after it started"
+            Move "total" to asNow[1]
+            Move "tax" to asNow[2]
+            Send AssertFalse (SameStubsLeft(oBuilder, asGiven, asNow)) "all it was given and one more"
+            Send AssertFalse (SameStubsLeft(oBuilder, asNone, asNone)) "no stubs left: nothing to say"
+            Send AssertFalse (SameStubsLeft(oBuilder, asNone, asGiven)) "given none - no round to fill in stubs: stubs now are new"
+        End_Procedure
+
         // The stub files with a TODO that the root fixture does not Use: a test run counts none of their stubs, so the
         // report says how many there are (2026-12-23)
         {Published = True}

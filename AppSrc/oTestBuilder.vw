@@ -80,6 +80,15 @@ Object oTestBuilder is a cRDCView
     Property String psAIStarted ""
     // ...and that it has said it is done (AIDone.txt, CheckAIDone), or that its window was closed ("" = neither)
     Property String psAIFinished ""
+    // The stubs not filled in yet (PendingStubNames) when step 3 last started an AI tool to fill in stubs, and the
+    // workspace (.sws) it was started for; True once that tool has said it is done, or its window was closed. Kept
+    // while this program runs, over analyses and Run tests.
+    Property String[] pasAIGivenStubs
+    Property String psAIGivenSws ""
+    Property Boolean pbAIGivenEnded False
+    // The test files whose stubs that AI tool left, every one it was given (SameStubsLeft), from the last analysis:
+    // '3. Fill in stubs' would give it the same stubs again, and the Instructions line says so. Empty = not so.
+    Property String[] pasStubFilesLeftByAI
     // The file the AI tool writes when it is done, the tool as the Next line names it, and whether its window is
     // watched (oAIProcess started it) - set when step 3 starts it
     Property String psAIDoneFile ""
@@ -183,6 +192,7 @@ Object oTestBuilder is a cRDCView
         Set psStubsWritten to ""
         Set psAIStarted to ""
         Set psAIFinished to ""
+        Set pasStubFilesLeftByAI to asNone
         Set pbTopWritesNone to False
         Set pasOnRequestGroups to asNone
         Set pasCompileErrors of oBuilder to asNone
@@ -288,6 +298,15 @@ Object oTestBuilder is a cRDCView
         If (SizeOfArray(asDone) > 0) Begin
             Set psAIStarted to "The AI tool was started by this program before."
             Set psAIFinished to "The AI tool has finished, and what it says it did is at the top of the report."
+            Set pbAIGivenEnded to True
+        End
+        // The AI tool step 3 started to fill in stubs has finished, and left every stub it was given: the Instructions
+        // line says so, instead of sending it to the same stubs again (SameStubsLeft)
+        Set pasStubFilesLeftByAI to asNone
+        If (WS.sError = "" and pbAIGivenEnded(Self) and Lowercase(psAIGivenSws(Self)) = Lowercase(sSws)) Begin
+            If (SameStubsLeft(oBuilder, pasAIGivenStubs(Self), PendingStubNames(oBuilder, Analysis.asFiles))) Begin
+                Set pasStubFilesLeftByAI to (PendingStubFileNames(oBuilder, Analysis.asFiles))
+            End
         End
         Send UpdateSteps
         Send ShowReport
@@ -1187,6 +1206,13 @@ Object oTestBuilder is a cRDCView
         End
         Set pbAIWindowWatched to bStarted
         Set pbEnabled of oAIWatch_tmr to True
+        // The stubs a Fill in the stubs round is given: when the tool is done and the next analysis finds the same
+        // stubs not filled in, the Instructions line says so (SameStubsLeft)
+        If (HasCompileErrors(Self) = False and piLastFailed(Self) <= 0 and bFix = False and bMore = False) Begin
+            Set pasAIGivenStubs to (PendingStubNames(oBuilder, Analysis.asFiles))
+            Set psAIGivenSws to (psAnalyzed(Self))
+            Set pbAIGivenEnded to False
+        End
         // Nothing the Next line reads changes until the tests run again: say what is going on, and what comes next
         // (2026-12-13: it went on saying "Click 3. Add more tests" while the round ran, and after)
         Set psAIStarted to (AIToolSubject(Self) + " was started in its own window, to " + Lowercase(sTitle) + ".")
@@ -1233,6 +1259,7 @@ Object oTestBuilder is a cRDCView
                 Send SetReportText (StrJoinFromArray(asDone, sCRLF) + sCRLF + sReport)
             End
             Set psAIFinished to (sTool + " has finished - what it says it did is at the top of the report.")
+            Set pbAIGivenEnded to True
             Send FilelistAfterAI
             Send UpdateSteps
             If (pbAIWindowWatched(Self) = False) Begin
@@ -1247,6 +1274,7 @@ Object oTestBuilder is a cRDCView
                 Set pbEnabled of oAIWatch_tmr to False
                 If (psAIStarted(Self) <> "" and psAIFinished(Self) = "") Begin
                     Set psAIFinished to (sTool + "'s window was closed, without saying it had finished.")
+                    Set pbAIGivenEnded to True
                     Send FilelistAfterAI
                     Send UpdateSteps
                 End
@@ -1692,7 +1720,7 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
-        String sDone sMoreDone sMore
+        String sDone sMoreDone sMore sNotTested
         Integer iPending iFailed
 
         Get pResult to Analysis
@@ -1742,6 +1770,19 @@ Object oTestBuilder is a cRDCView
         End
         If (iFailed > 0) Begin
             Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: " + AIToolShown(Self) + " fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
+        End
+        // The AI tool left every stub it was given: another round gives it the same stubs (2026-12-24, RDCToolsLib: 6
+        // rounds in half an hour). No "click 3." here, so button 3 does not wear the amber (UpdateNextStepButton).
+        If (iPending > 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) > 0) Begin
+            Get NotTestedFile of oBuilder Analysis.WS to sNotTested
+            If (sNotTested = "") Begin
+                Move CS_BuilderNotTestedRecord to sNotTested
+            End
+            Function_Return ("the AI tool was given " + String(iPending) + If((iPending = 1), " stub", " stubs") + " to fill in, and left " + If((iPending = 1), "it", "every one of them") + ;
+                ", in " + StrJoinFromArray(pasStubFilesLeftByAI(Self), ", ") + ". What it says about each was at the top of the report when it finished. " + ;
+                "Such a stub usually needs a change in the code under test before a test can call its method, and the AI tool is told not to change that code - so '3. Fill in stubs' would only give it the same stubs again. " + ;
+                "Change the code under test in the Studio, and then '3. Fill in stubs' can try again. Or fill in the stubs by hand. " + ;
+                "Or delete a stub, and add its method's name to " + sNotTested + ", then // and the reason: the builder then leaves that method off its lists.")
         End
         If (iPending = -1) Begin
             Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - choose the AI tool under the button. Or fill them in by hand. Then 4. Run tests.")
