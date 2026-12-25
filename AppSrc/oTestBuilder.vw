@@ -138,9 +138,13 @@ Object oTestBuilder is a cRDCView
     End_Function
 
     // Whether stubs wait to be filled in before Add more tests: some have a TODO (piPendingStubs), and the AI tool has
-    // not already been given these and left every one (pasStubFilesLeftByAI). Fix found bugs does not wait for them
-    // (IsFixBugsStep).
+    // not already been given these and left every one (pasStubFilesLeftByAI). Stubs just written (-1, not counted yet)
+    // always wait: they are new, the AI tool has not seen them (2026-12-25: 3 stubs written, and button 3 said Add more
+    // tests). Fix found bugs does not wait for them (IsFixBugsStep).
     Function StubsWait Returns Boolean
+        If (piPendingStubs(Self) = -1) Begin
+            Function_Return True
+        End
         Function_Return (piPendingStubs(Self) <> 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) = 0)
     End_Function
 
@@ -389,7 +393,7 @@ Object oTestBuilder is a cRDCView
 
     Procedure WriteTestStubs
         tBuilderResult Analysis
-        String[] asLog
+        String[] asLog asNone
         String sSws sFolder sProgram sKept sRoot
         Integer iTop iAdded iPromoted iKeepSaved
         Boolean bOk bKeep bMoved bFolders
@@ -476,8 +480,10 @@ Object oTestBuilder is a cRDCView
         Send Cursor_Ready of Cursor_Control
         Send ShowValue of (oOutput_fm(oViewHost(Self))) (If((sKept <> ""), sKept, sFolder))
         // Kept tests are in the test program already: nothing to copy in - the stubs wait to be filled in
+        // ...and the stubs the AI tool left are no longer the ones that wait: the new ones are among them
         If (bOk and sKept <> "") Begin
             Set piPendingStubs to -1
+            Set pasStubFilesLeftByAI to asNone
         End
         Else If (bOk) Begin
             Set psStubsWritten to sFolder
