@@ -1,0 +1,465 @@
+﻿// BuilderLeftStubsDialog.dg - the stubs the AI tool was given to fill in, and left (LeftStubsOf): each one's method,
+// test file, and why it was left - the // Left: line above it, else the note at the top of its file. Such a stub
+// needs a change in the code under test, or no test at all, and only the user can decide which. For the stubs chosen
+// in the list - one, or several with Shift+click or Ctrl+click:
+//   'No test' lists their methods in NotUnitTested.txt, each with its reason, and deletes the stubs - a stub file in
+//   the Stubs folder that has no stub left goes to the Recycle Bin;
+//   'Give to the AI tool again' is for after a change in the code under test: their // Left: lines go, and the next
+//   '3. Fill in stubs' counts them and gives them to the AI tool again.
+// 'Show in Explorer' opens the folder of the chosen stub's file, the file selected.
+//
+// A FlexTron dialog like BuilderFoundBugsDialog.dg: the list a CodeJock grid, the box under it a native edit, the
+// buttons framework buttons (cFTWebButton) on a grid host of 8 px columns (cFTGridHost). 2026-12-25: until then the
+// Instructions line only said the AI tool had left stubs, and '3. Fill in stubs' gave it the same stubs again.
+//
+// Main access message:  'Get ShowLeftStubs'
+Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+Use cTextEdit.pkg
+Use cFTGridHost.pkg                 // the buttons' host - a grid of 8 px columns (RDCFlexTron)
+Use FTAllWebControlClasses.pkg      // cFTWebButton
+Use cCJGrid.pkg
+Use cCJGridColumn.pkg
+Use vWin32fh.pkg                    // vShellExecute
+Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid, FTInfoBox, FTYesNoBox
+Use cBuilderSettings.pkg            // oBuilderSettings - the stubs the AI tool was given (CS_BuilderAIGivenStubs)
+Use cTestBuilder.pkg
+
+// The reason 'No test' writes for a stub whose AI tool did not say why it left it
+Define CS_BuilderLeftNoReason for "no unit test can run it as the code is now - the AI tool left its stub"
+
+Object oBuilderLeftStubsDialog is a cFTModalPanel
+    Set Label to "Stubs left by the AI tool"
+    Set Size to 300 640
+    Set piMinSize to 150 420
+    Set Location to 2 2
+    Set Locate_Mode to Center_On_Panel
+    Set Border_Style to Border_Thick
+    Set Icon to "Default.ico"
+
+    // The stubs shown, the builder object that changes their files, the workspace's home folder and .sws, the list of
+    // the methods no unit test can run (NotTestedFile; "" = none: the workspace keeps no tests of its own), and the
+    // Stubs folder - a stub file there with no stub left goes to the Recycle Bin
+    Property tBuilderLeftStub[] paStubs
+    Property Handle phoBuilder 0
+    Property String psHome ""
+    Property String psSws ""
+    Property String psNotTested ""
+    Property String psStubsFolder ""
+    // True once a file or the settings were changed: the view analyzes the workspace again (ShowLeftStubs)
+    Property Boolean pbChanged False
+    // The rows chosen when a button was clicked, read in its OnClick - inside the web click. The work runs after the
+    // click, and a grid read from there faults err 98 (DFRefactorFT).
+    Property Integer[] paiCapRows
+
+    // The rows chosen in the list (GetIndexesForSelectedRows: in the order of paStubs - the header does not sort),
+    // else the current row; none when the list is empty.
+    Function ChosenRows Returns Integer[]
+        Integer[] aiRows aiOut
+        Handle hoDataSource
+        Integer iItem iRow iCount
+        If (not(IsComObjectCreated(oStubs_grd))) Begin
+            Function_Return aiOut
+        End
+        Move (SizeOfArray(paStubs(Self))) to iCount
+        Get GetIndexesForSelectedRows of oStubs_grd to aiRows
+        For iItem from 0 to (SizeOfArray(aiRows) - 1)
+            If (aiRows[iItem] >= 0 and aiRows[iItem] < iCount) Begin
+                Move aiRows[iItem] to aiOut[SizeOfArray(aiOut)]
+            End
+        Loop
+        If (SizeOfArray(aiOut) = 0) Begin
+            Get phoDataSource of oStubs_grd to hoDataSource
+            Get SelectedRow of hoDataSource to iRow
+            If (iRow >= 0 and iRow < iCount) Begin
+                Move iRow to aiOut[0]
+            End
+        End
+        Function_Return (SortArray(aiOut))
+    End_Function
+
+    // The stub iRow of paStubs in the box under the list: its method, file and reason, and what the buttons do with it
+    Procedure ShowStub Integer iRow
+        tBuilderLeftStub[] aStubs
+        String sCRLF sText sWhy
+        Get paStubs to aStubs
+        Move (Character(13) + Character(10)) to sCRLF
+        Move "" to sText
+        If (iRow >= 0 and iRow < SizeOfArray(aStubs)) Begin
+            Move aStubs[iRow].sReason to sWhy
+            If (sWhy = "") Begin
+                Move "The AI tool did not say why. Its last message may say it, or the test file." to sWhy
+            End
+            Move ("Method: " + aStubs[iRow].sMethod + sCRLF + ;
+                "Its stub: Test_" + aStubs[iRow].sMethod + ", in " + aStubs[iRow].sFile + sCRLF + sCRLF + ;
+                "Why the AI tool left it: " + sWhy + sCRLF + sCRLF + ;
+                "'No test' deletes the stub and adds this line to " + CS_BuilderNotTestedRecord + ": " + aStubs[iRow].sMethod + " // " + If((aStubs[iRow].sReason = ""), CS_BuilderLeftNoReason, aStubs[iRow].sReason) + sCRLF + ;
+                "'Give to the AI tool again' is for after you have changed the code under test: the next '3. Fill in stubs' gives the AI tool this stub again.") to sText
+        End
+        Set Value of oDetails_edt to sText
+    End_Procedure
+
+    // The title: how many stubs are left
+    Procedure UpdateLabel
+        Integer iCount
+        Move (SizeOfArray(paStubs(Self))) to iCount
+        If (iCount = 0) Begin
+            Set Label to "Stubs left by the AI tool - none left"
+        End
+        Else Begin
+            Set Label to ("Stubs left by the AI tool - " + String(iCount) + If((iCount = 1), " stub that needs", " stubs that need") + " a change in the code under test, or no test")
+        End
+    End_Procedure
+
+    Object oStubs_grd is a cCJGrid
+        Set Size to 150 628
+        Set Location to 6 6
+        Set peAnchors to anAll
+        Set pbReadOnly to True
+        Set pbFocusSubItems to False
+        Set pbSelectionEnable to True
+        Set pbMultipleSelection to True
+
+        Object oMethod_col is a cCJGridColumn
+            Set piWidth to 200
+            Set psCaption to "Method"
+        End_Object
+
+        Object oFile_col is a cCJGridColumn
+            Set piWidth to 260
+            Set psCaption to "Test file"
+        End_Object
+
+        Object oWhy_col is a cCJGridColumn
+            Set piWidth to 700
+            Set psCaption to "Why the AI tool left it"
+        End_Object
+
+        // A row a stub, in the order of paStubs: its method, the leaf name of its test file, and why it was left
+        Procedure LoadStubs
+            tBuilderLeftStub[] aStubs
+            tDataSourceRow[] TheData
+            String sFile
+            Integer iItem iMethod iFile iWhy
+
+            If (not(IsComObjectCreated(Self))) Begin
+                Procedure_Return
+            End
+            Get paStubs of oBuilderLeftStubsDialog to aStubs
+            Get piColumnId of oMethod_col to iMethod
+            Get piColumnId of oFile_col to iFile
+            Get piColumnId of oWhy_col to iWhy
+            For iItem from 0 to (SizeOfArray(aStubs) - 1)
+                Move aStubs[iItem].sFile to sFile
+                Move (Right(sFile, (Length(sFile) - RightPos("\", sFile)))) to sFile
+                Move aStubs[iItem].sMethod to TheData[iItem].sValue[iMethod]
+                Move sFile                 to TheData[iItem].sValue[iFile]
+                Move (If((aStubs[iItem].sReason = ""), "(it did not say)", aStubs[iItem].sReason)) to TheData[iItem].sValue[iWhy]
+            Loop
+            Send InitializeData TheData
+        End_Procedure
+
+        // Another row chosen: its stub in the box under the list
+        Procedure OnRowChanged Integer iOldRow Integer iNewSelectedRow
+            Forward Send OnRowChanged iOldRow iNewSelectedRow
+            Send ShowStub iNewSelectedRow
+        End_Procedure
+
+        Procedure Activating
+            Forward Send Activating
+            Send LoadStubs
+        End_Procedure
+
+        Procedure End_Construct_Object
+            Forward Send End_Construct_Object
+            Send BuilderDarkGrid Self
+        End_Procedure
+    End_Object
+
+    // The chosen stub: its method, file and reason, and what the buttons do with it
+    Object oDetails_edt is a cTextEdit
+        Set Size to 110 628
+        Set Location to 160 6
+        Set Read_Only_State to True
+        Set psTypeFace to "Consolas"
+        Set piFontSize to (10 * 20)
+        Set peAnchors to anBottomLeftRight
+    End_Object
+
+    /* CHOOSE ALL / NO TEST / GIVE TO THE AI TOOL AGAIN / SHOW IN EXPLORER / CLOSE at the bottom right. Each runs in
+       OnButtonClick, after the web click has returned (the library's click relay); the rows chosen are read in its
+       OnClick first, inside the click - and Choose all chooses them there. */
+    Object oLeftButtons is a cFTGridHost
+        // 26 high: a row of FlexTron buttons needs that much (cFTGridHost)
+        Set Location to 272 226
+        Set Size to 26 408
+        Set peAnchors to anBottomRight
+        Set piColumnCount to 79         // column 0, then 12 + 12 + 23 + 18 + 12, a column between Choose all and No test
+        Set psColumnWidths to "0/1fr"   // column 0 takes the extra width
+
+        Object oChooseAllBtn is a cFTWebButton
+            Set piColumnIndex to 1
+            Set piColumnSpan to 12
+            Set psCaption to "Choose all"
+            Set psCSSClass to "ftbtn ftg-selectall"
+            Set psToolTip to "Choose every stub in the list. To choose some of them, click a row, then Shift+click or Ctrl+click the others."
+
+            Procedure OnClick
+                If (IsComObjectCreated(oStubs_grd)) Begin
+                    Send SetSelectedRowsAll of oStubs_grd True
+                End
+                Forward Send OnClick
+            End_Procedure
+        End_Object
+
+        Object oNoTestBtn is a cFTWebButton
+            Set piColumnIndex to 14
+            Set piColumnSpan to 12
+            Set psCaption to "No test..."
+            Set psCSSClass to "ftbtn ftg-ban"
+            Set psToolTip to "For the stubs chosen in the list: list their methods in NotUnitTested.txt as methods no unit test can run, each with the reason in the list, and delete the stubs. It asks first."
+
+            Procedure OnClick
+                Set paiCapRows of oBuilderLeftStubsDialog to (ChosenRows(oBuilderLeftStubsDialog))
+                Forward Send OnClick
+            End_Procedure
+
+            Procedure OnButtonClick
+                Send NoTestChosen of oBuilderLeftStubsDialog
+            End_Procedure
+        End_Object
+
+        Object oGiveAgainBtn is a cFTWebButton
+            Set piColumnIndex to 26
+            Set piColumnSpan to 23
+            Set psCaption to "Give to the AI tool again"
+            Set psCSSClass to "ftbtn ftg-redo"
+            Set psToolTip to "For the stubs chosen in the list, once you have changed the code under test so that a unit test can run their methods: the next '3. Fill in stubs' gives them to the AI tool again. Their // Left: lines are taken out."
+
+            Procedure OnClick
+                Set paiCapRows of oBuilderLeftStubsDialog to (ChosenRows(oBuilderLeftStubsDialog))
+                Forward Send OnClick
+            End_Procedure
+
+            Procedure OnButtonClick
+                Send GiveAgainChosen of oBuilderLeftStubsDialog
+            End_Procedure
+        End_Object
+
+        Object oExplorerBtn is a cFTWebButton
+            Set piColumnIndex to 49
+            Set piColumnSpan to 18
+            Set psCaption to "Show in Explorer"
+            Set psCSSClass to "ftbtn ftg-folderopen"
+            Set psToolTip to "Open the folder of the chosen stub's test file in Windows Explorer, with the file selected, to open it from there in the Studio."
+
+            Procedure OnClick
+                Set paiCapRows of oBuilderLeftStubsDialog to (ChosenRows(oBuilderLeftStubsDialog))
+                Forward Send OnClick
+            End_Procedure
+
+            Procedure OnButtonClick
+                Send ShowInExplorer of oBuilderLeftStubsDialog
+            End_Procedure
+        End_Object
+
+        Object oCloseBtn is a cFTWebButton
+            Set piColumnIndex to 67
+            Set piColumnSpan to 12
+            Set psCaption to "Close"
+            Set psCSSClass to "ftbtn ftbtn-primary ftg-close"
+            Set psToolTip to "Close the window. Esc does the same. What the buttons changed is saved already."
+
+            Procedure OnButtonClick
+                Send Close_Panel of oBuilderLeftStubsDialog
+            End_Procedure
+        End_Object
+    End_Object
+
+    // The stubs of paStubs whose rows are not in aiGone, back into the list: the rest are dealt with
+    Procedure DropRows Integer[] aiGone
+        tBuilderLeftStub[] aStubs aKept
+        Integer iItem
+        Get paStubs to aStubs
+        For iItem from 0 to (SizeOfArray(aStubs) - 1)
+            If (SearchArray(iItem, aiGone) = -1) Begin
+                Move aStubs[iItem] to aKept[SizeOfArray(aKept)]
+            End
+        Loop
+        Set paStubs to aKept
+        Send LoadStubs of oStubs_grd
+        Send UpdateLabel
+        Send ShowStub (If((SizeOfArray(aKept) > 0), 0, -1))
+    End_Procedure
+
+    // No test: the methods of the rows chosen (piCapRows) listed in NotUnitTested.txt, each with its reason, and
+    // their stubs deleted - after a Yes. The list is written first: when it cannot be, no stub is deleted.
+    Procedure NoTestChosen
+        tBuilderLeftStub[] aStubs
+        Integer[] aiRows aiDone
+        String[] asMethods asWhy asFailed
+        String sCRLF sNames
+        Integer iItem iRow iAnswer iAdded
+        Boolean bOk bDeleteEmpty
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Get paiCapRows to aiRows
+        Get paStubs to aStubs
+        If (SizeOfArray(aiRows) = 0) Begin
+            Send FTInfoBox "Choose one or more stubs in the list first: click a row, then Shift+click or Ctrl+click to choose more - or click 'Choose all'." "No test"
+            Procedure_Return
+        End
+        If (psNotTested(Self) = "") Begin
+            Send FTInfoBox ("The workspace keeps no tests of its own in a DFUnitTests folder, so there is no " + CS_BuilderNotTestedRecord + " to list the methods in. Delete the stubs by hand, in the Studio.") "No test"
+            Procedure_Return
+        End
+        Move "" to sNames
+        For iItem from 0 to (SizeOfArray(aiRows) - 1)
+            Move aiRows[iItem] to iRow
+            Move aStubs[iRow].sMethod to asMethods[iItem]
+            Move (If((aStubs[iRow].sReason = ""), CS_BuilderLeftNoReason, aStubs[iRow].sReason)) to asWhy[iItem]
+            If (iItem < 10) Begin
+                Move (sNames + "  " + aStubs[iRow].sMethod + sCRLF) to sNames
+            End
+        Loop
+        If (SizeOfArray(aiRows) > 10) Begin
+            Move (sNames + "  ...and " + String(SizeOfArray(aiRows) - 10) + " more" + sCRLF) to sNames
+        End
+        Get FTYesNoBox ("List " + If((SizeOfArray(aiRows) = 1), "this method", ("these " + String(SizeOfArray(aiRows)) + " methods")) + " in " + CS_BuilderNotTestedRecord + " as methods no unit test can run, and delete " + If((SizeOfArray(aiRows) = 1), "its stub?", "their stubs?") + sCRLF + sCRLF + ;
+            sNames + sCRLF + ;
+            "Each line gets the reason shown in the list, after //. You can change the reasons in " + psNotTested(Self) + " afterwards." + sCRLF + sCRLF + ;
+            "A stub file in the Stubs folder that has no stub left goes to the Recycle Bin. The builder writes no stub for these methods again; to have one written, take the method's line out of " + CS_BuilderNotTestedRecord + " and its name out of " + CS_BuilderStubsRecord + "." + sCRLF + sCRLF + ;
+            "Yes - list them and delete the stubs." + sCRLF + ;
+            "No - change nothing.") "No test" MB_DEFBUTTON2 to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Procedure_Return
+        End
+        Get AddNotTested of (phoBuilder(Self)) (psNotTested(Self)) asMethods asWhy to iAdded
+        If (iAdded < 0) Begin
+            Send FTInfoBox (psNotTested(Self) + " could not be written, so no stub was deleted. Is it open in another program?") "No test"
+            Procedure_Return
+        End
+        Set pbChanged to True
+        For iItem from 0 to (SizeOfArray(aiRows) - 1)
+            Move aiRows[iItem] to iRow
+            Move (Lowercase(Left(aStubs[iRow].sFile, Length(psStubsFolder(Self)))) = Lowercase(psStubsFolder(Self)) and psStubsFolder(Self) <> "") to bDeleteEmpty
+            Get RemoveStub of (phoBuilder(Self)) aStubs[iRow].sFile aStubs[iRow].sName bDeleteEmpty to bOk
+            If (bOk) Begin
+                Move iRow to aiDone[SizeOfArray(aiDone)]
+            End
+            Else Begin
+                Move ("  Test_" + aStubs[iRow].sMethod + " in " + aStubs[iRow].sFile) to asFailed[SizeOfArray(asFailed)]
+            End
+        Loop
+        Send DropRows aiDone
+        If (SizeOfArray(asFailed) > 0) Begin
+            Send FTInfoBox ("Listed in " + CS_BuilderNotTestedRecord + ", but these stubs could not be deleted - the file was not found, or could not be written. Delete them by hand:" + sCRLF + sCRLF + StrJoinFromArray(asFailed, sCRLF)) "No test"
+        End
+    End_Procedure
+
+    // Give to the AI tool again: for the rows chosen (piCapRows), their // Left: lines out of their test files, and
+    // their methods out of the stubs the AI tool was given (CS_BuilderAIGivenStubs) - '3. Fill in stubs' counts them
+    // again. No question asked: nothing is deleted.
+    Procedure GiveAgainChosen
+        tBuilderLeftStub[] aStubs
+        Integer[] aiRows
+        String[] asGiven asKept asFailed
+        String sCRLF sSaved sKey
+        Integer iItem iRow iChosen
+        Boolean bOk
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Get paiCapRows to aiRows
+        Get paStubs to aStubs
+        If (SizeOfArray(aiRows) = 0) Begin
+            Send FTInfoBox "Choose one or more stubs in the list first: click a row, then Shift+click or Ctrl+click to choose more - or click 'Choose all'." "Give to the AI tool again"
+            Procedure_Return
+        End
+        Move (CS_BuilderAIGivenStubs + " " + psSws(Self)) to sKey
+        Get UserSettingText of oBuilderSettings sKey "" to sSaved
+        If (Trim(sSaved) <> "") Begin
+            Move (StrSplitToArray(sSaved, ",")) to asGiven
+        End
+        For iItem from 0 to (SizeOfArray(aiRows) - 1)
+            Move aiRows[iItem] to iRow
+            Get RemoveLeftMark of (phoBuilder(Self)) aStubs[iRow].sFile aStubs[iRow].sName to bOk
+            If (bOk = False) Begin
+                Move ("  Test_" + aStubs[iRow].sMethod + " in " + aStubs[iRow].sFile) to asFailed[SizeOfArray(asFailed)]
+            End
+        Loop
+        For iItem from 0 to (SizeOfArray(asGiven) - 1)
+            For iChosen from 0 to (SizeOfArray(aiRows) - 1)
+                If (aStubs[aiRows[iChosen]].sName = asGiven[iItem]) Begin
+                    Move "" to asGiven[iItem]
+                End
+            Loop
+            If (asGiven[iItem] <> "") Begin
+                Move asGiven[iItem] to asKept[SizeOfArray(asKept)]
+            End
+        Loop
+        Send SaveUserSettingText of oBuilderSettings sKey (StrJoinFromArray(asKept, ","))
+        Set pbChanged to True
+        Send DropRows aiRows
+        If (SizeOfArray(asFailed) > 0) Begin
+            Send FTInfoBox ("The next '3. Fill in stubs' gives these stubs to the AI tool again, but their // Left: lines could not be taken out - the file was not found, or could not be written. Take them out by hand, or the AI tool skips the stubs:" + sCRLF + sCRLF + StrJoinFromArray(asFailed, sCRLF)) "Give to the AI tool again"
+        End
+    End_Procedure
+
+    // Show in Explorer: the test file of the first row chosen (piCapRows) in Windows Explorer, selected
+    Procedure ShowInExplorer
+        tBuilderLeftStub[] aStubs
+        Integer[] aiRows
+        Get paiCapRows to aiRows
+        Get paStubs to aStubs
+        If (SizeOfArray(aiRows) = 0) Begin
+            Send FTInfoBox "Choose a stub in the list first." "Show in Explorer"
+            Procedure_Return
+        End
+        If (vFilePathExists(aStubs[aiRows[0]].sFile) = 0) Begin
+            Send FTInfoBox (aStubs[aiRows[0]].sFile + " is not there any more.") "Show in Explorer"
+            Procedure_Return
+        End
+        Send vShellExecute "open" "explorer.exe" ('/select,"' + aStubs[aiRows[0]].sFile + '"') ""
+    End_Procedure
+
+    On_Key kCancel Send Close_Panel
+
+    // In the dark theme the title bar is dark too - once the window exists. The first stub shows, as its row is the
+    // one chosen.
+    Procedure Page Integer iPageObject
+        Forward Send Page iPageObject
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+        Send UpdateLabel
+        Send ShowStub 0
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too (BuilderFoundBugsDialog.dg)
+        Set Color to (FTWebBg())
+    End_Procedure
+
+End_Object
+
+// MAIN ACCESS METHOD:
+// The window with the stubs aStubs the AI tool left (LeftStubsOf) in the workspace sSws, whose home folder is sHome -
+// their files changed by hoBuilder - until Close or Esc. sNotTested: NotUnitTested.txt's path (NotTestedFile), ""
+// for none; sStubsFolder: the Stubs folder (NewStubsFolder). True when a button changed a file or the settings: the
+// workspace is to be analyzed again.
+Function ShowLeftStubs Handle hoBuilder tBuilderLeftStub[] aStubs String sHome String sSws String sNotTested String sStubsFolder Returns Boolean
+    Handle ho
+    Integer[] aiNone
+
+    Get Popup_Handle of oBuilderLeftStubsDialog to ho
+    Set phoBuilder    of ho to hoBuilder
+    Set paStubs       of ho to aStubs
+    Set psHome        of ho to sHome
+    Set psSws         of ho to sSws
+    Set psNotTested   of ho to sNotTested
+    Set psStubsFolder of ho to sStubsFolder
+    Set paiCapRows    of ho to aiNone
+    Set pbChanged     of ho to False
+
+    Send Popup of ho
+    Function_Return (pbChanged(ho))
+End_Function

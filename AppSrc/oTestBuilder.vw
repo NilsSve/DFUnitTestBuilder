@@ -29,10 +29,8 @@ Use cTimer.pkg                      // oAIWatch_tmr
 Use cRDCAsyncProcess.pkg            // oAIProcess: the AI tool's window, started with its handle kept - RDCToolsLib
 
 Define CS_BuilderWorkspace for "Workspace"
-// The user's settings, each followed by a space and the workspace's .sws: the stubs the last AI tool step 3 started to
-// fill in stubs was given (comma-separated, PendingStubNames), and 1 once it has finished (AIGivenStubs, AIGivenEnded)
-Define CS_BuilderAIGivenStubs for "AIGivenStubs"
-Define CS_BuilderAIGivenEnded for "AIGivenEnded"
+// CS_BuilderAIGivenStubs and CS_BuilderAIGivenEnded are in cTestBuilder.pkg: the window of the stubs the AI tool left
+// (BuilderLeftStubsDialog.dg) changes the first too
 
 Activate_View Activate_oTestBuilder for oTestBuilder
 Object oTestBuilder is a cRDCView
@@ -88,9 +86,10 @@ Object oTestBuilder is a cRDCView
     // started). The stubs it was given, and whether it has finished, are saved per workspace in the user's settings
     // (AIGivenStubs, AIGivenEnded): a builder closed and started again still knows them (2026-12-24).
     Property String psAIGivenSws ""
-    // The test files whose stubs that AI tool left, every one it was given (SameStubsLeft), from the last analysis:
-    // '3. Fill in stubs' would give it the same stubs again, and the Instructions line says so. Empty = not so.
-    Property String[] pasStubFilesLeftByAI
+    // The stubs that AI tool was given and left, from the last analysis (LeftStubsOf): '3. Fill in stubs' does not
+    // count them - it would give it the same stubs again - and 'Stubs left...' shows them, for the user to decide.
+    // 2026-12-25: until then only when it had left every stub it was given, and the Instructions line only said so.
+    Property tBuilderLeftStub[] paLeftStubs
     // The file the AI tool writes when it is done, the tool as the Next line names it, and whether its window is
     // watched (oAIProcess started it) - set when step 3 starts it
     Property String psAIDoneFile ""
@@ -150,15 +149,23 @@ Object oTestBuilder is a cRDCView
         Function_Return (TopForWanted(Self, Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1)))))
     End_Function
 
-    // Whether stubs wait to be filled in before Add more tests: some have a TODO (piPendingStubs), and the AI tool has
-    // not already been given these and left every one (pasStubFilesLeftByAI). Stubs just written (-1, not counted yet)
-    // always wait: they are new, the AI tool has not seen them (2026-12-25: 3 stubs written, and button 3 said Add more
-    // tests). Fix found bugs does not wait for them (IsFixBugsStep).
-    Function StubsWait Returns Boolean
+    // The stubs with a TODO that '3. Fill in stubs' gives the AI tool: those it has not been given and left
+    // (piPendingStubs less paLeftStubs). -1 when not known: written or set up since the last analysis.
+    Function FreshPendingStubs Returns Integer
+        Integer iFresh
         If (piPendingStubs(Self) = -1) Begin
-            Function_Return True
+            Function_Return -1
         End
-        Function_Return (piPendingStubs(Self) <> 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) = 0)
+        Move (piPendingStubs(Self) - SizeOfArray(paLeftStubs(Self))) to iFresh
+        Function_Return (If((iFresh < 0), 0, iFresh))
+    End_Function
+
+    // Whether stubs wait to be filled in before Add more tests: some have a TODO that the AI tool has not been given
+    // and left (FreshPendingStubs). Stubs just written (-1, not counted yet) always wait: they are new, the AI tool has
+    // not seen them (2026-12-25: 3 stubs written, and button 3 said Add more tests). Fix found bugs does not wait for
+    // them (IsFixBugsStep).
+    Function StubsWait Returns Boolean
+        Function_Return (FreshPendingStubs(Self) <> 0)
     End_Function
 
     // The stubs (PendingStubNames) the last AI tool step 3 started to fill in stubs for the workspace sSws was given
@@ -191,6 +198,22 @@ Object oTestBuilder is a cRDCView
         Function_Return (pbHasTestProgram(Self) and piKnownBugs(Self) > 0 and bCompileErrors = False and piLastFailed(Self) = 0 and psStubsWritten(Self) = "")
     End_Function
 
+    // 'Stubs left...': the window of the stubs the AI tool was given and left (BuilderLeftStubsDialog.dg). When it
+    // changed a file or the settings - 'No test', 'Give to the AI tool again' - the workspace is analyzed again, so
+    // the buttons, the Instructions line and the report count what is left.
+    Procedure ShowLeftStubsWindow
+        tBuilderResult Analysis
+        Boolean bChanged bOk
+        Get pResult to Analysis
+        If (SizeOfArray(paLeftStubs(Self)) = 0 or psAnalyzed(Self) = "") Begin
+            Procedure_Return
+        End
+        Get ShowLeftStubs (oBuilder(Self)) (paLeftStubs(Self)) Analysis.WS.sHome (psAnalyzed(Self)) (NotTestedFile(oBuilder, Analysis.WS)) (NewStubsFolder(oBuilder, Analysis.WS.sHome)) to bChanged
+        If (bChanged) Begin
+            Get AnalyzeWorkspace to bOk
+        End
+    End_Procedure
+
     // The overview in the report box - after the last Run tests' results
     Procedure ShowReport
         tBuilderResult Analysis
@@ -211,6 +234,7 @@ Object oTestBuilder is a cRDCView
     Procedure ResetForWorkspace
         tBuilderResult NoResult
         tBuilderTestFailure[] aNoBugs
+        tBuilderLeftStub[] aNoLeft
         String[] asNone
         String sHowItWorks
 
@@ -231,7 +255,7 @@ Object oTestBuilder is a cRDCView
         Set psStubsWritten to ""
         Set psAIStarted to ""
         Set psAIFinished to ""
-        Set pasStubFilesLeftByAI to asNone
+        Set paLeftStubs to aNoLeft
         Set pbTopWritesNone to False
         Set pasOnRequestGroups to asNone
         Set pasCompileErrors of oBuilder to asNone
@@ -262,6 +286,7 @@ Object oTestBuilder is a cRDCView
         tBuilderWorkspace WS
         tBuilderResult Analysis
         tBuilderTestFailure[] aNoBugs
+        tBuilderLeftStub[] aNoLeft
         String[] asNone asDone
         String sSws sSettings
         Integer iSeconds iMoved
@@ -339,13 +364,11 @@ Object oTestBuilder is a cRDCView
             Set psAIFinished to "The AI tool has finished, and what it says it did is at the top of the report."
             Send SaveUserSettingNumber of oBuilderSettings (CS_BuilderAIGivenEnded + " " + sSws) 1
         End
-        // The AI tool step 3 started to fill in stubs has finished, and left every stub it was given: the Instructions
-        // line says so, instead of sending it to the same stubs again (SameStubsLeft)
-        Set pasStubFilesLeftByAI to asNone
+        // The AI tool step 3 started to fill in stubs has finished: the stubs it was given that still have a TODO, it
+        // left (LeftStubsOf). Button 3 does not count them, and 'Stubs left...' shows them.
+        Set paLeftStubs to aNoLeft
         If (WS.sError = "" and UserSettingNumber(oBuilderSettings, (CS_BuilderAIGivenEnded + " " + sSws), 0) = 1) Begin
-            If (SameStubsLeft(oBuilder, AIGivenStubs(Self, sSws), PendingStubNames(oBuilder, Analysis.asFiles))) Begin
-                Set pasStubFilesLeftByAI to (PendingStubFileNames(oBuilder, Analysis.asFiles))
-            End
+            Set paLeftStubs to (LeftStubsOf(oBuilder, AIGivenStubs(Self, sSws), PendingStubs(oBuilder, Analysis.asFiles)))
         End
         Send UpdateSteps
         Send ShowReport
@@ -492,11 +515,10 @@ Object oTestBuilder is a cRDCView
         Send Stop_StatusPanel of oBuilderRunPanel
         Send Cursor_Ready of Cursor_Control
         Send ShowValue of (oOutput_fm(oViewHost(Self))) (If((sKept <> ""), sKept, sFolder))
-        // Kept tests are in the test program already: nothing to copy in - the stubs wait to be filled in
-        // ...and the stubs the AI tool left are no longer the ones that wait: the new ones are among them
+        // Kept tests are in the test program already: nothing to copy in - the stubs wait to be filled in. The stubs the
+        // AI tool left stay left (paLeftStubs): the new ones are what '3. Fill in stubs' is for now.
         If (bOk and sKept <> "") Begin
             Set piPendingStubs to -1
-            Set pasStubFilesLeftByAI to asNone
         End
         Else If (bOk) Begin
             Set psStubsWritten to sFolder
@@ -1247,8 +1269,8 @@ Object oTestBuilder is a cRDCView
         End
         Set pbAIWindowWatched to bStarted
         Set pbEnabled of oAIWatch_tmr to True
-        // The stubs a Fill in the stubs round is given: when the tool is done and the next analysis finds the same
-        // stubs not filled in, the Instructions line says so (SameStubsLeft)
+        // The stubs a Fill in the stubs round is given: when the tool is done, those the next analysis finds not filled
+        // in it left (LeftStubsOf) - AGENTS.md tells it to skip a stub left before, which has a // Left: line
         If (HasCompileErrors(Self) = False and piLastFailed(Self) <= 0 and bFix = False and bMore = False) Begin
             Set psAIGivenSws to (psAnalyzed(Self))
             Send SaveUserSettingText of oBuilderSettings (CS_BuilderAIGivenStubs + " " + psAIGivenSws(Self)) (StrJoinFromArray(PendingStubNames(oBuilder, Analysis.asFiles), ","))
@@ -1280,7 +1302,7 @@ Object oTestBuilder is a cRDCView
     End_Procedure
 
     // The AI tool step 3 started to fill in stubs has said it is done, or its window was closed: saved for its
-    // workspace, so the next analysis compares the stubs left with those it was given (SameStubsLeft)
+    // workspace, so the next analysis compares the stubs left with those it was given (LeftStubsOf)
     Procedure AIGivenEnded
         If (psAIGivenSws(Self) <> "") Begin
             Send SaveUserSettingNumber of oBuilderSettings (CS_BuilderAIGivenEnded + " " + psAIGivenSws(Self)) 1
@@ -1708,14 +1730,15 @@ Object oTestBuilder is a cRDCView
     End_Function
 
     // True when '3. Fill in stubs' has work after an analysis: a test to check (piLastFailed), tests to add
-    // (IsMoreTestsStep), stubs with a TODO (piPendingStubs; -1 = just set up), or stubs written that wait to be copied in.
+    // (IsMoreTestsStep), stubs with a TODO the AI tool has not left (FreshPendingStubs; -1 = just set up), or stubs
+    // written that wait to be copied in.
     Function Step3HasWork Returns Boolean
         tBuilderResult Analysis
         Get pResult to Analysis
         If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
             Function_Return False
         End
-        Function_Return (HasCompileErrors(Self) or piLastFailed(Self) > 0 or IsFixBugsStep(Self) or IsMoreTestsStep(Self) or piPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
+        Function_Return (HasCompileErrors(Self) or piLastFailed(Self) > 0 or IsFixBugsStep(Self) or IsMoreTestsStep(Self) or FreshPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
     End_Function
 
     // Whether the choice under '2.' (oTop_cf) matters now: after an analysis that found methods worth a test, unless
@@ -1768,10 +1791,11 @@ Object oTestBuilder is a cRDCView
     Function NextStep Returns String
         tBuilderResult Analysis
         String sDone sMoreDone sMore sLeft
-        Integer iPending iFailed
+        Integer iPending iFailed iLeft
 
         Get pResult to Analysis
-        Get piPendingStubs to iPending
+        Get FreshPendingStubs to iPending
+        Move (SizeOfArray(paLeftStubs(Self))) to iLeft
         Get piLastFailed to iFailed
         If (psAnalyzed(Self) = "" and pbHasTestProgram(Self) = False) Begin
             Function_Return "choose the workspace's .sws file, and click 1. Analyze."
@@ -1832,30 +1856,27 @@ Object oTestBuilder is a cRDCView
         // next, and the line says so (2026-12-25: 14 stubs held 6 found bugs back in RDCToolsLib)
         If (IsFixBugsStep(Self)) Begin
             Move "" to sLeft
-            If (iPending > 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) > 0) Begin
-                Move (" " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO: the AI tool was given " + If((iPending = 1), "it", "them") + " before, and left " + If((iPending = 1), "it", "every one of them") + " - once the bugs are fixed, this line says what to do with " + If((iPending = 1), "it.", "them.")) to sLeft
-            End
-            Else If (iPending > 0) Begin
+            If (iPending > 0) Begin
                 Move (" Then '3. Fill in stubs' is next: " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO.") to sLeft
+            End
+            If (iLeft > 0) Begin
+                Move (sLeft + " The AI tool left " + String(iLeft) + If((iLeft = 1), " stub", " stubs") + " - once the bugs are fixed, this line says what to do with " + If((iLeft = 1), "it.", "them.")) to sLeft
             End
             Function_Return (sDone + " Fix the code in the Studio, or click 3. Fix found bugs: " + AIToolShown(Self) + " changes the code under test for " + If((piKnownBugs(Self) = 1), "it", "them") + " - only once you say yes." + sLeft)
         End
-        // The AI tool left every stub it was given: another round gives it the same stubs (2026-12-24, RDCToolsLib: 6
-        // rounds in half an hour). No "click 3." in it, so button 3 does not wear the amber (UpdateNextStepButton).
-        // It goes AFTER the step there is to take - Run tests, Write test stubs, Add more tests - and stands alone only
-        // when there is none (2026-12-25: after an Analyze it was the whole line, with no button lit). Kept short: the
-        // file list and the report's whereabouts made a paragraph nobody read to the end.
+        // The stubs the AI tool was given and left (paLeftStubs): another round gives it the same stubs (2026-12-24,
+        // RDCToolsLib: 6 rounds in half an hour), so only the user can take them on - in 'Stubs left...'. It goes AFTER
+        // the step there is to take - Fill in stubs, Run tests, Write test stubs, Add more tests - and when there is
+        // none, it is the step: "click 'Stubs left" lights that button (UpdateNextStepButton).
         Move "" to sLeft
-        If (iPending > 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) > 0) Begin
-            Move (" The AI tool was given the " + If((iPending = 1), "stub that still has a TODO, and left it", (String(iPending) + " stubs that still have a TODO, and left every one of them")) + ;
-                ": such a stub usually needs a change in the code under test, which the AI tool is told not to make. Change that code in the Studio and click '3. Fill in stubs' again, or fill in the stubs by hand, " + ;
-                "or delete a stub and add its method's name to " + CS_BuilderNotTestedRecord + ", then // and the reason.") to sLeft
+        If (iLeft > 0) Begin
+            Move (" The AI tool left " + String(iLeft) + If((iLeft = 1), " stub that needs", " stubs that need") + " a change in the code under test, or no test - click 'Stubs left...' to decide for each one.") to sLeft
         End
         If (iPending = -1) Begin
-            Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - choose the AI tool under the button. Or fill them in by hand. Then 4. Run tests.")
+            Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - choose the AI tool under the button. Or fill them in by hand. Then 4. Run tests." + sLeft)
         End
-        If (iPending > 0 and sLeft = "") Begin
-            Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO. Or fill them in by hand. Then 4. Run tests.")
+        If (iPending > 0) Begin
+            Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO" + If((iLeft > 0), " that the AI tool has not left before", "") + ". Or fill them in by hand. Then 4. Run tests." + sLeft)
         End
         If (iFailed = -1) Begin
             Function_Return ("click 4. Run tests." + sLeft)
@@ -1946,9 +1967,9 @@ Object oTestBuilder is a cRDCView
         Else If (IsMoreTestsStep(Self)) Begin
             Send UpdateCaption of (oFillIn_btn(oViewHost(Self))) "3. Add more tests..."
         End
-        // how many stubs still have a TODO, when known (-1: just set up, not counted yet)
-        Else If (piPendingStubs(Self) > 0) Begin
-            Send UpdateCaption of (oFillIn_btn(oViewHost(Self))) ("3. Fill in " + String(piPendingStubs(Self)) + If((piPendingStubs(Self) = 1), " stub...", " stubs..."))
+        // how many stubs still have a TODO that the AI tool has not left, when known (-1: just set up, not counted yet)
+        Else If (FreshPendingStubs(Self) > 0) Begin
+            Send UpdateCaption of (oFillIn_btn(oViewHost(Self))) ("3. Fill in " + String(FreshPendingStubs(Self)) + If((FreshPendingStubs(Self) = 1), " stub...", " stubs..."))
         End
         Else Begin
             Send UpdateCaption of (oFillIn_btn(oViewHost(Self))) "3. Fill in stubs..."
@@ -1961,7 +1982,7 @@ Object oTestBuilder is a cRDCView
     End_Procedure
 
     // The step the Next line names - "click 4. Run tests" - wears the main action's amber (UpdatePrimary); the others
-    // do not. The first one named wins; none named, none amber.
+    // do not. "click 'Stubs left" names 'Stubs left...' (5). The first one named wins; none named, none amber.
     Procedure UpdateNextStepButton String sNext
         Handle hoHost
         Integer iStep iPos iBest iBestPos
@@ -1974,11 +1995,16 @@ Object oTestBuilder is a cRDCView
                 Move iPos to iBestPos
             End
         Loop
+        Move (Pos("lick 'Stubs left", sNext)) to iPos
+        If (iPos > 0 and (iBestPos = 0 or iPos < iBestPos)) Begin
+            Move 5 to iBest
+        End
         Move (oViewHost(Self)) to hoHost
         Send UpdatePrimary of (oAnalyze_btn(hoHost))  (iBest = 1)
         Send UpdatePrimary of (oStep2_btn(hoHost))    (iBest = 2)
         Send UpdatePrimary of (oFillIn_btn(hoHost))   (iBest = 3)
         Send UpdatePrimary of (oRunTests_btn(hoHost)) (iBest = 4)
+        Send UpdatePrimary of (oLeftStubs_btn(hoHost)) (iBest = 5)
     End_Procedure
 
     // The buttons' enabled states, from what is known now - what each cRDCButton's IsEnabled said, asked when idle
@@ -1995,6 +2021,7 @@ Object oTestBuilder is a cRDCView
         Send UpdateEnabled of (oRunTests_btn(hoHost))  (pbHasTestProgram(Self))
         Send UpdateEnabled of (oMethods_btn(hoHost))   (psAnalyzed(Self) <> "" and Analysis.WS.sError = "")
         Send UpdateEnabled of (oFoundBugs_btn(hoHost)) (SizeOfArray(paFoundBugs(Self)) > 0)
+        Send UpdateEnabled of (oLeftStubs_btn(hoHost)) (SizeOfArray(paLeftStubs(Self)) > 0)
         Send ShowEnabled   of (oTop_cf(hoHost))        (TopChoiceMatters(Self))
         Send ShowEnabled   of (oFillInTool_cf(hoHost)) (Step3HasWork(Self))
         Send ShowEnabled   of (oAlsoRun_cf(hoHost))    (AlsoRunMatters(Self))
@@ -2524,6 +2551,20 @@ Object oTestBuilder is a cRDCView
                 tBuilderResult Analysis
                 Get pResult of oTestBuilder to Analysis
                 Send ShowFoundBugs (oBuilder(oTestBuilder)) (paFoundBugs(oTestBuilder)) Analysis.WS.sHome
+            End_Procedure
+        End_Object
+
+        // The stubs the AI tool was given and left (paLeftStubs) - beside Output Info:, under Found bugs...
+        Object oLeftStubs_btn is a cFTWebButton
+            Set piColumnIndex to 95
+            Set piColumnSpan to 16
+            Set piRowIndex to 5
+            Set psCaption to "Stubs left..."
+            Set psCSSClass to "ftbtn ftg-listcheck"
+            Set psToolTip to "Show the stubs the AI tool was given to fill in, and left, each with the reason it gave - such a stub needs a change in the code under test, or no test at all. For each one, decide: list its method in NotUnitTested.txt as one no unit test can run, and delete the stub - or, once you have changed the code under test, give it to the AI tool again. Greyed out while the AI tool has left no stub"
+
+            Procedure OnButtonClick
+                Send ShowLeftStubsWindow of oTestBuilder
             End_Procedure
         End_Object
 

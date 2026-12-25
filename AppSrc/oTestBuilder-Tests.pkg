@@ -1102,57 +1102,175 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
-        // The test files with a stub still to fill in, by name, for the Instructions line when an AI tool left them all
-        // (2026-12-24)
+        // The stubs with a TODO, each with its test file and why the AI tool left it: the // Left: line above it, else
+        // the note at the top of its file (2026-12-25, the window of the stubs the AI tool left)
         {Published = True}
-        Procedure TestBuilder_PendingStubFileNames
-            String[] asTodo asDone asFiles asNames
+        Procedure TestBuilder_PendingStubs
+            tBuilderLeftStub[] aStubs
+            String[] asShop asTax asFiles
             String sRoot
             Boolean bOk
-            Move (_Root(Self) + "PendingFiles\") to sRoot
-            Move "Object oShop_Tests is a cTestFixture" to asTodo[0]
-            Move "    Procedure Test_Save" to asTodo[1]
-            Move '        Send Assert False "Save: TODO - check what it changed"' to asTodo[2]
-            Move "    End_Procedure" to asTodo[3]
-            Move "End_Object" to asTodo[4]
-            Move "Object oTax_Tests is a cTestFixture" to asDone[0]
-            Move "    Procedure Test_Tax" to asDone[1]
-            Move '        Send AssertNAreEqual 25 nResult "Tax"' to asDone[2]
-            Move "    End_Procedure" to asDone[3]
-            Move "End_Object" to asDone[4]
-            Send _WriteFile (sRoot + "oShop-Tests.pkg") asTodo
-            Send _WriteFile (sRoot + "oTax-Tests.pkg") asDone
-            Send _WriteFile (sRoot + "cShop.pkg") asTodo
-            Move (sRoot + "oTax-Tests.pkg") to asFiles[0]
+            Move (_Root(Self) + "PendingStubs\") to sRoot
+            Move "// LEFT AS STUBS, and not in the test program: cShop.pkg declares an object," to asShop[0]
+            Move "// not a class (rule 11)." to asShop[1]
+            Move "Use cShop.pkg" to asShop[2]
+            Move "Object oShop_Tests is a cTestFixture" to asShop[3]
+            Move "    // Left: it opens a dialog" to asShop[4]
+            Move "    { Published = True }" to asShop[5]
+            Move "    Procedure Test_Save" to asShop[6]
+            Move '        Send Skip "Save: TODO - not filled in yet"' to asShop[7]
+            Move "    End_Procedure" to asShop[8]
+            Move "    { Published = True }" to asShop[9]
+            Move "    Procedure Test_Total" to asShop[10]
+            Move '        Send Skip "Total: TODO - not filled in yet"' to asShop[11]
+            Move "    End_Procedure" to asShop[12]
+            Move "    { Published = True }" to asShop[13]
+            Move "    Procedure Test_Done" to asShop[14]
+            Move '        Send AssertIAreEqual 1 1 "Done"' to asShop[15]
+            Move "    End_Procedure" to asShop[16]
+            Move "End_Object" to asShop[17]
+            Move "Object oTax_Tests is a cTestFixture" to asTax[0]
+            Move "    Procedure Test_Tax" to asTax[1]
+            Move '        Send Skip "Tax: TODO - not filled in yet"' to asTax[2]
+            Move "    End_Procedure" to asTax[3]
+            Move "    Procedure Test_Save" to asTax[4]
+            Move '        Send Skip "Save: TODO - not filled in yet"' to asTax[5]
+            Move "    End_Procedure" to asTax[6]
+            Move "End_Object" to asTax[7]
+            Send _WriteFile (sRoot + "oShop-Tests.pkg") asShop
+            Send _WriteFile (sRoot + "oTax-Tests.pkg") asTax
+            Send _WriteFile (sRoot + "cShop.pkg") asShop
+            Move (sRoot + "oShop-Tests.pkg") to asFiles[0]
             Move (sRoot + "cShop.pkg") to asFiles[1]
-            Move (sRoot + "oShop-Tests.pkg") to asFiles[2]
-            Get PendingStubFileNames of oBuilder asFiles to asNames
-            Send AssertIAreEqual 1 (SizeOfArray(asNames)) "only the test file with a TODO: not the filled-in one, not a source file"
-            If (SizeOfArray(asNames) = 1) Begin
-                Send AssertSAreEqual "oShop-Tests.pkg" asNames[0] "the name, without the folder, as it is written"
+            Move (sRoot + "oTax-Tests.pkg") to asFiles[2]
+            Get PendingStubs of oBuilder asFiles to aStubs
+            Send AssertIAreEqual 3 (SizeOfArray(aStubs)) "Save, Total, Tax: not the filled-in Done, not a source file, Save once"
+            If (SizeOfArray(aStubs) = 3) Begin
+                Send AssertSAreEqual "save" aStubs[0].sName
+                Send AssertSAreEqual "Save" aStubs[0].sMethod "as its procedure names it"
+                Send AssertSAreEqual (sRoot + "oShop-Tests.pkg") aStubs[0].sFile "the first file it is in"
+                Send AssertSAreEqual "it opens a dialog" aStubs[0].sReason "its own // Left: line"
+                Send AssertSAreEqual "cShop.pkg declares an object, not a class (rule 11)." aStubs[1].sReason "no line of its own: the file's note, both lines, from after its colon"
+                Send AssertSAreEqual "tax" aStubs[2].sName
+                Send AssertSAreEqual "" aStubs[2].sReason "neither: no reason"
             End
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
-        // An AI tool that left every stub it was given: the next '3. Fill in stubs' would give it the same ones
-        // (2026-12-24, RDCToolsLib: 6 rounds, the same 4 stubs left each time)
+        // The stubs the AI tool was given and left: those of the stubs with a TODO now that it was given (2026-12-25)
         {Published = True}
-        Procedure TestBuilder_SameStubsLeft
-            String[] asGiven asNow asNone
-            Move "save" to asGiven[0]
-            Move "total" to asGiven[1]
-            Move "save" to asNow[0]
-            Move "total" to asNow[1]
-            Send Assert (SameStubsLeft(oBuilder, asGiven, asNow)) "the same stubs as given: it left them all"
-            Move (ResizeArray(asNow, 1)) to asNow
-            Send AssertFalse (SameStubsLeft(oBuilder, asGiven, asNow)) "one filled in: the next round may fill in more"
-            Move "tax" to asNow[1]
-            Send AssertFalse (SameStubsLeft(oBuilder, asGiven, asNow)) "a stub it was not given: written after it started"
-            Move "total" to asNow[1]
-            Move "tax" to asNow[2]
-            Send AssertFalse (SameStubsLeft(oBuilder, asGiven, asNow)) "all it was given and one more"
-            Send AssertFalse (SameStubsLeft(oBuilder, asNone, asNone)) "no stubs left: nothing to say"
-            Send AssertFalse (SameStubsLeft(oBuilder, asNone, asGiven)) "given none - no round to fill in stubs: stubs now are new"
+        Procedure TestBuilder_LeftStubsOf
+            tBuilderLeftStub[] aPending aLeft aNone
+            String[] asGiven asNone
+            Move "save" to aPending[0].sName
+            Move "tax" to aPending[1].sName
+            Move "total" to aPending[2].sName
+            Move "total" to asGiven[0]
+            Move "save" to asGiven[1]
+            Move "filled" to asGiven[2]
+            Get LeftStubsOf of oBuilder asGiven aPending to aLeft
+            Send AssertIAreEqual 2 (SizeOfArray(aLeft)) "save and total: tax was written after it started, filled it filled in"
+            If (SizeOfArray(aLeft) = 2) Begin
+                Send AssertSAreEqual "save" aLeft[0].sName "in the order of the stubs"
+                Send AssertSAreEqual "total" aLeft[1].sName
+            End
+            Send AssertIAreEqual 0 (SizeOfArray(LeftStubsOf(oBuilder, asNone, aPending))) "given none: none left"
+            Send AssertIAreEqual 0 (SizeOfArray(LeftStubsOf(oBuilder, asGiven, aNone))) "every stub filled in: none left"
+        End_Procedure
+
+        // 'No test' and 'Give to the AI tool again' in the window of the stubs the AI tool left: a stub out of its file
+        // with its { Published = True } and comments; its // Left: line out (2026-12-25)
+        {Published = True}
+        Procedure TestBuilder_RemoveStub
+            String[] asCode asNow
+            String sRoot sFile
+            Boolean bOk
+            Move (_Root(Self) + "RemoveStub\") to sRoot
+            Move (sRoot + "oShop-Tests.pkg") to sFile
+            Move "Object oShop_Tests is a cTestFixture" to asCode[0]
+            Move "" to asCode[1]
+            Move "    // Left: it opens a dialog" to asCode[2]
+            Move "    { Published = True }" to asCode[3]
+            Move "    Procedure Test_Save" to asCode[4]
+            Move '        Send Skip "Save: TODO - not filled in yet"' to asCode[5]
+            Move "        Procedure_Return" to asCode[6]
+            Move "    End_Procedure" to asCode[7]
+            Move "" to asCode[8]
+            Move "    // Left: needs the real program" to asCode[9]
+            Move "    {Published=True}" to asCode[10]
+            Move "    Procedure Test_Total Integer iDummy" to asCode[11]
+            Move '        Send Skip "Total: TODO - not filled in yet"' to asCode[12]
+            Move "    End_Procedure" to asCode[13]
+            Move "" to asCode[14]
+            Move "End_Object" to asCode[15]
+            Send _WriteFile sFile asCode
+            Get RemoveStub of oBuilder sFile "tax" True to bOk
+            Send AssertFalse bOk "no such stub: False"
+            Get RemoveStub of oBuilder sFile "save" True to bOk
+            Send Assert bOk "removed"
+            Move (rfReadEncodedFileAsStringArray(sFile)) to asNow
+            Send AssertIAreEqual 9 (SizeOfArray(asNow)) "its // Left: line, { Published = True }, procedure and the empty line under it gone"
+            If (SizeOfArray(asNow) = 9) Begin
+                Send AssertSAreEqual "" asNow[1] "the empty line above it stays"
+                Send AssertSAreEqual "    // Left: needs the real program" asNow[2] "the next stub, as it was"
+            End
+            Get RemoveLeftMark of oBuilder sFile "total" to bOk
+            Send Assert bOk "its // Left: line out"
+            Move (rfReadEncodedFileAsStringArray(sFile)) to asNow
+            Send AssertIAreEqual 8 (SizeOfArray(asNow)) "one line less"
+            If (SizeOfArray(asNow) = 8) Begin
+                Send AssertSAreEqual "    {Published=True}" asNow[2] "its { Published = True } stays"
+            End
+            Get RemoveLeftMark of oBuilder sFile "total" to bOk
+            Send Assert bOk "no // Left: line: nothing to do, True"
+            Get RemoveStub of oBuilder sFile "total" False to bOk
+            Send Assert bOk "the last stub removed"
+            Send Assert (vFilePathExists(sFile)) "not a Stubs folder file: it stays, with no stub"
+            Send _WriteFile sFile asCode
+            Get RemoveStub of oBuilder sFile "save" True to bOk
+            Get RemoveStub of oBuilder sFile "total" True to bOk
+            Send Assert bOk "the last stub removed"
+            Send AssertFalse (vFilePathExists(sFile)) "a Stubs folder file with no stub left: gone"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        // 'No test': the methods into NotUnitTested.txt, each with its reason - once, and the list made when it is not
+        // there yet (2026-12-25)
+        {Published = True}
+        Procedure TestBuilder_AddNotTested
+            String[] asMethods asWhy asNow asWhyNow asNames
+            String sRoot sRecord
+            Integer iAdded
+            Boolean bOk
+            Move (_Root(Self) + "AddNotTested\") to sRoot
+            Move (sRoot + "NotUnitTested.txt") to sRecord
+            Move (rfDirectoryCreateEx(sRoot, False)) to bOk
+            Move (rfDeleteFile(sRecord)) to bOk
+            Move "Save" to asMethods[0]
+            Move "Total" to asMethods[1]
+            Move "it opens a dialog" to asWhy[0]
+            Move "" to asWhy[1]
+            Get AddNotTested of oBuilder sRecord asMethods asWhy to iAdded
+            Send AssertIAreEqual 2 iAdded "both added"
+            Move (rfReadEncodedFileAsStringArray(sRecord)) to asNow
+            Send Assert (SizeOfArray(asNow) >= 3) "the line that says what it is, and the two"
+            If (SizeOfArray(asNow) >= 3) Begin
+                Send Assert (Left(asNow[0], 2) = "//") "a new list starts with the line that says what it is"
+                Send AssertSAreEqual "Save // it opens a dialog" asNow[1]
+                Send AssertSAreEqual "Total" asNow[2] "no reason given: the name alone"
+            End
+            Move "save" to asMethods[0]
+            Move "Tax" to asMethods[1]
+            Move "needs the network" to asWhy[1]
+            Get AddNotTested of oBuilder sRecord asMethods asWhy to iAdded
+            Send AssertIAreEqual 1 iAdded "Save is listed already, in any case"
+            Get NotTestedEntries of oBuilder sRecord (&asWhyNow) to asNames
+            Send AssertIAreEqual 3 (SizeOfArray(asNames)) "save, total, tax"
+            If (SizeOfArray(asNames) = 3) Begin
+                Send AssertSAreEqual "needs the network" asWhyNow[2] "read back as the analysis reads it"
+            End
+            Send AssertIAreEqual -1 (AddNotTested(oBuilder, "", asMethods, asWhy)) "no list: -1"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
         // The stub files with a TODO that the root fixture does not Use: a test run counts none of their stubs, so the
