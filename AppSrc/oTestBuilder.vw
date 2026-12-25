@@ -137,10 +137,9 @@ Object oTestBuilder is a cRDCView
         Function_Return (Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1))))
     End_Function
 
-    // Whether stubs wait to be filled in before Fix found bugs or Add more tests: some have a TODO (piPendingStubs),
-    // and the AI tool has not already been given these and left every one (pasStubFilesLeftByAI). 2026-12-24: the 4
-    // stubs RDCToolsLib's AI tool could not fill in held Fix found bugs back for good - the bug FindFile has was never
-    // offered.
+    // Whether stubs wait to be filled in before Add more tests: some have a TODO (piPendingStubs), and the AI tool has
+    // not already been given these and left every one (pasStubFilesLeftByAI). Fix found bugs does not wait for them
+    // (IsFixBugsStep).
     Function StubsWait Returns Boolean
         Function_Return (piPendingStubs(Self) <> 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) = 0)
     End_Function
@@ -165,12 +164,14 @@ Object oTestBuilder is a cRDCView
     End_Function
 
     // Whether step 3 is Fix found bugs: every failing test of the last run is a known bug (// Shows a bug:), the test
-    // program compiles, and no stub waits to be filled in or copied in. Before Add more tests: a bug found is fixed
-    // first. 2026-12-17: until then nothing helped with a found bug - the code had to be changed by hand.
+    // program compiles, and no stubs wait to be copied in. Before Fill in stubs and Add more tests: a bug found is
+    // fixed first. 2026-12-17: until then nothing helped with a found bug - the code had to be changed by hand.
+    // 2026-12-25: stubs with a TODO no longer hold it back - in RDCToolsLib 14 stubs that wait for a change in the
+    // code under test kept 6 found bugs from being offered.
     Function IsFixBugsStep Returns Boolean
         Boolean bCompileErrors
         Get HasCompileErrors to bCompileErrors
-        Function_Return (pbHasTestProgram(Self) and piKnownBugs(Self) > 0 and bCompileErrors = False and piLastFailed(Self) = 0 and StubsWait(Self) = False and psStubsWritten(Self) = "")
+        Function_Return (pbHasTestProgram(Self) and piKnownBugs(Self) > 0 and bCompileErrors = False and piLastFailed(Self) = 0 and psStubsWritten(Self) = "")
     End_Function
 
     // The overview in the report box - after the last Run tests' results
@@ -1800,9 +1801,31 @@ Object oTestBuilder is a cRDCView
         If (iFailed > 0) Begin
             Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: " + AIToolShown(Self) + " fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
         End
+        // How the tests went, in one sentence - with the known bugs in it: no step here helps with them, the code under
+        // test needs fixing. "Every other test passes", with the bugs a sentence later, read as nonsense (2026-12-13).
+        If (piKnownBugs(Self) > 0) Begin
+            Move ("All tests passed, except " + If((piKnownBugs(Self) = 1), "the one", ("the " + String(piKnownBugs(Self)))) + ;
+                " that found a bug in the code under test (" + If((piKnownBugs(Self) = 1), "it is listed in the 'Output Info:', and why it fails", "they are listed in the 'Output Info:', and why they fail") + ") - " + ;
+                If((piKnownBugs(Self) = 1), "it fails", "they fail") + " until the code is fixed.") to sDone
+        End
+        Else Begin
+            Move "All tests passed." to sDone
+        End
+        // A found bug before everything that writes or fills in tests: stubs still with a TODO, and new stubs, come
+        // next, and the line says so (2026-12-25: 14 stubs held 6 found bugs back in RDCToolsLib)
+        If (IsFixBugsStep(Self)) Begin
+            Move "" to sLeft
+            If (iPending > 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) > 0) Begin
+                Move (" " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO: the AI tool was given " + If((iPending = 1), "it", "them") + " before, and left " + If((iPending = 1), "it", "every one of them") + " - once the bugs are fixed, this line says what to do with " + If((iPending = 1), "it.", "them.")) to sLeft
+            End
+            Else If (iPending > 0) Begin
+                Move (" Then '3. Fill in stubs' is next: " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO.") to sLeft
+            End
+            Function_Return (sDone + " Fix the code in the Studio, or click 3. Fix found bugs: " + AIToolShown(Self) + " changes the code under test for " + If((piKnownBugs(Self) = 1), "it", "them") + " - only once you say yes." + sLeft)
+        End
         // The AI tool left every stub it was given: another round gives it the same stubs (2026-12-24, RDCToolsLib: 6
         // rounds in half an hour). No "click 3." here, so button 3 does not wear the amber (UpdateNextStepButton).
-        // Fix found bugs and Add more tests still come after it (StubsWait): the sentence goes after theirs.
+        // Add more tests still comes after it (StubsWait): the sentence goes after its own.
         Move "" to sLeft
         If (iPending > 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) > 0) Begin
             Get NotTestedFile of oBuilder Analysis.WS to sNotTested
@@ -1814,7 +1837,7 @@ Object oTestBuilder is a cRDCView
                 "Such a stub usually needs a change in the code under test before a test can call its method, and the AI tool is told not to change that code - so '3. Fill in stubs' would only give it the same stubs again. " + ;
                 "Change the code under test in the Studio, and then '3. Fill in stubs' can try again. Or fill in the stubs by hand. " + ;
                 "Or delete a stub, and add its method's name to " + sNotTested + ", then // and the reason: the builder then leaves that method off its lists.") to sLeft
-            If (IsFixBugsStep(Self) = False and IsMoreTestsStep(Self) = False) Begin
+            If (IsMoreTestsStep(Self) = False) Begin
                 Function_Return sLeft
             End
             Move (" " + sLeft) to sLeft
@@ -1831,22 +1854,9 @@ Object oTestBuilder is a cRDCView
         If (iFailed = -2) Begin
             Function_Return "the tests did not run - the report says why. Fix it, and click 4. Run tests again."
         End
-        // How the tests went, in one sentence - with the known bugs in it: no step here helps with them, the code under
-        // test needs fixing. "Every other test passes", with the bugs a sentence later, read as nonsense (2026-12-13).
-        If (piKnownBugs(Self) > 0) Begin
-            Move ("All tests passed, except " + If((piKnownBugs(Self) = 1), "the one", ("the " + String(piKnownBugs(Self)))) + ;
-                " that found a bug in the code under test (" + If((piKnownBugs(Self) = 1), "it is listed in the 'Output Info:', and why it fails", "they are listed in the 'Output Info:', and why they fail") + ") - " + ;
-                If((piKnownBugs(Self) = 1), "it fails", "they fail") + " until the code is fixed.") to sDone
-        End
-        Else Begin
-            Move "All tests passed." to sDone
-        End
         // One step at a time: new stubs first - a method no test calls at all - then more tests for the tested ones
         If (Step2HasWork(Self)) Begin
             Function_Return (Step2Advice(Self) + " " + sDone + sLeft)
-        End
-        If (IsFixBugsStep(Self)) Begin
-            Function_Return (sDone + " Fix the code in the Studio, or click 3. Fix found bugs: " + AIToolShown(Self) + " changes the code under test for " + If((piKnownBugs(Self) = 1), "it", "them") + " - only once you say yes." + sLeft)
         End
         If (IsMoreTestsStep(Self)) Begin
             // step 2 has nothing to do here (Step2HasWork is False): its button is disabled and its box greyed out, which
