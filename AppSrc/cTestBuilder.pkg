@@ -162,7 +162,7 @@ Define CS_BuilderLeftMark      for "// Left:"
 Define CS_BuilderLeftFileNote  for "// LEFT AS STUBS"
 // The user's settings, each followed by a space and the workspace's .sws: the stubs the last AI tool step 3 started to
 // fill in stubs was given (comma-separated, PendingStubNames), and 1 once it has finished (AIGivenStubs, AIGivenEnded).
-// The window of the stubs the AI tool left (BuilderLeftStubsDialog.dg) takes a stub out of the first, to give it again.
+// The window of the stubs the AI tool left (BuilderLeftStubsDialog.dg) takes a stub out of the first, so that the AI tool tries it again.
 Define CS_BuilderAIGivenStubs  for "AIGivenStubs"
 Define CS_BuilderAIGivenEnded  for "AIGivenEnded"
 #IFNDEF vFOF_NOERRORUI
@@ -2429,7 +2429,7 @@ Class cTestBuilder is a cObject
         Move ("Test first:       " + sLine) to asOut[SizeOfArray(asOut)]
         If (Analysis.iDeleted > 0) Begin
             Move ("Deleted stubs:    " + String(Analysis.iDeleted) + If((Analysis.iDeleted = 1), " method has no test, because its test stub was deleted", " methods have no test, because their test stubs were deleted") + ;
-                " as not worth a test. Take a method's name out of " + CS_BuilderStubsRecord + " to have a stub written for it again.") to asOut[SizeOfArray(asOut)]
+                " as not worth a test. To write a test again, remove the method's name from: " + CS_BuilderStubsRecord + ".") to asOut[SizeOfArray(asOut)]
         End
         Move (String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) = 1), " method has", " methods have") + " more If, Case and loop branches than tests that call them by name.") to sLine
         If (Analysis.iMoreDone > 0) Begin
@@ -2550,7 +2550,7 @@ Class cTestBuilder is a cObject
         Else If (eList = CB_ListDeleted) Begin
             For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
                 If (SearchArray(Analysis.aRisk[iItem].sName, Analysis.asDeleted) >= 0) Begin
-                    Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), ("Its test stub was deleted. Take its name out of " + CS_BuilderStubsRecord + " to have one written."))) to aRows[SizeOfArray(aRows)]
+                    Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), ("Its test stub was deleted. To write a test again, remove the method's name from: " + CS_BuilderStubsRecord + "."))) to aRows[SizeOfArray(aRows)]
                 End
             Loop
         End
@@ -3248,9 +3248,9 @@ Class cTestBuilder is a cObject
             Function_Return ""
         End
         If (iDeleted = 1) Begin
-            Function_Return ("1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To have one written, take the method's name out of " + sRecordShown + ".")
+            Function_Return ("1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To write a test again, remove the method's name from: " + sRecordShown + ".")
         End
-        Function_Return (String(iDeleted) + " more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To have one written, take the method's name out of " + sRecordShown + ".")
+        Function_Return (String(iDeleted) + " more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To write a test again, remove the method's name from: " + sRecordShown + ".")
     End_Function
 
     // The list of the methods no unit test can run (CS_BuilderNotTestedRecord): a line each, the name, then "//" and

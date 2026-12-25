@@ -1764,8 +1764,8 @@
             Send AssertIAreEqual 0 (SizeOfArray(DeletedStubNames(oBuilder, Analysis, (sRoot + "Stubs\")))) "no kept tests: no record"
             Set psKeptTestsFolder of oBuilder to sKeptBefore
 
-            Send AssertSAreEqual "54 more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To have one written, take the method's name out of StubsWritten.txt." (DeletedStubsText(oBuilder, 54, "StubsWritten.txt"))
-            Send AssertSAreEqual "1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To have one written, take the method's name out of StubsWritten.txt." (DeletedStubsText(oBuilder, 1, "StubsWritten.txt"))
+            Send AssertSAreEqual "54 more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To write a test again, remove the method's name from: StubsWritten.txt." (DeletedStubsText(oBuilder, 54, "StubsWritten.txt"))
+            Send AssertSAreEqual "1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To write a test again, remove the method's name from: StubsWritten.txt." (DeletedStubsText(oBuilder, 1, "StubsWritten.txt"))
             Send AssertSAreEqual "" (DeletedStubsText(oBuilder, 0, "StubsWritten.txt")) "none deleted: nothing to say"
 
             // the 54 do not count as needing a test: 99 of 153, 54 deleted, is every method that needs testing

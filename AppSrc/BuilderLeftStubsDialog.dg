@@ -4,8 +4,8 @@
 // in the list - one, or several with Shift+click or Ctrl+click:
 //   'No test' lists their methods in NotUnitTested.txt, each with its reason, and deletes the stubs - a stub file in
 //   the Stubs folder that has no stub left goes to the Recycle Bin;
-//   'Give to the AI tool again' is for after a change in the code under test: their // Left: lines go, and the next
-//   '3. Fill in stubs' counts them and gives them to the AI tool again.
+//   'Try with the AI tool again' is for after a change in the code under test: their // Left: lines go, and the next
+//   '3. Fill in stubs' counts them and has the AI tool try them again.
 // 'Show in Explorer' opens the folder of the chosen stub's file, the file selected.
 //
 // A FlexTron dialog like BuilderFoundBugsDialog.dg: the list a CodeJock grid, the box under it a native edit, the
@@ -93,7 +93,7 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
                 "Its stub: Test_" + aStubs[iRow].sMethod + ", in " + aStubs[iRow].sFile + sCRLF + sCRLF + ;
                 "Why the AI tool left it: " + sWhy + sCRLF + sCRLF + ;
                 "'No test' deletes the stub and adds this line to " + CS_BuilderNotTestedRecord + ": " + aStubs[iRow].sMethod + " // " + If((aStubs[iRow].sReason = ""), CS_BuilderLeftNoReason, aStubs[iRow].sReason) + sCRLF + ;
-                "'Give to the AI tool again' is for after you have changed the code under test: the next '3. Fill in stubs' gives the AI tool this stub again.") to sText
+                "'Try with the AI tool again' is for after you have changed the code under test: the next '3. Fill in stubs' has the AI tool try this stub again.") to sText
         End
         Set Value of oDetails_edt to sText
     End_Procedure
@@ -185,7 +185,7 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         Set peAnchors to anBottomLeftRight
     End_Object
 
-    /* CHOOSE ALL / NO TEST / GIVE TO THE AI TOOL AGAIN / SHOW IN EXPLORER / CLOSE at the bottom right. Each runs in
+    /* CHOOSE ALL / NO TEST / TRY WITH THE AI TOOL AGAIN / SHOW IN EXPLORER / CLOSE at the bottom right. Each runs in
        OnButtonClick, after the web click has returned (the library's click relay); the rows chosen are read in its
        OnClick first, inside the click - and Choose all chooses them there. */
     Object oLeftButtons is a cFTGridHost
@@ -228,12 +228,12 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
             End_Procedure
         End_Object
 
-        Object oGiveAgainBtn is a cFTWebButton
+        Object oTryAgainBtn is a cFTWebButton
             Set piColumnIndex to 26
             Set piColumnSpan to 23
-            Set psCaption to "Give to the AI tool again"
+            Set psCaption to "Try with the AI tool again"
             Set psCSSClass to "ftbtn ftg-redo"
-            Set psToolTip to "For the stubs chosen in the list, once you have changed the code under test so that a unit test can run their methods: the next '3. Fill in stubs' gives them to the AI tool again. Their // Left: lines are taken out."
+            Set psToolTip to "For the stubs chosen in the list, once you have changed the code under test so that a unit test can run their methods: their // Left: lines are taken out, and the next '3. Fill in stubs' has the AI tool try to fill them in again."
 
             Procedure OnClick
                 Set paiCapRows of oBuilderLeftStubsDialog to (ChosenRows(oBuilderLeftStubsDialog))
@@ -241,7 +241,7 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
             End_Procedure
 
             Procedure OnButtonClick
-                Send GiveAgainChosen of oBuilderLeftStubsDialog
+                Send TryAgainChosen of oBuilderLeftStubsDialog
             End_Procedure
         End_Object
 
@@ -327,7 +327,7 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         Get FTYesNoBox ("List " + If((SizeOfArray(aiRows) = 1), "this method", ("these " + String(SizeOfArray(aiRows)) + " methods")) + " in " + CS_BuilderNotTestedRecord + " as methods no unit test can run, and delete " + If((SizeOfArray(aiRows) = 1), "its stub?", "their stubs?") + sCRLF + sCRLF + ;
             sNames + sCRLF + ;
             "Each line gets the reason shown in the list, after //. You can change the reasons in " + psNotTested(Self) + " afterwards." + sCRLF + sCRLF + ;
-            "A stub file in the Stubs folder that has no stub left goes to the Recycle Bin. The builder writes no stub for these methods again; to have one written, take the method's line out of " + CS_BuilderNotTestedRecord + " and its name out of " + CS_BuilderStubsRecord + "." + sCRLF + sCRLF + ;
+            "A stub file in the Stubs folder that has no stub left goes to the Recycle Bin. The builder writes no stub for these methods again. To write a test again, remove the method's line from " + CS_BuilderNotTestedRecord + " and its name from: " + CS_BuilderStubsRecord + "." + sCRLF + sCRLF + ;
             "Yes - list them and delete the stubs." + sCRLF + ;
             "No - change nothing.") "No test" MB_DEFBUTTON2 to iAnswer
         If (iAnswer <> MBR_Yes) Begin
@@ -356,10 +356,10 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         End
     End_Procedure
 
-    // Give to the AI tool again: for the rows chosen (piCapRows), their // Left: lines out of their test files, and
+    // Try with the AI tool again: for the rows chosen (piCapRows), their // Left: lines out of their test files, and
     // their methods out of the stubs the AI tool was given (CS_BuilderAIGivenStubs) - '3. Fill in stubs' counts them
     // again. No question asked: nothing is deleted.
-    Procedure GiveAgainChosen
+    Procedure TryAgainChosen
         tBuilderLeftStub[] aStubs
         Integer[] aiRows
         String[] asGiven asKept asFailed
@@ -371,7 +371,7 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         Get paiCapRows to aiRows
         Get paStubs to aStubs
         If (SizeOfArray(aiRows) = 0) Begin
-            Send FTInfoBox "Choose one or more stubs in the list first: click a row, then Shift+click or Ctrl+click to choose more - or click 'Choose all'." "Give to the AI tool again"
+            Send FTInfoBox "Choose one or more stubs in the list first: click a row, then Shift+click or Ctrl+click to choose more - or click 'Choose all'." "Try with the AI tool again"
             Procedure_Return
         End
         Move (CS_BuilderAIGivenStubs + " " + psSws(Self)) to sKey
@@ -400,7 +400,7 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         Set pbChanged to True
         Send DropRows aiRows
         If (SizeOfArray(asFailed) > 0) Begin
-            Send FTInfoBox ("The next '3. Fill in stubs' gives these stubs to the AI tool again, but their // Left: lines could not be taken out - the file was not found, or could not be written. Take them out by hand, or the AI tool skips the stubs:" + sCRLF + sCRLF + StrJoinFromArray(asFailed, sCRLF)) "Give to the AI tool again"
+            Send FTInfoBox ("The next '3. Fill in stubs' has the AI tool try these stubs again, but their // Left: lines could not be taken out - the file was not found, or could not be written. Take them out by hand, or the AI tool skips the stubs:" + sCRLF + sCRLF + StrJoinFromArray(asFailed, sCRLF)) "Try with the AI tool again"
         End
     End_Procedure
 

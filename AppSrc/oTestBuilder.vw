@@ -2567,7 +2567,7 @@ Object oTestBuilder is a cRDCView
             Set piRowIndex to 5
             Set psCaption to "Stubs left..."
             Set psCSSClass to "ftbtn ftg-listcheck"
-            Set psToolTip to "Show the stubs the AI tool was given to fill in, and left, each with the reason it gave - such a stub needs a change in the code under test, or no test at all. For each one, decide: list its method in NotUnitTested.txt as one no unit test can run, and delete the stub - or, once you have changed the code under test, give it to the AI tool again. Greyed out while the AI tool has left no stub"
+            Set psToolTip to "Show the stubs the AI tool was given to fill in, and left, each with the reason it gave - such a stub needs a change in the code under test, or no test at all. For each one, decide: list its method in NotUnitTested.txt as one no unit test can run, and delete the stub - or, once you have changed the code under test, have the AI tool try it again. Greyed out while the AI tool has left no stub"
 
             Procedure OnButtonClick
                 Send ShowLeftStubsWindow of oTestBuilder
