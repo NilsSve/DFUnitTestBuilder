@@ -1765,7 +1765,7 @@ Object oTestBuilder is a cRDCView
     // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
     Function NextStep Returns String
         tBuilderResult Analysis
-        String sDone sMoreDone sMore sNotTested sLeft
+        String sDone sMoreDone sMore sLeft
         Integer iPending iFailed
 
         Get pResult to Analysis
@@ -1839,23 +1839,15 @@ Object oTestBuilder is a cRDCView
             Function_Return (sDone + " Fix the code in the Studio, or click 3. Fix found bugs: " + AIToolShown(Self) + " changes the code under test for " + If((piKnownBugs(Self) = 1), "it", "them") + " - only once you say yes." + sLeft)
         End
         // The AI tool left every stub it was given: another round gives it the same stubs (2026-12-24, RDCToolsLib: 6
-        // rounds in half an hour). No "click 3." here, so button 3 does not wear the amber (UpdateNextStepButton).
-        // Add more tests still comes after it (StubsWait): the sentence goes after its own.
+        // rounds in half an hour). No "click 3." in it, so button 3 does not wear the amber (UpdateNextStepButton).
+        // It goes AFTER the step there is to take - Run tests, Write test stubs, Add more tests - and stands alone only
+        // when there is none (2026-12-25: after an Analyze it was the whole line, with no button lit). Kept short: the
+        // file list and the report's whereabouts made a paragraph nobody read to the end.
         Move "" to sLeft
         If (iPending > 0 and SizeOfArray(pasStubFilesLeftByAI(Self)) > 0) Begin
-            Get NotTestedFile of oBuilder Analysis.WS to sNotTested
-            If (sNotTested = "") Begin
-                Move CS_BuilderNotTestedRecord to sNotTested
-            End
-            Move ("The AI tool was given " + String(iPending) + If((iPending = 1), " stub", " stubs") + " to fill in, and left " + If((iPending = 1), "it", "every one of them") + ;
-                ", in " + StrJoinFromArray(pasStubFilesLeftByAI(Self), ", ") + ". What it says about each was at the top of the report when it finished. " + ;
-                "Such a stub usually needs a change in the code under test before a test can call its method, and the AI tool is told not to change that code - so '3. Fill in stubs' would only give it the same stubs again. " + ;
-                "Change the code under test in the Studio, and then '3. Fill in stubs' can try again. Or fill in the stubs by hand. " + ;
-                "Or delete a stub, and add its method's name to " + sNotTested + ", then // and the reason: the builder then leaves that method off its lists.") to sLeft
-            If (IsMoreTestsStep(Self) = False) Begin
-                Function_Return sLeft
-            End
-            Move (" " + sLeft) to sLeft
+            Move (" The AI tool was given the " + If((iPending = 1), "stub that still has a TODO, and left it", (String(iPending) + " stubs that still have a TODO, and left every one of them")) + ;
+                ": such a stub usually needs a change in the code under test, which the AI tool is told not to make. Change that code in the Studio and click '3. Fill in stubs' again, or fill in the stubs by hand, " + ;
+                "or delete a stub and add its method's name to " + CS_BuilderNotTestedRecord + ", then // and the reason.") to sLeft
         End
         If (iPending = -1) Begin
             Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - choose the AI tool under the button. Or fill them in by hand. Then 4. Run tests.")
@@ -1864,10 +1856,10 @@ Object oTestBuilder is a cRDCView
             Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO. Or fill them in by hand. Then 4. Run tests.")
         End
         If (iFailed = -1) Begin
-            Function_Return "click 4. Run tests."
+            Function_Return ("click 4. Run tests." + sLeft)
         End
         If (iFailed = -2) Begin
-            Function_Return "the tests did not run - the report says why. Fix it, and click 4. Run tests again."
+            Function_Return ("the tests did not run - the report says why. Fix it, and click 4. Run tests again." + sLeft)
         End
         // One step at a time: new stubs first - a method no test calls at all - then more tests for the tested ones
         If (Step2HasWork(Self)) Begin
@@ -1885,7 +1877,10 @@ Object oTestBuilder is a cRDCView
             Function_Return (sDone + " Click " + sMore + sLeft)
         End
         If (Step2Advice(Self) <> "") Begin
-            Function_Return (sDone + " " + Step2Advice(Self))
+            Function_Return (sDone + " " + Step2Advice(Self) + sLeft)
+        End
+        If (sLeft <> "") Begin
+            Function_Return (sDone + sLeft)
         End
         // The Need more tests list used up: every method on it has had an Add more tests round
         If (Analysis.iMoreDone > 0) Begin
