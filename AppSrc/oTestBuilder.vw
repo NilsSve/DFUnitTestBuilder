@@ -1376,9 +1376,10 @@ Object oTestBuilder is a cRDCView
         tBuilderResult Analysis
         tBuilderTestFailure[] aFailures
         tBuilderSavedFile[] aSaved
-        String[] asLog asResults asWaiting asGroups asAlso asFixtures asMoveErrors asExtra asTry asFailed asNotRun
+        String[] asLog asResults asWaiting asGroups asAlso asFixtures asMoveErrors asExtra asTry asFailed asNotRun asWaitingNames
+        tBuilderLeftStub[] aLeftNow
         String sSws sProgram sResults sExe sRoot sStubs sMoved sTried sKept
-        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iItem iTried iWaitingStubs
+        Integer iTests iKnown iTestsBefore iPromoted iAdded iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iItem iTried iWaitingStubs iWaitingLeft iLeftItem
         Boolean bOk bKept bRestored
 
         Get psShown of (oWorkspace_fm(oWorkspaceHost(Self))) to sSws
@@ -1564,10 +1565,24 @@ Object oTestBuilder is a cRDCView
                 If (bKept and sRoot <> "") Begin
                     Get PendingStubFilesNotUsed of oBuilder (NewStubsFolder(oBuilder, Analysis.WS.sHome)) sRoot to asWaiting
                     If (SizeOfArray(asWaiting) > 0) Begin
-                        Move (SizeOfArray(PendingStubNames(oBuilder, asWaiting))) to iWaitingStubs
-                        Move ("    + " + String(iWaitingStubs) + If((iWaitingStubs = 1), " more stub", " more stubs") + " not filled in yet, in " + String(SizeOfArray(asWaiting)) + ;
-                            If((SizeOfArray(asWaiting) = 1), " stub file that is", " stub files that are") + " not in the test program yet: " + ;
-                            If((SizeOfArray(asWaiting) = 1), "it gets", "each gets") + " its Use line, and " + If((iWaitingStubs = 1), "its stub runs", "its stubs run") + ", once filled in - step 3.") to asExtra[SizeOfArray(asExtra)]
+                        Move (PendingStubNames(oBuilder, asWaiting)) to asWaitingNames
+                        Move (SizeOfArray(asWaitingNames)) to iWaitingStubs
+                        // Those of them the AI tool left: '3. Fill in stubs' does not offer them, 'Stubs left...' does
+                        Get paLeftStubs to aLeftNow
+                        Move 0 to iWaitingLeft
+                        For iLeftItem from 0 to (SizeOfArray(aLeftNow) - 1)
+                            If (SearchArray(aLeftNow[iLeftItem].sName, asWaitingNames) >= 0) Begin
+                                Increment iWaitingLeft
+                            End
+                        Loop
+                        // 2026-12-25: the text said "each gets its Use line, and its stubs run" - not plain words
+                        Move ("    + " + String(iWaitingStubs) + If((iWaitingStubs = 1), " more stub is", " more stubs are") + " not filled in yet, in " + String(SizeOfArray(asWaiting)) + ;
+                            If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + ". " + If((iWaitingStubs = 1), "Its test does", "Their tests do") + ;
+                            " not run yet: the builder adds a stub file to the test program once its stubs are filled in (step 3).") to asExtra[SizeOfArray(asExtra)]
+                        If (iWaitingLeft > 0) Begin
+                            Move ("      " + If((iWaitingLeft = iWaitingStubs), If((iWaitingStubs = 1), "The AI tool left it", "The AI tool left all of them"), ("The AI tool left " + String(iWaitingLeft) + " of them")) + ;
+                                ": click 'Stubs left...' to decide what to do with " + If((iWaitingLeft = 1), "it.", "each one.")) to asExtra[SizeOfArray(asExtra)]
+                        End
                     End
                 End
                 Get LinesBeforeKnownBugs of oBuilder asResults asExtra to asResults
