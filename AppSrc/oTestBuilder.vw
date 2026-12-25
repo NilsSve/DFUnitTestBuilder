@@ -1731,6 +1731,7 @@ Object oTestBuilder is a cRDCView
     // ones filled in: it says so, as stubs appearing for a choice whose stubs were all written looks wrong (2026-12-12).
     Function Step2Advice Returns String
         tBuilderResult Analysis
+        String sAdvice
         Integer iTop iNew
         Get pResult to Analysis
         If (SizeOfArray(Analysis.aRisk) = 0) Begin
@@ -1739,9 +1740,17 @@ Object oTestBuilder is a cRDCView
         Get TopCount of oBuilder Analysis (TopWanted(Self)) to iTop
         If (Step2HasWork(Self)) Begin
             Get piNewStubs to iNew
+            // A method leaves the riskiest iTop when a test calls it, or when it goes into NotUnitTested.txt (2026-12-25:
+            // CJBrowseForFolder did, and the line said only the first). With a small choice this comes back each round,
+            // one stub at a time: the line says how to write more in one round, when a larger choice is there.
             If (iNew > 0 and iNew < iTop) Begin
-                Function_Return ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub: 1 more method is", (" test stubs: " + String(iNew) + " more methods are")) + " now among the " + String(iTop) + ;
-                    " riskiest methods that no test calls: now that tests call the methods whose stubs were filled in, the next riskiest methods have taken their places.")
+                Move ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub.", " test stubs.") + " The " + String(iTop) + " riskiest methods that no test calls have changed since the last stubs were written. " + ;
+                    If((iNew = 1), "A method among them now has a test, or is in ", (String(iNew) + " methods among them now have a test, or are in ")) + CS_BuilderNotTestedRecord + ;
+                    If((iNew = 1), ", and the next riskiest method has taken its place.", ", and the next riskiest methods have taken their places.")) to sAdvice
+                If (iTop < SizeOfArray(Analysis.aRisk)) Begin
+                    Move (sAdvice + " To write stubs for more methods in one round, choose a larger number in the 'Write test stubs for' box first.") to sAdvice
+                End
+                Function_Return sAdvice
             End
             Function_Return "Click 2. Write test stubs - for the riskiest methods that no test calls yet."
         End
@@ -1862,7 +1871,7 @@ Object oTestBuilder is a cRDCView
         End
         // One step at a time: new stubs first - a method no test calls at all - then more tests for the tested ones
         If (Step2HasWork(Self)) Begin
-            Function_Return (Step2Advice(Self) + " " + sDone + sLeft)
+            Function_Return (sDone + " " + Step2Advice(Self) + sLeft)
         End
         If (IsMoreTestsStep(Self)) Begin
             // step 2 has nothing to do here (Step2HasWork is False): its button is disabled and its box greyed out, which
