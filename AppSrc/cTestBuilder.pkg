@@ -2536,6 +2536,27 @@ Class cTestBuilder is a cObject
         Function_Return iCount
     End_Function
 
+    // How many of the riskiest methods no test calls a choice of iWanted new stubs covers: as far down the list
+    // (Analysis.aRisk) as it takes to reach iWanted methods not in asNoStub (NoStubNames, lowercase) - every method
+    // when there are fewer. So each round of '2. Write test stubs' writes a batch of new stubs, not only the few
+    // methods that moved into a fixed riskiest 20 since the last round (2026-12-25, RDCToolsLib: one stub a round, with
+    // 131 methods left). 0 for iWanted 0 or less. Pure.
+    Function TopForNewStubs tBuilderResult Analysis Integer iWanted String[] asNoStub Returns Integer
+        Integer iItem iNew
+        If (iWanted <= 0) Begin
+            Function_Return 0
+        End
+        For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+            If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asNoStub) = -1) Begin
+                Increment iNew
+                If (iNew = iWanted) Begin
+                    Function_Return (iItem + 1)
+                End
+            End
+        Loop
+        Function_Return (SizeOfArray(Analysis.aRisk))
+    End_Function
+
     // How many of the iTop riskiest methods no test calls WriteStubs would write a stub for now, into sFolder: those
     // not in NoStubNames. 0: '2. Write test stubs' has nothing new to write for that choice. Pure, but for reading
     // the files.

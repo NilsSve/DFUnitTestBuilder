@@ -125,7 +125,20 @@ Object oTestBuilder is a cRDCView
 
     // ---- The steps ------------------------------------------------------------------------------------------------
 
-    // How many methods the combo asks for: a number, or all the methods worth a test.
+    // How far down the riskiest methods a choice of iWanted new stubs goes (TopForNewStubs): past the methods that
+    // have a test or a stub already, to iWanted that have neither. iWanted itself while those are not known
+    // (pbNoStubKnown).
+    Function TopForWanted Integer iWanted Returns Integer
+        tBuilderResult Analysis
+        If (pbNoStubKnown(Self) = False) Begin
+            Function_Return iWanted
+        End
+        Get pResult to Analysis
+        Function_Return (TopForNewStubs(oBuilder, Analysis, iWanted, pasNoStub(Self)))
+    End_Function
+
+    // How many of the riskiest methods the choice under button 2 covers: for a number N, as far down the list as it
+    // takes to reach N methods without a test or a stub (TopForWanted); for All, every method worth a test.
     Function TopWanted Returns Integer
         tBuilderResult Analysis
         String sValue
@@ -134,7 +147,7 @@ Object oTestBuilder is a cRDCView
             Get pResult to Analysis
             Function_Return (SizeOfArray(Analysis.aRisk))
         End
-        Function_Return (Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1))))
+        Function_Return (TopForWanted(Self, Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1)))))
     End_Function
 
     // Whether stubs wait to be filled in before Add more tests: some have a TODO (piPendingStubs), and the AI tool has
@@ -1726,12 +1739,10 @@ Object oTestBuilder is a cRDCView
 
     // What the Next line says of step 2 once the tests pass: click it, or - when it has nothing new to write for the
     // choice under it, and a larger choice would - choose more; "" when every method worth a test has a test or a stub.
-    // The choice is a sliding window - the riskiest methods no test calls, counted again after each test run - so when
-    // some of them have a test or a stub already and others are new, the new ones moved up as tests came to call the
-    // ones filled in: it says so, as stubs appearing for a choice whose stubs were all written looks wrong (2026-12-12).
+    // The choice is a number of NEW stubs (TopForWanted) since 2026-12-25: until then it was the riskiest N, so once
+    // those all had a stub each round wrote only the one or two methods that had moved into them.
     Function Step2Advice Returns String
         tBuilderResult Analysis
-        String sAdvice
         Integer iTop iNew
         Get pResult to Analysis
         If (SizeOfArray(Analysis.aRisk) = 0) Begin
@@ -1740,24 +1751,15 @@ Object oTestBuilder is a cRDCView
         Get TopCount of oBuilder Analysis (TopWanted(Self)) to iTop
         If (Step2HasWork(Self)) Begin
             Get piNewStubs to iNew
-            // A method leaves the riskiest iTop when a test calls it, or when it goes into NotUnitTested.txt (2026-12-25:
-            // CJBrowseForFolder did, and the line said only the first). With a small choice this comes back each round,
-            // one stub at a time: the line says how to write more in one round, when a larger choice is there.
-            If (iNew > 0 and iNew < iTop) Begin
-                Move ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub.", " test stubs.") + " The " + String(iTop) + " riskiest methods that no test calls have changed since the last stubs were written. " + ;
-                    If((iNew = 1), "A method among them now has a test, or is in ", (String(iNew) + " methods among them now have a test, or are in ")) + CS_BuilderNotTestedRecord + ;
-                    If((iNew = 1), ", and the next riskiest method has taken its place.", ", and the next riskiest methods have taken their places.")) to sAdvice
-                If (iTop < SizeOfArray(Analysis.aRisk)) Begin
-                    Move (sAdvice + " To write stubs for more methods in one round, choose a larger number in the 'Write test stubs for' box first.") to sAdvice
-                End
-                Function_Return sAdvice
+            If (iNew > 0) Begin
+                Function_Return ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub - for the riskiest method that has", (" test stubs - for the " + String(iNew) + " riskiest methods that have")) + " neither a test nor a stub yet.")
             End
             Function_Return "Click 2. Write test stubs - for the riskiest methods that no test calls yet."
         End
         // ...but only when a larger choice writes one: when not even All does (pbTopWritesNone), the Next line says why
         // instead (DeletedStubsText) - 2026-12-18 it said to choose more when every stub had been deleted
         If (iTop < SizeOfArray(Analysis.aRisk) and pbTopWritesNone(Self) = False) Begin
-            Function_Return ("Each of the " + String(iTop) + " riskiest methods has a test or a stub already: to write more stubs, choose a larger number in the 'Write test stubs for' box.")
+            Function_Return ("The stubs for this choice are written already. To write more, choose a larger number in the 'New test stubs each time' box.")
         End
         Function_Return ""
     End_Function
@@ -2080,7 +2082,7 @@ Object oTestBuilder is a cRDCView
         Function_Return (StrJoinFromArray(asLines, (Character(13) + Character(10))))
     End_Function
 
-    // The number a choice under button 2 starts with - "20 riskiest - 3 new stubs" is 20 - and 0 for All. Pure.
+    // The number a choice under button 2 starts with - "20 new stubs" is 20 - and 0 for All. Pure.
     Function TopChoiceNumber String sChoice Returns Integer
         Move (Trim(sChoice)) to sChoice
         If (Left(sChoice, 3) = "All") Begin
@@ -2089,28 +2091,15 @@ Object oTestBuilder is a cRDCView
         Function_Return (Integer(Left(sChoice, (Pos(" ", sChoice + " ") - 1))))
     End_Function
 
-    // How many methods a choice under button 2 stands for: its number, or for All every method worth a test.
+    // How many of the riskiest methods a choice under button 2 covers, as TopWanted: for a number, as far down as
+    // that many new stubs take (TopForWanted); for All, every method worth a test.
     Function TopWantedOf String sChoice Returns Integer
         tBuilderResult Analysis
         If (Left(Trim(sChoice), 3) = "All") Begin
             Get pResult to Analysis
             Function_Return (SizeOfArray(Analysis.aRisk))
         End
-        Function_Return (TopChoiceNumber(Self, sChoice))
-    End_Function
-
-    // A choice under button 2 for the iTop riskiest methods: sPlain while the new stubs are not known (NewStubsFor),
-    // else sShort and how many new stubs it writes - "50 riskiest - 9 new stubs".
-    Function TopChoiceText Integer iTop String sPlain String sShort Returns String
-        Integer iNew
-        Get NewStubsFor iTop to iNew
-        If (iNew < 0) Begin
-            Function_Return sPlain
-        End
-        If (iNew = 0) Begin
-            Function_Return (sShort + " - no new stubs")
-        End
-        Function_Return (sShort + " - " + String(iNew) + If((iNew = 1), " new stub", " new stubs"))
+        Function_Return (TopForWanted(Self, TopChoiceNumber(Self, sChoice)))
     End_Function
 
     // The choices under button 2 made again from the last analysis: only the numbers below the methods worth a
@@ -2346,33 +2335,43 @@ Object oTestBuilder is a cRDCView
             Set piRowIndex to 3
             Set peLabelPosition to lpTop
             Set peLabelAlign to alignLeft
-            Set psToolTip to "How many methods get a test stub when you click '2. Write test stubs'. A test stub is an empty unit test for one method, for the AI tool or you to fill in. The stubs are for the riskiest methods that no test calls yet, and each choice says how many new stubs it writes: a method that has a test or a stub already gets no new one. The list is worked out again after each test run, so when a filled-in stub starts to test its method, the next riskiest method takes its place. Views, dialogs and programs never get stubs, as DFUnit cannot test them well. The box is greyed out before the first analysis, and when not even All would write a new stub - button 3 then adds more tests instead. It does not change which tests '4. Run tests' runs. The choice is saved for each workspace."
-            Set psLabel to "Write test stubs for:"
+            Set psToolTip to "How many new test stubs '2. Write test stubs' writes each time you click it. A test stub is an empty unit test for one method, for the AI tool or you to fill in. The stubs are for the riskiest methods that have neither a test nor a stub yet: a method that has a test or a stub already is passed over, so each click writes this many new stubs, as long as there are that many methods left. All writes a stub for every method left, and says how many that is. Views, dialogs and programs never get stubs, as DFUnit cannot test them well. The box is greyed out before the first analysis, and when no method is left to write a stub for - button 3 then adds more tests instead. It does not change which tests '4. Run tests' runs. The choice is saved for each workspace."
+            Set psLabel to "New test stubs each time:"
 
-            // Before an analysis: the usual choices. After one (RefreshTopChoices): only the numbers below the methods
-            // worth a test it found, and All with their number.
+            // Before an analysis: the usual choices. After one (RefreshTopChoices): only the numbers below the new
+            // stubs there are to write (NewStubsFor All; the methods worth a test while that is not known), and All
+            // with that number.
             Procedure Combo_Fill_List
                 tBuilderResult Analysis
-                Integer iCount
+                Integer iCount iLeft
                 If (psAnalyzed(oTestBuilder) = "") Begin
-                    Send Combo_Add_Item "20 riskiest methods"
-                    Send Combo_Add_Item "50 riskiest methods"
-                    Send Combo_Add_Item "100 riskiest methods"
-                    Send Combo_Add_Item "All methods worth a test"
+                    Send Combo_Add_Item "20 new stubs"
+                    Send Combo_Add_Item "50 new stubs"
+                    Send Combo_Add_Item "100 new stubs"
+                    Send Combo_Add_Item "All methods left"
                     Procedure_Return
                 End
                 Get pResult of oTestBuilder to Analysis
                 Move (SizeOfArray(Analysis.aRisk)) to iCount
-                If (iCount > 20) Begin
-                    Send Combo_Add_Item (TopChoiceText(oTestBuilder, 20, "20 riskiest methods", "20 riskiest"))
+                Get NewStubsFor of oTestBuilder iCount to iLeft
+                If (iLeft < 0) Begin
+                    Move iCount to iLeft
                 End
-                If (iCount > 50) Begin
-                    Send Combo_Add_Item (TopChoiceText(oTestBuilder, 50, "50 riskiest methods", "50 riskiest"))
+                If (iLeft > 20) Begin
+                    Send Combo_Add_Item "20 new stubs"
                 End
-                If (iCount > 100) Begin
-                    Send Combo_Add_Item (TopChoiceText(oTestBuilder, 100, "100 riskiest methods", "100 riskiest"))
+                If (iLeft > 50) Begin
+                    Send Combo_Add_Item "50 new stubs"
                 End
-                Send Combo_Add_Item (TopChoiceText(oTestBuilder, iCount, ("All " + String(iCount) + If((iCount = 1), " method worth a test", " methods worth a test")), ("All " + String(iCount))))
+                If (iLeft > 100) Begin
+                    Send Combo_Add_Item "100 new stubs"
+                End
+                If (iLeft = 0) Begin
+                    Send Combo_Add_Item "All - no method left"
+                End
+                Else Begin
+                    Send Combo_Add_Item ("All " + String(iLeft) + If((iLeft = 1), " new stub", " new stubs"))
+                End
             End_Procedure
 
             Procedure End_Construct_Object

@@ -906,6 +906,26 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // How far down the riskiest methods a choice of N new stubs goes: past the ones with a test or a stub, to N
+        // without; every method when there are fewer
+        {Published = True}
+        Procedure TestBuilder_TopForNewStubs
+            tBuilderResult Analysis
+            String[] asNoStub
+            Move "A" to Analysis.aRisk[0].sName
+            Move "B" to Analysis.aRisk[1].sName
+            Move "C" to Analysis.aRisk[2].sName
+            Move "D" to Analysis.aRisk[3].sName
+            Move "E" to Analysis.aRisk[4].sName
+            Send AssertIAreEqual 2 (TopForNewStubs(oBuilder, Analysis, 2, asNoStub)) "none has a stub: the first 2"
+            Move "a" to asNoStub[0]
+            Move "c" to asNoStub[1]
+            Send AssertIAreEqual 4 (TopForNewStubs(oBuilder, Analysis, 2, asNoStub)) "A and C have one: B and D"
+            Send AssertIAreEqual 2 (NewStubCountIn(oBuilder, Analysis, 4, asNoStub)) "that many new stubs"
+            Send AssertIAreEqual 5 (TopForNewStubs(oBuilder, Analysis, 20, asNoStub)) "fewer left than asked for: every method"
+            Send AssertIAreEqual 0 (TopForNewStubs(oBuilder, Analysis, 0, asNoStub)) "none asked for"
+        End_Procedure
+
         // The AI tools step 3 can start: each one's program and how it takes its first instruction; Other...'s
         // command line as typed; and the cmd.exe parameters with the instruction in place
         // A compile whose errors are all in the workspace's own code is not a test file to fix
