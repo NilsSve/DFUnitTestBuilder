@@ -287,6 +287,7 @@ Struct tBuilderLeftStub
     String sFile         // the test file it is in, full path
     String sReason       // why it was left: the CS_BuilderLeftMark line above it, else its file's CS_BuilderLeftFileNote;
                          // "" = neither
+    Boolean bMarked      // it has a CS_BuilderLeftMark line of its own: the AI tool said it left it (LeftStubsOf)
 End_Struct
 
 // A file as it was before PromoteFilledStubs changed it (SaveFileForUndo), to put back when the moved stubs stop the
@@ -887,6 +888,7 @@ Class cTestBuilder is a cObject
                                 Move sMethod to Stub.sMethod
                                 Move asFiles[iFile] to Stub.sFile
                                 Move (If((sMark <> ""), sMark, sNote)) to Stub.sReason
+                                Move (sMark <> "") to Stub.bMarked
                                 Move Stub to aStubs[SizeOfArray(aStubs)]
                             End
                             Move "" to sMethod
@@ -898,8 +900,10 @@ Class cTestBuilder is a cObject
         Function_Return aStubs
     End_Function
 
-    // The stubs of aPending (PendingStubs) the AI tool was given (asGiven: PendingStubNames when step 3 started it to
-    // fill in stubs) and left: once it has finished, a stub it was given that still has a TODO. '3. Fill in stubs'
+    // The stubs of aPending (PendingStubs) the AI tool left: those it was given (asGiven: PendingStubNames when step 3
+    // started it to fill in stubs, once it has finished; empty while it works) that still have a TODO, and those with a
+    // CS_BuilderLeftMark line (bMarked) - the AI tool's own word, also for a stub written after it started, which it
+    // found and left (2026-12-25: 2 such stubs made button 3 say 'Fill in 2 stubs...' for stubs it skips). '3. Fill in stubs'
     // does not count them - it would give it the same stubs again, and it would stop at them again (2026-12-24,
     // RDCToolsLib: 6 rounds in half an hour, each left the same 4 stubs - they need a change in the code under test,
     // which the AI tool must not make) - and the window of the stubs it left shows them. Pure.
@@ -907,7 +911,7 @@ Class cTestBuilder is a cObject
         tBuilderLeftStub[] aLeft
         Integer iItem
         For iItem from 0 to (SizeOfArray(aPending) - 1)
-            If (SearchArray(aPending[iItem].sName, asGiven) >= 0) Begin
+            If (aPending[iItem].bMarked or SearchArray(aPending[iItem].sName, asGiven) >= 0) Begin
                 Move aPending[iItem] to aLeft[SizeOfArray(aLeft)]
             End
         Loop

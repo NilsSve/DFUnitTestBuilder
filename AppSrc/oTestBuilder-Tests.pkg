@@ -1150,6 +1150,8 @@
                 Send AssertSAreEqual "Save" aStubs[0].sMethod "as its procedure names it"
                 Send AssertSAreEqual (sRoot + "oShop-Tests.pkg") aStubs[0].sFile "the first file it is in"
                 Send AssertSAreEqual "it opens a dialog" aStubs[0].sReason "its own // Left: line"
+                Send Assert aStubs[0].bMarked "a // Left: line of its own: marked"
+                Send AssertFalse aStubs[1].bMarked "only its file's note: not marked"
                 Send AssertSAreEqual "cShop.pkg declares an object, not a class (rule 11)." aStubs[1].sReason "no line of its own: the file's note, both lines, from after its colon"
                 Send AssertSAreEqual "tax" aStubs[2].sName
                 Send AssertSAreEqual "" aStubs[2].sReason "neither: no reason"
@@ -1175,6 +1177,12 @@
                 Send AssertSAreEqual "total" aLeft[1].sName
             End
             Send AssertIAreEqual 0 (SizeOfArray(LeftStubsOf(oBuilder, asNone, aPending))) "given none: none left"
+            Move True to aPending[1].bMarked
+            Get LeftStubsOf of oBuilder asNone aPending to aLeft
+            Send AssertIAreEqual 1 (SizeOfArray(aLeft)) "not given, but a // Left: line: left - written after the AI tool started, which found it and left it"
+            Get LeftStubsOf of oBuilder asGiven aPending to aLeft
+            Send AssertIAreEqual 3 (SizeOfArray(aLeft)) "given or marked"
+            Move False to aPending[1].bMarked
             Send AssertIAreEqual 0 (SizeOfArray(LeftStubsOf(oBuilder, asGiven, aNone))) "every stub filled in: none left"
         End_Procedure
 

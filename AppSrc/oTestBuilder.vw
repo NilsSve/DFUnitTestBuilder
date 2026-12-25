@@ -364,11 +364,17 @@ Object oTestBuilder is a cRDCView
             Set psAIFinished to "The AI tool has finished, and what it says it did is at the top of the report."
             Send SaveUserSettingNumber of oBuilderSettings (CS_BuilderAIGivenEnded + " " + sSws) 1
         End
-        // The AI tool step 3 started to fill in stubs has finished: the stubs it was given that still have a TODO, it
-        // left (LeftStubsOf). Button 3 does not count them, and 'Stubs left...' shows them.
+        // The stubs the AI tool left (LeftStubsOf): those with a // Left: line, and - once the AI tool step 3 started to
+        // fill in stubs has finished - those it was given that still have a TODO. Button 3 does not count them, and
+        // 'Stubs left...' shows them.
         Set paLeftStubs to aNoLeft
-        If (WS.sError = "" and UserSettingNumber(oBuilderSettings, (CS_BuilderAIGivenEnded + " " + sSws), 0) = 1) Begin
-            Set paLeftStubs to (LeftStubsOf(oBuilder, AIGivenStubs(Self, sSws), PendingStubs(oBuilder, Analysis.asFiles)))
+        If (WS.sError = "") Begin
+            If (UserSettingNumber(oBuilderSettings, (CS_BuilderAIGivenEnded + " " + sSws), 0) = 1) Begin
+                Set paLeftStubs to (LeftStubsOf(oBuilder, AIGivenStubs(Self, sSws), PendingStubs(oBuilder, Analysis.asFiles)))
+            End
+            Else Begin
+                Set paLeftStubs to (LeftStubsOf(oBuilder, asNone, PendingStubs(oBuilder, Analysis.asFiles)))
+            End
         End
         Send UpdateSteps
         Send ShowReport
