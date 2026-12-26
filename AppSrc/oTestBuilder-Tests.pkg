@@ -2162,7 +2162,7 @@
             Move (Lowercase(Replaces(" ", Replaces(Character(10), Replaces(Character(13), sOut, ""), ""), ""))) to sLow
             Send Assert (sOut contains '"DataFlex-dev/Web UI FlexTron#1.0.56"') "a slash is not escaped"
             Send Assert (sLow contains '"source":"https://github.com/nilssve/library-dfunit.git"') "the DFUnit library"
-            Send Assert (sLow contains '"version":"0.1.6"') "its release: Skip, test groups and the progress file"
+            Send Assert (sLow contains '"version":"0.1.7"') "its release: Skip, test groups, the progress file and the status bar"
             Send Assert (sLow contains '"appsrc":["appsrc","dfunittests"]') "AppSrc kept, the test folder added"
             Send Assert (sLow contains '"programs":"programs"') "another path kept"
             Send Assert (sLow contains '"shop.src",{"name":"unittests.src","testproject":true}') "the test program, a test project"
@@ -2174,7 +2174,7 @@
 
             // the layout the Studio writes: 4 spaces a level, LF line ends
             Send Assert (sOut contains (Character(10) + '    "df": 26.0,' + Character(10))) "a member a line, 4 spaces in"
-            Send Assert (sOut contains (Character(10) + '            "version": "0.1.6"' + Character(10))) "3 levels in"
+            Send Assert (sOut contains (Character(10) + '            "version": "0.1.7"' + Character(10))) "3 levels in"
             Send AssertFalse (sOut contains Character(13)) "LF only"
 
             // a minimal file: all three added, AppSrc named with the test folder

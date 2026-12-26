@@ -107,11 +107,11 @@ Define CS_BuilderTestManifest  for "UnitTests64.exe.manifest"
 Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
-Define CS_BuilderDFUnitVersion for "0.1.6"
+Define CS_BuilderDFUnitVersion for "0.1.7"
 
 // A workspace of an earlier release than DataFlex 26 (an INI .sws) gets DFUnit as a library: cloned from GitHub at
 // CS_BuilderDFUnitVersion (its release tag) into this folder under its home, named by the DFUnit-<release>.sws there.
-// The releases DFUnit has such a file for (2026-12-26, DFUnit 0.1.6).
+// The releases DFUnit has such a file for (2026-12-26, DFUnit 0.1.7).
 Define CS_BuilderDFUnitIniFolder   for "Libraries\DFUnit"
 Define CS_BuilderDFUnitIniVersions for "19.1,20.1,23.0,24.0,25.0"
 Define CS_BuilderDFUnitGitUrl      for "https://github.com/NilsSve/Library-DFUnit.git"
