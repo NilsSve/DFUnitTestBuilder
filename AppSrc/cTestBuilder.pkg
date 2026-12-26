@@ -7873,7 +7873,10 @@ Class cTestBuilder is a cObject
     // iTimeoutSecs - and while it runs, every 200 ms the run panel (phoRunPanel, when there is one) is told how long
     // it has run, against iExpectedSecs. With psRunProgressFile set (a test run), the panel is also told, once a
     // second, which test runs and for how long - from the line the test program writes there - and the bar goes by
-    // the tests done; the last line read is left in psRunProgressLine. Returns the child's exit code, or
+    // the tests done; the last line read is left in psRunProgressLine. A test run (psRunProgressFile set) gets a
+    // console window of its own that stays hidden (RDCToolsLib 1.0.27, pbHiddenConsole): a test that writes to the
+    // console and reads it back needs one, and the builder has none for the test program to attach to - without it,
+    // such a test was skipped (DUF's DUFConsoleWriteLn test, 2026-12-26). Returns the child's exit code, or
     // CI_RDCRunToolFailedToStart / CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only
     // the panel is kept painted.
     Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
@@ -7896,6 +7899,7 @@ Class cTestBuilder is a cObject
             Move "." to sWorkDir
         End
         Get Create (RefClass(cRDCAsyncProcess)) to hoProc
+        Set pbHiddenConsole of hoProc to (sProgressFile <> "")
         Get StartProcess of hoProc sProgram sParams sWorkDir False to bOk
         If (bOk = False) Begin
             Send CleanUp of hoProc
