@@ -644,6 +644,37 @@
             Send AssertIAreEqual -1 (ProgressPerMille(oBuilder, "")) "no line: the bar goes by the time"
         End_Procedure
 
+        // A progress file as the test program leaves it at some moment: sText written as it is, no line end added
+        Procedure _WriteRaw String sFile String sText
+            Integer iChannel
+            Move (Seq_New_Channel()) to iChannel
+            Direct_Output channel iChannel ("binary:" + sFile)
+            Write channel iChannel sText
+            Close_Output channel iChannel
+            Send Seq_Release_Channel iChannel
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_RunProgressFileLine
+            String sFile sTab sCrLf
+            Boolean bVoid
+            Move (Character(9)) to sTab
+            Move (Character(13) + Character(10)) to sCrLf
+            Get RunProgressFile of oBuilder to sFile
+            Move (Replace("test-progress.txt", sFile, "test-progress-unittest.txt")) to sFile
+            Move (rfDeleteFile(sFile)) to bVoid
+            Send AssertSAreEqual "" (RunProgressFileLine(oBuilder, sFile)) "no file yet"
+            Send _WriteRaw sFile ("12" + sTab + "40" + sTab + "DUF / Calendar / Test Easter" + sCrLf)
+            Send AssertSAreEqual ("12" + sTab + "40" + sTab + "DUF / Calendar / Test Easter") (RunProgressFileLine(oBuilder, sFile)) "a whole line"
+            Send _WriteRaw sFile ("13" + sTab + "40" + sTab + "DUF / Cal")
+            Send AssertSAreEqual "" (RunProgressFileLine(oBuilder, sFile)) "cut short while it is written: not taken"
+            Send _WriteRaw sFile ""
+            Send AssertSAreEqual "" (RunProgressFileLine(oBuilder, sFile)) "emptied, before the new line"
+            Send _WriteRaw sFile ("14" + sTab + "40" + sTab + "DUF / Kalender / Test Påsk" + sCrLf)
+            Send AssertSAreEqual ("14" + sTab + "40" + sTab + "DUF / Kalender / Test Påsk") (RunProgressFileLine(oBuilder, sFile)) "UTF-8"
+            Move (rfDeleteFile(sFile)) to bVoid
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_TestTimeAndStuckText
             Send AssertSAreEqual "" (TestTimeText(oBuilder, 9)) "a short test: nothing"

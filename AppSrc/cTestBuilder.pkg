@@ -7844,18 +7844,29 @@ Class cTestBuilder is a cObject
             ". That test may be waiting for an answer in a message box, or be stuck in a loop: run it in the Studio ('Open in Studio') to see what it does.")
     End_Function
 
-    // The progress file's line (sFile, RunProgressFile), "" when there is none yet - or it could not be read just
-    // now, as the test program writes it.
+    // The progress file's line (sFile, RunProgressFile), "" when there is none yet. The test program writes the file
+    // again before each test - empty first, then the new line - so it can be read half-written, or shorter than it
+    // was a moment before: only the bytes read are looked at (rfReadToolOutputLines went past its array there - it
+    // measures the file first, then reads it - error 4509, 2026-12-26), and only a line with its line end is taken:
+    // without one it is cut short, and is read again the next second.
     Function RunProgressFileLine String sFile Returns String
-        String[] asLines
-        If (vFilePathExists(sFile) = 0) Begin
+        UChar[] ucaBytes
+        Integer iCount iEnd
+        String sLine
+
+        // Opened by Windows with full sharing - the test program may be writing it this very moment - and the bytes
+        // read come back (none when it is not there): no DataFlex channel, which could raise an error then
+        Move (rfReadFileSliceBytes(sFile, 0, 4096)) to ucaBytes
+        Move (SizeOfArray(ucaBytes)) to iCount
+        Move 0 to iEnd
+        While (iEnd < iCount and ucaBytes[iEnd] <> 13 and ucaBytes[iEnd] <> 10)
+            Increment iEnd
+        Loop
+        If (iEnd >= iCount or iEnd = 0) Begin
             Function_Return ""
         End
-        Move (rfReadToolOutputLines(sFile)) to asLines
-        If (SizeOfArray(asLines) = 0) Begin
-            Function_Return ""
-        End
-        Function_Return asLines[0]
+        Get rfUtf8BytesRangeToString (&ucaBytes) 0 iEnd to sLine
+        Function_Return sLine
     End_Function
 
     // sProgram sParams run in sWorkDir as RDCRunProgramBounded runs it - no console window, ended after
