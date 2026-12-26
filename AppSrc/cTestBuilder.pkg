@@ -35,6 +35,8 @@ Use cRDCAsyncProcess.pkg     // cRDCAsyncProcess, RDCRunProgramBounded - RDCTool
 
 // What RunShown tells the run panel (BuilderRunPanel.pkg) while a compile or a test run goes
 Register_Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sTime
+// ... and, while the tests run, which test runs and for how long (from DFUnit's progress file, RunShown)
+Register_Procedure ShowTestProgress String sTest String sTestTime String sStuck
 
 // The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
 // business processes, include files, web objects and report views.
@@ -105,11 +107,11 @@ Define CS_BuilderTestManifest  for "UnitTests64.exe.manifest"
 Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
 Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
 Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
-Define CS_BuilderDFUnitVersion for "0.1.5"
+Define CS_BuilderDFUnitVersion for "0.1.6"
 
 // A workspace of an earlier release than DataFlex 26 (an INI .sws) gets DFUnit as a library: cloned from GitHub at
 // CS_BuilderDFUnitVersion (its release tag) into this folder under its home, named by the DFUnit-<release>.sws there.
-// The releases DFUnit has such a file for (2026-12-18, DFUnit 0.1.5).
+// The releases DFUnit has such a file for (2026-12-26, DFUnit 0.1.6).
 Define CS_BuilderDFUnitIniFolder   for "Libraries\DFUnit"
 Define CS_BuilderDFUnitIniVersions for "19.1,20.1,23.0,24.0,25.0"
 Define CS_BuilderDFUnitGitUrl      for "https://github.com/NilsSve/Library-DFUnit.git"
@@ -122,7 +124,7 @@ Define CI_BuilderSetUpNotInstalled  for 3       // set up, but DFUnit could not 
 Define CI_BuilderSetUpHasProgram    for 4       // nothing set up: the workspace has a test program already
 Define CI_BuilderInstallSeconds     for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
 Define CI_BuilderBuildSeconds       for 300     // df-cli build-file, compiling the test program, is ended after this
-Define CI_BuilderTestSeconds        for 600     // the test program, running the tests, is ended after this
+Define CI_BuilderTestSeconds        for 1800    // the test program, running the tests, is ended after this (30 minutes: a library with many table tests needs over 10)
 
 // Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
 Define CI_BuilderMoreTop            for 10
@@ -333,6 +335,10 @@ Class cTestBuilder is a cObject
         Property Integer piBuildSeconds 0
         Property Integer piTestSeconds 0
         Property Integer piRunSeconds 0
+        // The progress file RunShown reads while the tests run (RunProgressFile; "" for a compile, say), and the last
+        // line it read there ("" when none): "<number><tab><count><tab><full name>" of the test that runs
+        Property String psRunProgressFile ""
+        Property String psRunProgressLine ""
         // The test groups that run only when asked for (pbTestGroupOnRequest) that '4. Run tests' runs too
         // (--include-group); empty = none of them. Lowercase.
         Property String[] pasAlsoRunGroups
@@ -7736,16 +7742,140 @@ Class cTestBuilder is a cObject
         Function_Return iPerMille
     End_Function
 
+    // The progress file the test program writes while its tests run (DFUnit 0.1.6, --progress): before each test one
+    // line, "<number><tab><count><tab><full name>". In the builder's folder under the user's temp folder - never in
+    // the workspace. (A DFUnit before 0.1.6 passes over the option, and writes no file: the panel then shows the time
+    // only.)
+    Function RunProgressFile Returns String
+        String sFolder
+        Integer iVoid
+
+        Get vGetTempPath to sFolder
+        Move (vFolderFormat(sFolder) + "DFUnitTestBuilder\") to sFolder
+        If (vFolderExists(sFolder) = 0) Begin
+            Move (vCreateDirectory(sFolder)) to iVoid
+        End
+        Function_Return (sFolder + "test-progress.txt")
+    End_Function
+
+    // Part iPart of a progress line (RunProgressFile): 0 the number of the test that runs (0: none yet), 1 the number of
+    // tests, 2 the test's full name. "" when the line has no such part. Pure.
+    Function ProgressPart String sLine Integer iPart Returns String
+        String[] asParts
+        Move (StrSplitToArray(sLine, Character(9))) to asParts
+        If (iPart >= SizeOfArray(asParts)) Begin
+            Function_Return ""
+        End
+        Function_Return asParts[iPart]
+    End_Function
+
+    // What the run panel says of a progress line: "Test 312 of 1006: Test Easter Sunday 2026" - the test's own name,
+    // the last part of its full name. "Starting the tests (1006 tests)" before the first one, "" without a line. Pure.
+    Function RunTestText String sLine Returns String
+        Integer iNumber iCount iPos
+        String sName
+
+        If (Trim(sLine) = "") Begin
+            Function_Return ""
+        End
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to iCount
+        If (iNumber < 1) Begin
+            Function_Return ("Starting the tests (" + String(iCount) + " tests)")
+        End
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        Move (RightPos(" / ", sName)) to iPos
+        If (iPos > 0) Begin
+            Move (Right(sName, (Length(sName) - iPos - 2))) to sName
+        End
+        Function_Return ("Test " + String(iNumber) + " of " + String(iCount) + ": " + sName)
+    End_Function
+
+    // How far the run panel's bar is by a progress line, in thousandths: the tests done (those before the one that
+    // runs) against the number of tests. -1 when the line does not say. Pure.
+    Function ProgressPerMille String sLine Returns Integer
+        Integer iNumber iCount
+        If (Trim(sLine) = "") Begin
+            Function_Return -1
+        End
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to iCount
+        If (iCount <= 0) Begin
+            Function_Return -1
+        End
+        If (iNumber < 1) Begin
+            Function_Return 0
+        End
+        Function_Return (((iNumber - 1) * 1000) / iCount)
+    End_Function
+
+    // How long the test that runs has run, for the run panel: "" for less than 10 seconds - most tests take less -
+    // then "This test has run for 25 s." and "This test has run for 2 min 5 s.". Pure.
+    Function TestTimeText Integer iSecs Returns String
+        If (iSecs < 10) Begin
+            Function_Return ""
+        End
+        If (iSecs < 60) Begin
+            Function_Return ("This test has run for " + String(iSecs) + " s.")
+        End
+        Function_Return ("This test has run for " + String(iSecs / 60) + " min " + String(Mod(iSecs, 60)) + " s.")
+    End_Function
+
+    // The run panel's warning, once the test that runs has run for a minute: "" before that. Pure.
+    Function TestStuckText Integer iSecs Returns String
+        If (iSecs < 60) Begin
+            Function_Return ""
+        End
+        Function_Return "It may be waiting for an answer in a message box, or be stuck in a loop."
+    End_Function
+
+    // The report line of a test run that was ended after iMinutes; sLine the last progress line (RunProgressFile),
+    // "" when there is none - the test program then did not say which test ran. Pure.
+    Function TimedOutText Integer iMinutes String sLine Returns String
+        Integer iNumber
+        String sCount sName
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to sCount
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        If (Trim(sLine) = "" or iNumber < 1 or sName = "") Begin
+            Function_Return ("The tests were still running after " + String(iMinutes) + " minutes, and were ended. A test may be waiting for an answer in a message box, or be stuck in a loop: run the tests in the Studio ('Open in Studio') to see which test it is.")
+        End
+        Function_Return ("The tests were still running after " + String(iMinutes) + " minutes, and were ended, at test " + String(iNumber) + " of " + sCount + ": " + sName + ;
+            ". That test may be waiting for an answer in a message box, or be stuck in a loop: run it in the Studio ('Open in Studio') to see what it does.")
+    End_Function
+
+    // The progress file's line (sFile, RunProgressFile), "" when there is none yet - or it could not be read just
+    // now, as the test program writes it.
+    Function RunProgressFileLine String sFile Returns String
+        String[] asLines
+        If (vFilePathExists(sFile) = 0) Begin
+            Function_Return ""
+        End
+        Move (rfReadToolOutputLines(sFile)) to asLines
+        If (SizeOfArray(asLines) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return asLines[0]
+    End_Function
+
     // sProgram sParams run in sWorkDir as RDCRunProgramBounded runs it - no console window, ended after
     // iTimeoutSecs - and while it runs, every 200 ms the run panel (phoRunPanel, when there is one) is told how long
-    // it has run, against iExpectedSecs. Returns the child's exit code, or CI_RDCRunToolFailedToStart /
-    // CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only the panel is kept painted.
+    // it has run, against iExpectedSecs. With psRunProgressFile set (a test run), the panel is also told, once a
+    // second, which test runs and for how long - from the line the test program writes there - and the bar goes by
+    // the tests done; the last line read is left in psRunProgressLine. Returns the child's exit code, or
+    // CI_RDCRunToolFailedToStart / CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only
+    // the panel is kept painted.
     Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
         Handle hoProc hoPanel
         Boolean bOk bRunning
-        Integer iWaitedMs iLimitMs iChildExit iVoid
+        Integer iWaitedMs iLimitMs iChildExit iVoid iLineSinceMs iTestSecs iPerMille
+        String sProgressFile sProgressLine sLine
 
         Set piRunSeconds to 0
+        Set psRunProgressLine to ""
+        Get psRunProgressFile to sProgressFile
+        Move "" to sProgressLine
+        Move 0 to iLineSinceMs
         Get phoRunPanel to hoPanel
         If (iTimeoutSecs < 1) Begin
             Move 1 to iTimeoutSecs
@@ -7767,8 +7897,25 @@ Class cTestBuilder is a cObject
         While (bRunning = True and iWaitedMs < iLimitMs)
             Move (SleepEf(200)) to iVoid
             Move (iWaitedMs + 200) to iWaitedMs
+            // Once a second: the test that runs, and since when - the line stays the same while one test runs
+            If (sProgressFile <> "" and Mod(iWaitedMs, 1000) = 0) Begin
+                Get RunProgressFileLine sProgressFile to sLine
+                If (sLine <> "" and sLine <> sProgressLine) Begin
+                    Move sLine to sProgressLine
+                    Move iWaitedMs to iLineSinceMs
+                    Set psRunProgressLine to sLine
+                End
+                If (hoPanel <> 0 and sProgressLine <> "") Begin
+                    Move ((iWaitedMs - iLineSinceMs) / 1000) to iTestSecs
+                    Send ShowTestProgress of hoPanel (RunTestText(Self, sProgressLine)) (TestTimeText(Self, iTestSecs)) (TestStuckText(Self, iTestSecs))
+                End
+            End
             If (hoPanel <> 0) Begin
-                Send ShowRunProgress of hoPanel iWaitedMs (RunProgressPerMille(Self, iWaitedMs, iExpectedSecs)) (RunProgressText(Self, (iWaitedMs / 1000), iExpectedSecs))
+                Move (RunProgressPerMille(Self, iWaitedMs, iExpectedSecs)) to iPerMille
+                If (ProgressPerMille(Self, sProgressLine) >= 0) Begin
+                    Move (ProgressPerMille(Self, sProgressLine)) to iPerMille
+                End
+                Send ShowRunProgress of hoPanel iWaitedMs iPerMille (RunProgressText(Self, (iWaitedMs / 1000), iExpectedSecs))
             End
             Get IsProcessRunning of hoProc to bRunning
         Loop
@@ -8025,7 +8172,7 @@ Class cTestBuilder is a cObject
     End_Function
 
     Function RunTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns String
-        String sExe sResults sFilelistCopy sPutBack
+        String sExe sResults sFilelistCopy sPutBack sProgressFile
         Integer iExitCode iKind
         Boolean bVoid bCoverage
 
@@ -8048,14 +8195,19 @@ Class cTestBuilder is a cObject
         End
         // A test that changes Filelist.cfg must not leave the change behind
         Get SaveFilelistCopy Analysis.WS.sFilelist to sFilelistCopy
-        Move (RunShown(Self, sExe, (RunArguments(Self, sProgram, bCoverage) + GroupArguments(Self, pasAlsoRunGroups(Self))), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
+        // Which test runs, written by the test program before each one (DFUnit 0.1.6): the run panel shows it
+        Get RunProgressFile to sProgressFile
+        Move (rfDeleteFile(sProgressFile)) to bVoid
+        Set psRunProgressFile to sProgressFile
+        Move (RunShown(Self, sExe, (RunArguments(Self, sProgram, bCoverage) + GroupArguments(Self, pasAlsoRunGroups(Self)) + ' --progress "' + sProgressFile + '"'), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
+        Set psRunProgressFile to ""
         Set piTestSeconds to (piRunSeconds(Self))
         Get PutFilelistBack Analysis.WS.sFilelist sFilelistCopy to sPutBack
         If (sPutBack <> "") Begin
             Move sPutBack to asLog[SizeOfArray(asLog)]
         End
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
-            Move ("The tests were still running after " + String(CI_BuilderTestSeconds) + " seconds, and were ended. A test may be waiting for an answer in a message box: run the tests in the Studio ('Open in Studio') to see it.") to asLog[SizeOfArray(asLog)]
+            Move (TimedOutText(Self, (CI_BuilderTestSeconds / 60), psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
             Function_Return ""
         End
         If (vFilePathExists(sResults) = 0) Begin

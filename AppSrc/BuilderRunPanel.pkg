@@ -4,7 +4,8 @@
 // They take a while - a minute or more for a large workspace - and the test program shows no window of its own
 // when it runs with -c. So this panel says which step runs, how long it has run, and how long it took the last
 // time, with a bar that fills against that time (or keeps moving when there is no last time). cTestBuilder's
-// RunShown sends it ShowRunProgress while it waits (phoRunPanel). No Cancel: a test run ended half-way can leave
+// RunShown sends it ShowRunProgress while it waits (phoRunPanel), and while the tests run ShowTestProgress: which
+// test runs and for how long, so a slow test and one that is stuck are told apart. No Cancel: a test run ended half-way can leave
 // the data the tests change as they left it.
 Use cProcessStatusPanel.pkg
 Use cProgressBar.pkg
@@ -12,13 +13,13 @@ Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
 
 Object oBuilderRunPanel is a cProcessStatusPanel
     Set Label to "Run tests"
-    Set Size to 74 240
+    Set Size to 110 300
     Set Border_Style to Border_Dialog
     Set Allow_Cancel_State to False
 
     Object oStepTxt is a TextBox
         Set Location to 8 10
-        Set Size to 10 220
+        Set Size to 10 280
         Set Auto_Size_State to False
         Set Justification_Mode to JMode_Left
         Set Label to ""
@@ -26,20 +27,45 @@ Object oBuilderRunPanel is a cProcessStatusPanel
 
     Object oNoteTxt is a TextBox
         Set Location to 20 10
-        Set Size to 10 220
+        Set Size to 10 280
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    // While the tests run: which test runs, how long it has run, and - after a minute - that it may be stuck
+    Object oTestTxt is a TextBox
+        Set Location to 34 10
+        Set Size to 10 280
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    Object oTestTimeTxt is a TextBox
+        Set Location to 46 10
+        Set Size to 10 280
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    Object oStuckTxt is a TextBox
+        Set Location to 58 10
+        Set Size to 10 280
         Set Auto_Size_State to False
         Set Justification_Mode to JMode_Left
         Set Label to ""
     End_Object
 
     Object oRunBar is a cProgressBar
-        Set Location to 34 10
-        Set Size to 10 220
+        Set Location to 72 10
+        Set Size to 10 280
     End_Object
 
     Object oTimeTxt is a TextBox
-        Set Location to 50 10
-        Set Size to 10 220
+        Set Location to 88 10
+        Set Size to 10 280
         Set Auto_Size_State to False
         Set Justification_Mode to JMode_Left
         Set Label to ""
@@ -63,6 +89,9 @@ Object oBuilderRunPanel is a cProcessStatusPanel
         Set Label of oStepTxt to sStep
         Set Label of oNoteTxt to sNote
         Set Label of oTimeTxt to ""
+        Set Label of oTestTxt to ""
+        Set Label of oTestTimeTxt to ""
+        Set Label of oStuckTxt to ""
         Set piMaximum of oRunBar to 1000
         Set piPosition of oRunBar to 0
         Send Start_StatusPanel
@@ -84,6 +113,20 @@ Object oBuilderRunPanel is a cProcessStatusPanel
             Set Label of oTimeTxt to sTime
         End
         Send ProcessEvents
+    End_Procedure
+
+    // Which test runs (sTest, "Test 312 of 1006: ..."), how long it has run (sTestTime, "" for a short while) and,
+    // after a minute, sStuck: that it may be waiting for an answer or be stuck. Only what changed is set (see above).
+    Procedure ShowTestProgress String sTest String sTestTime String sStuck
+        If (Label(oTestTxt) <> sTest) Begin
+            Set Label of oTestTxt to sTest
+        End
+        If (Label(oTestTimeTxt) <> sTestTime) Begin
+            Set Label of oTestTimeTxt to sTestTime
+        End
+        If (Label(oStuckTxt) <> sStuck) Begin
+            Set Label of oStuckTxt to sStuck
+        End
     End_Procedure
 
 End_Object

@@ -627,6 +627,45 @@
         End_Procedure
 
         {Published = True}
+        Procedure TestBuilder_TestProgressLine
+            String sTab sLine
+            Move (Character(9)) to sTab
+            Move ("312" + sTab + "1006" + sTab + "DUF / Calendar - Easter / Test Easter Sunday 2026") to sLine
+            Send AssertSAreEqual "312" (ProgressPart(oBuilder, sLine, 0))
+            Send AssertSAreEqual "1006" (ProgressPart(oBuilder, sLine, 1))
+            Send AssertSAreEqual "DUF / Calendar - Easter / Test Easter Sunday 2026" (ProgressPart(oBuilder, sLine, 2))
+            Send AssertSAreEqual "" (ProgressPart(oBuilder, sLine, 3)) "no fourth part"
+            Send AssertSAreEqual "Test 312 of 1006: Test Easter Sunday 2026" (RunTestText(oBuilder, sLine)) "the test's own name"
+            Send AssertSAreEqual "Starting the tests (1006 tests)" (RunTestText(oBuilder, ("0" + sTab + "1006" + sTab))) "before the first test"
+            Send AssertSAreEqual "" (RunTestText(oBuilder, "")) "no line yet"
+            Send AssertSAreEqual "Test 1 of 2: Test Alone" (RunTestText(oBuilder, ("1" + sTab + "2" + sTab + "Test Alone"))) "a name without a fixture"
+            Send AssertIAreEqual 309 (ProgressPerMille(oBuilder, sLine)) "311 of 1006 done"
+            Send AssertIAreEqual 0 (ProgressPerMille(oBuilder, ("0" + sTab + "1006" + sTab))) "none done yet"
+            Send AssertIAreEqual -1 (ProgressPerMille(oBuilder, "")) "no line: the bar goes by the time"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_TestTimeAndStuckText
+            Send AssertSAreEqual "" (TestTimeText(oBuilder, 9)) "a short test: nothing"
+            Send AssertSAreEqual "This test has run for 25 s." (TestTimeText(oBuilder, 25))
+            Send AssertSAreEqual "This test has run for 2 min 5 s." (TestTimeText(oBuilder, 125))
+            Send AssertSAreEqual "" (TestStuckText(oBuilder, 59)) "under a minute: no warning"
+            Send AssertSAreEqual "It may be waiting for an answer in a message box, or be stuck in a loop." (TestStuckText(oBuilder, 60))
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_TimedOutText
+            String sTab sText
+            Move (Character(9)) to sTab
+            Move (TimedOutText(oBuilder, 30, ("312" + sTab + "1006" + sTab + "DUF / Calendar / Test Easter"))) to sText
+            Send Assert (sText contains "after 30 minutes, and were ended, at test 312 of 1006: DUF / Calendar / Test Easter.") "names the test"
+            Move (TimedOutText(oBuilder, 30, "")) to sText
+            Send Assert (sText contains "after 30 minutes, and were ended. A test may be waiting") "no progress file: no test named"
+            Move (TimedOutText(oBuilder, 30, ("0" + sTab + "1006" + sTab))) to sText
+            Send Assert (sText contains "were ended. A test may be waiting") "before the first test: none named"
+        End_Procedure
+
+        {Published = True}
         Procedure TestBuilder_HasCoverageDefine
             String[] asCode
             Send AssertFalse (HasCoverageDefine(oBuilder, asCode)) "no lines"
@@ -2123,7 +2162,7 @@
             Move (Lowercase(Replaces(" ", Replaces(Character(10), Replaces(Character(13), sOut, ""), ""), ""))) to sLow
             Send Assert (sOut contains '"DataFlex-dev/Web UI FlexTron#1.0.56"') "a slash is not escaped"
             Send Assert (sLow contains '"source":"https://github.com/nilssve/library-dfunit.git"') "the DFUnit library"
-            Send Assert (sLow contains '"version":"0.1.5"') "its release: Skip and test groups"
+            Send Assert (sLow contains '"version":"0.1.6"') "its release: Skip, test groups and the progress file"
             Send Assert (sLow contains '"appsrc":["appsrc","dfunittests"]') "AppSrc kept, the test folder added"
             Send Assert (sLow contains '"programs":"programs"') "another path kept"
             Send Assert (sLow contains '"shop.src",{"name":"unittests.src","testproject":true}') "the test program, a test project"
@@ -2135,7 +2174,7 @@
 
             // the layout the Studio writes: 4 spaces a level, LF line ends
             Send Assert (sOut contains (Character(10) + '    "df": 26.0,' + Character(10))) "a member a line, 4 spaces in"
-            Send Assert (sOut contains (Character(10) + '            "version": "0.1.5"' + Character(10))) "3 levels in"
+            Send Assert (sOut contains (Character(10) + '            "version": "0.1.6"' + Character(10))) "3 levels in"
             Send AssertFalse (sOut contains Character(13)) "LF only"
 
             // a minimal file: all three added, AppSrc named with the test folder
