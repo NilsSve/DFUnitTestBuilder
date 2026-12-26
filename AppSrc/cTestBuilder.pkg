@@ -6614,7 +6614,7 @@ Class cTestBuilder is a cObject
         // The tests that skip themselves, each with its reason: "skipped on purpose - the reason for each is in the
         // results file" said neither what that meant nor why (2026-12-13). At most CI_BuilderSkipsShown of them.
         If (iOnPurpose > 0) Begin
-            Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test did not run - it skips itself, and says why:", " tests did not run - each skips itself, and says why:")) to asOut[SizeOfArray(asOut)]
+            Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test was skipped, because:", " tests were skipped - the reason for each:")) to asOut[SizeOfArray(asOut)]
             Move 0 to iShown
             For iItem from 0 to (SizeOfArray(aFailures) - 1)
                 If (aFailures[iItem].bSkipped and aFailures[iItem].bStub = False) Begin
@@ -7819,6 +7819,58 @@ Class cTestBuilder is a cObject
             Function_Return ("This test has run for " + String(iSecs) + " s.")
         End
         Function_Return ("This test has run for " + String(iSecs / 60) + " min " + String(Mod(iSecs, 60)) + " s.")
+    End_Function
+
+    // How long ago an AI tool was started, in a sentence's words: "less than a minute ago", "1 minute ago",
+    // "12 minutes ago", "1 hour 5 minutes ago". Pure.
+    Function AIStartedAgoText Integer iSecs Returns String
+        Integer iMinutes iHours
+        String sText
+
+        If (iSecs < 60) Begin
+            Function_Return "less than a minute ago"
+        End
+        Move (iSecs / 60) to iMinutes
+        Move (iMinutes / 60) to iHours
+        Move (Mod(iMinutes, 60)) to iMinutes
+        Move "" to sText
+        If (iHours > 0) Begin
+            Move (String(iHours) + If((iHours = 1), " hour", " hours")) to sText
+            If (iMinutes = 0) Begin
+                Function_Return (sText + " ago")
+            End
+            Move (sText + " ") to sText
+        End
+        Function_Return (sText + String(iMinutes) + If((iMinutes = 1), " minute", " minutes") + " ago")
+    End_Function
+
+    // The line above the Instructions while an AI tool that step 3 started still works (2026-12-26): sTool as it is
+    // named at the start of a sentence ("Claude Code"), started iSecs ago. Pure.
+    Function AIWorkingText String sTool Integer iSecs Returns String
+        Function_Return (sTool + " is still working in its own window - it was started " + AIStartedAgoText(Self, iSecs) + ;
+            ". Until it says it has finished, or its window is closed, steps 1 to 4 ask before they start.")
+    End_Function
+
+    // The question a step asks while an AI tool that step 3 started still works (2026-12-26): sStep the step's button as
+    // it reads ("4. Run tests"); bWatched whether the builder sees the tool's window - when it does not, only the tool
+    // saying it has finished ends the question, so the answer Yes ends it too. Pure.
+    Function AIStillWorkingQuestion String sTool String sStep Integer iSecs Boolean bWatched Returns String
+        String sCRLF sText
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Move (sTool + " is still working in its own window. It was started " + AIStartedAgoText(Self, iSecs) + ;
+            ", and it has not said yet that it has finished." + sCRLF + sCRLF + ;
+            "Start " + sStep + " anyway? The AI tool may still be changing the test files.") to sText
+        If (sStep contains "3.") Begin
+            Move (sText + " A second AI tool would work on the same files.") to sText
+        End
+        If (bWatched) Begin
+            Move (sText + sCRLF + sCRLF + "If it has stopped, close its window: then the steps no longer ask.") to sText
+        End
+        Else Begin
+            Move (sText + sCRLF + sCRLF + "The builder cannot see the AI tool's window. If you answer Yes, the steps no longer ask.") to sText
+        End
+        Function_Return sText
     End_Function
 
     // The run panel's warning, once the test that runs has run for a minute: "" before that. Pure.

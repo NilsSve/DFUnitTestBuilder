@@ -99,6 +99,15 @@ Object oTestBuilder is a cRDCView
     Property DateTime pdtDoneAt
     Property String psAIToolStarted ""
     Property Boolean pbAIWindowWatched False
+    // An AI tool step 3 started still works (2026-12-26): from its start until it says it has finished (AIDone.txt) or
+    // its window is closed - kept apart from psAIStarted, which an analysis and Run tests clear while it still works.
+    // While it is True, the Next box shows a line about it (SetNextText) and steps 1 to 4 ask before they start
+    // (AIWorkingAllows). The minutes that line last showed, so the AI watch's timer pushes it again only when they change.
+    Property Boolean pbAIWorking False
+    Property DateTime pdtAIWorkingSince
+    Property Integer piAIWorkingMinutesShown -1
+    // The Next line's text as SetNextText was last given it, to push it again with that line
+    Property String psNextShown ""
     // The workspace's Filelist.cfg kept aside while an AI tool runs - it runs the tests itself - and its path
     // (SaveFilelistCopy): put back when the tool is done, if a test changed it (FilelistAfterAI)
     Property String psAIFilelistCopy ""
@@ -1274,6 +1283,9 @@ Object oTestBuilder is a cRDCView
             Send vShellExecute "open" (Trim(sComSpec)) (AIToolParameters(oBuilder, sCommand, sPrompt)) Analysis.WS.sHome
         End
         Set pbAIWindowWatched to bStarted
+        Set pbAIWorking to True
+        Set pdtAIWorkingSince to (CurrentDateTime())
+        Set piAIWorkingMinutesShown to -1
         Set pbEnabled of oAIWatch_tmr to True
         // The stubs a Fill in the stubs round is given: when the tool is done, those the next analysis finds not filled
         // in it left (LeftStubsOf) - AGENTS.md tells it to skip a stub left before, which has a // Left: line
@@ -1315,6 +1327,15 @@ Object oTestBuilder is a cRDCView
         End
     End_Procedure
 
+    // How long ago the AI tool that still works was started (pbAIWorking), in seconds and in whole minutes
+    Function AIWorkingSeconds Returns Integer
+        Function_Return (SpanTotalSeconds(CurrentDateTime() - pdtAIWorkingSince(Self)))
+    End_Function
+
+    Function AIWorkingMinutes Returns Integer
+        Function_Return (AIWorkingSeconds(Self) / 60)
+    End_Function
+
     Procedure CheckAIDone
         String[] asDone
         String sReport sCRLF sTool
@@ -1336,6 +1357,7 @@ Object oTestBuilder is a cRDCView
                 Send SetReportText (StrJoinFromArray(asDone, sCRLF) + sCRLF + sReport)
             End
             Set psAIFinished to (sTool + " has finished - what it says it did is at the top of the report.")
+            Set pbAIWorking to False
             Send AIGivenEnded
             Send FilelistAfterAI
             Send UpdateSteps
@@ -1349,6 +1371,8 @@ Object oTestBuilder is a cRDCView
                 Send CleanUp of oAIProcess
                 Set pbAIWindowWatched to False
                 Set pbEnabled of oAIWatch_tmr to False
+                Set pbAIWorking to False
+                Send SetNextText (psNextShown(Self))
                 If (psAIStarted(Self) <> "" and psAIFinished(Self) = "") Begin
                     Set psAIFinished to (sTool + "'s window was closed, without saying it had finished.")
                     Send AIGivenEnded
@@ -1357,7 +1381,35 @@ Object oTestBuilder is a cRDCView
                 End
             End
         End
+        // The line about the AI tool that still works, pushed again when its minutes change
+        If (pbAIWorking(Self) and AIWorkingMinutes(Self) <> piAIWorkingMinutesShown(Self)) Begin
+            Send SetNextText (psNextShown(Self))
+        End
     End_Procedure
+
+    // Whether step sStep (its button's caption, "4. Run tests") may start: True at once when no AI tool that step 3
+    // started still works (pbAIWorking); otherwise the user is asked (2026-12-26) - many AI tools run while a test set
+    // is built, and one still working in its window was easy to miss. When the builder cannot see the tool's window,
+    // only the tool saying it has finished would end the question: the answer Yes ends it then.
+    Function AIWorkingAllows String sStep Returns Boolean
+        Integer iAnswer
+        Boolean bWatched
+
+        If (pbAIWorking(Self) = False) Begin
+            Function_Return True
+        End
+        Get pbAIWindowWatched to bWatched
+        Get FTYesNoBox (AIStillWorkingQuestion(oBuilder, psAIToolStarted(Self), sStep, AIWorkingSeconds(Self), bWatched)) ;
+            (psAIToolStarted(Self) + " is still working") MB_DEFBUTTON2 to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Function_Return False
+        End
+        If (bWatched = False) Begin
+            Set pbAIWorking to False
+            Send SetNextText (psNextShown(Self))
+        End
+        Function_Return True
+    End_Function
 
     Object oAIProcess is a cRDCAsyncProcess
     End_Object
@@ -2066,13 +2118,22 @@ Object oTestBuilder is a cRDCView
     // The Next line's text, in its band: bold, a pixel under the FlexTron controls' 12 px (ftcontrols.css), as bold
     // reads larger - an HTML box's own text is larger still, and so were 10 pt and 1.15 em (2026-12-19) - on BuilderBandColor - set apart by lightness and weight, not by colour alone. A long text wraps.
     Procedure SetNextText String sText
-        String sStyle
-        Move ("padding:6px 8px; font-weight:bold; font-size:11px; user-select:text; color:#" + FTColorHex(FTThemeInk()) + ;
+        String sStyle sWorking sInk
+        Set psNextShown to sText
+        Get FTColorHex (FTThemeInk()) to sInk
+        Move ("padding:6px 8px; font-weight:bold; font-size:11px; user-select:text; color:#" + sInk + ;
             "; background:#" + FTColorHex(BuilderBandColor())) to sStyle
+        // An AI tool step 3 started still works: a line of its own above, framed - set apart by the frame, not by colour
+        Move "" to sWorking
+        If (pbAIWorking(Self)) Begin
+            Set piAIWorkingMinutesShown to (AIWorkingMinutes(Self))
+            Move ('<div style="padding:5px 8px; margin-bottom:4px; font-weight:bold; font-size:11px; user-select:text; color:#' + sInk + ;
+                '; border:2px solid #' + sInk + ';">' + FTHtmlEscape(AIWorkingText(oBuilder, psAIToolStarted(Self), AIWorkingSeconds(Self))) + '</div>') to sWorking
+        End
         // Pushed at once (PushHtml), not queued (UpdateHtml): a change made outside a click - the AI watch's timer saying
         // the tool has finished (CheckAIDone) - waited for an idle tick that did not send it, and the line went on
         // saying the tool was still running (2026-12-19).
-        Send PushHtml of (oNext_htm(oViewHost(Self))) ('<div style="' + sStyle + '">' + FTHtmlEscape(Trim(sText)) + '</div>')
+        Send PushHtml of (oNext_htm(oViewHost(Self))) (sWorking + '<div style="' + sStyle + '">' + FTHtmlEscape(Trim(sText)) + '</div>')
     End_Procedure
 
     // Other... chosen under step 3: its command line asked for, after the web event the choice came in (a modal panel
@@ -2320,7 +2381,9 @@ Object oTestBuilder is a cRDCView
             Set pbPrimary to True
 
             Procedure OnButtonClick
-                Send Step1 of oTestBuilder
+                If (AIWorkingAllows(oTestBuilder, psCaption(Self))) Begin
+                    Send Step1 of oTestBuilder
+                End
             End_Procedure
         End_Object
 
@@ -2334,7 +2397,9 @@ Object oTestBuilder is a cRDCView
             Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into DFUnitTests\Stubs"
 
             Procedure OnButtonClick
-                Send Step2 of oTestBuilder
+                If (AIWorkingAllows(oTestBuilder, psCaption(Self))) Begin
+                    Send Step2 of oTestBuilder
+                End
             End_Procedure
         End_Object
 
@@ -2347,7 +2412,9 @@ Object oTestBuilder is a cRDCView
             Set psToolTip to "Starts the AI coding tool chosen in the 'Tool used to Fill in stubs' box. It opens in a window of its own, in the workspace folder, and is told to read AGENTS.md. What it is asked to do depends on the last test run, and the button's text shows which: 'Fill in stubs' - write real values and expected results where the stubs say TODO; 'Fix compile errors'; 'Check failing tests'; 'Fix found bugs' - this changes the code under test, so it starts only after you answer Yes; 'Add more tests' - once every test passes, add new tests to unit tests that have few tests for code with many branches. The instruction is also put on the clipboard, so you can paste it into any other AI tool."
 
             Procedure OnButtonClick
-                Send FillInWithAI of oTestBuilder
+                If (AIWorkingAllows(oTestBuilder, psCaption(Self))) Begin
+                    Send FillInWithAI of oTestBuilder
+                End
             End_Procedure
         End_Object
 
@@ -2360,7 +2427,9 @@ Object oTestBuilder is a cRDCView
             Set psToolTip to "Compile the test program and run its tests: the results show above the report, and the methods the tests now call leave the list. Enabled once the workspace has a test program - '2. Set up test program' writes one"
 
             Procedure OnButtonClick
-                Send RunTests of oTestBuilder
+                If (AIWorkingAllows(oTestBuilder, psCaption(Self))) Begin
+                    Send RunTests of oTestBuilder
+                End
             End_Procedure
         End_Object
 

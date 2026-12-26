@@ -676,6 +676,31 @@
         End_Procedure
 
         {Published = True}
+        Procedure TestBuilder_AIStartedAgoText
+            Send AssertSAreEqual "less than a minute ago" (AIStartedAgoText(oBuilder, 59)) "under a minute"
+            Send AssertSAreEqual "1 minute ago" (AIStartedAgoText(oBuilder, 60)) "one minute"
+            Send AssertSAreEqual "12 minutes ago" (AIStartedAgoText(oBuilder, 779)) "whole minutes only"
+            Send AssertSAreEqual "1 hour ago" (AIStartedAgoText(oBuilder, 3600)) "one hour"
+            Send AssertSAreEqual "2 hours 5 minutes ago" (AIStartedAgoText(oBuilder, 7500)) "hours and minutes"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_AIWorkingTextAndQuestion
+            String sText
+            Get AIWorkingText of oBuilder "Claude Code" 720 to sText
+            Send Assert (sText contains "Claude Code is still working in its own window - it was started 12 minutes ago.") ("the line: " + sText)
+            Send Assert (sText contains "steps 1 to 4 ask before they start") "it says what the steps do"
+            Get AIStillWorkingQuestion of oBuilder "Claude Code" "4. Run tests" 720 True to sText
+            Send Assert (sText contains "Start 4. Run tests anyway?") ("the question names the step: " + sText)
+            Send Assert (sText contains "close its window") "a watched window: closing it ends the question"
+            Send AssertFalse (sText contains "A second AI tool") "only step 3 says that"
+            Get AIStillWorkingQuestion of oBuilder "Codex" "3. Fill in stubs..." 30 False to sText
+            Send Assert (sText contains "A second AI tool would work on the same files.") "step 3"
+            Send Assert (sText contains "If you answer Yes, the steps no longer ask.") "a window it cannot see: Yes ends it"
+            Send Assert (sText contains "started less than a minute ago") "the time"
+        End_Procedure
+
+        {Published = True}
         Procedure TestBuilder_TestTimeAndStuckText
             Send AssertSAreEqual "" (TestTimeText(oBuilder, 9)) "a short test: nothing"
             Send AssertSAreEqual "This test has run for 25 s." (TestTimeText(oBuilder, 25))
@@ -1943,7 +1968,7 @@
             // a Skip with no TODO mark is a test that skips itself: not a stub, and not one to check - shown with its reason
             Send AssertIAreEqual 3 (SizeOfArray(asLines)) "the count, a line for the test that skips itself, and its reason"
             If (SizeOfArray(asLines) = 3) Begin
-                Send AssertSAreEqual "    + 1 test did not run - it skips itself, and says why:" asLines[1]
+                Send AssertSAreEqual "    + 1 test was skipped, because:" asLines[1]
                 Send AssertSAreEqual "      m" asLines[2] "its reason"
             End
             Get TestFailures of oBuilder '<testsuites><testcase classname="A" name="T1" time="0"><skipped message="T1: not run in the unit tests - it opens a dialog"/></testcase></testsuites>' (&iTests) to aFailures
@@ -1968,7 +1993,7 @@
             Get TestResultLines of oBuilder sXml to asLines
             Send AssertIAreEqual 13 (SizeOfArray(asLines)) "the count, the heading, 10 reasons and the rest counted"
             If (SizeOfArray(asLines) = 13) Begin
-                Send AssertSAreEqual "    + 12 tests did not run - each skips itself, and says why:" asLines[1]
+                Send AssertSAreEqual "    + 12 tests were skipped - the reason for each:" asLines[1]
                 Send AssertSAreEqual "      M1: not run in the unit tests - it opens a dialog" asLines[2]
                 Send AssertSAreEqual "      M10: not run in the unit tests - it opens a dialog" asLines[11]
                 Send AssertSAreEqual "      ... and 2 more - each with its reason in the results file." asLines[12]
