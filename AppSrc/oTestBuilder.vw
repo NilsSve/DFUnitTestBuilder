@@ -341,7 +341,8 @@ Object oTestBuilder is a cRDCView
         // Run tests needs a test program to compile: Set up test program writes one
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set pbCanSetUp to (WS.sError = "" and CanSetUpTestProgram(oBuilder, Analysis.WS.sSwsFile))
-        Set piPendingStubs to (SizeOfArray(PendingStubNames(oBuilder, Analysis.asFiles)))
+        // the stubs the builder still asks to fill in: not those for a method it no longer lists (StubsOnRiskList, 2026-12-27)
+        Set piPendingStubs to (SizeOfArray(StubsOnRiskList(oBuilder, Analysis, PendingStubs(oBuilder, Analysis.asFiles))))
         Set psStubsWritten to ""
         Set psAIStarted to ""
         Set psAIFinished to ""
@@ -379,7 +380,7 @@ Object oTestBuilder is a cRDCView
         Set paLeftStubs to aNoLeft
         If (WS.sError = "") Begin
             If (UserSettingNumber(oBuilderSettings, (CS_BuilderAIGivenEnded + " " + sSws), 0) = 1) Begin
-                Set paLeftStubs to (LeftStubsOf(oBuilder, AIGivenStubs(Self, sSws), PendingStubs(oBuilder, Analysis.asFiles)))
+                Set paLeftStubs to (LeftStubsOf(oBuilder, AIGivenStubs(Self, sSws), StubsOnRiskList(oBuilder, Analysis, PendingStubs(oBuilder, Analysis.asFiles))))
             End
             Else Begin
                 Set paLeftStubs to (LeftStubsOf(oBuilder, asNone, PendingStubs(oBuilder, Analysis.asFiles)))

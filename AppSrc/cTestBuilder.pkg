@@ -162,6 +162,7 @@ Define CS_BuilderStubTodo      for "TODO - not filled in yet"
 // at the top of a test file it left stubs in - its way before that rule: a stub's reason, else its file's (PendingStubs)
 Define CS_BuilderLeftMark      for "// Left:"
 Define CS_BuilderLeftFileNote  for "// LEFT AS STUBS"
+Define CI_BuilderOffListShown  for 10   // AGENTS.md names at most this many stubs the builder no longer asks for
 // The user's settings, each followed by a space and the workspace's .sws: the stubs the last AI tool step 3 started to
 // fill in stubs was given (comma-separated, PendingStubNames), and 1 once it has finished (AIGivenStubs, AIGivenEnded).
 // The window of the stubs the AI tool left (BuilderLeftStubsDialog.dg) takes a stub out of the first, so that the AI tool tries it again.
@@ -6822,8 +6823,139 @@ Class cTestBuilder is a cObject
     // when this computer has none). sWritten is the date. The first
     // line marks the file as this program's (CS_BuilderAgentsMark): only such a file is replaced. Pure, but for
     // whether the test program's .cfg is there (--cfg).
+    // The stubs of aStubs (PendingStubs) whose method is on the list of methods no test calls (Analysis.aRisk): the stubs
+    // the builder still asks to fill in. A stub off that list is for a method of a file now left out - a generated COM
+    // proxy file, say (2026-12-27: DUF's 166 stubs for the Chilkat XML wrapper) - or one renamed, deleted or named in
+    // NotUnitTested.txt. Pure.
+    Function StubsOnRiskList tBuilderResult Analysis tBuilderLeftStub[] aStubs Returns tBuilderLeftStub[]
+        tBuilderLeftStub[] aOut
+        String[] asRisk
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+            Move (Lowercase(Analysis.aRisk[iItem].sName)) to asRisk[iItem]
+        Loop
+        Move (SortArray(asRisk)) to asRisk
+        For iItem from 0 to (SizeOfArray(aStubs) - 1)
+            If (BinarySearchArray(aStubs[iItem].sName, asRisk) >= 0) Begin
+                Move aStubs[iItem] to aOut[SizeOfArray(aOut)]
+            End
+        Loop
+        Function_Return aOut
+    End_Function
+
+    // The files AGENTS.md's list of stubs is read from: the workspace's files (Analysis.asFiles), and the .pkg files in
+    // sStubFolder and in the builder's folder (StubFolder) - stubs written since the analysis, or in a folder the
+    // workspace does not compile - each once. Pure, but for reading the folders.
+    Function AgentStubFiles tBuilderResult Analysis String sStubFolder Returns String[]
+        tRFSearchResult[] aFound
+        String[] asFiles asLow
+        String sFolder sFile
+        Integer iItem iFolder
+
+        For iItem from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+            Move Analysis.asFiles[iItem] to asFiles[SizeOfArray(asFiles)]
+            Move (Lowercase(Analysis.asFiles[iItem])) to asLow[SizeOfArray(asLow)]
+        Loop
+        For iFolder from 0 to 1
+            Move (If((iFolder = 0), vFolderFormat(sStubFolder), StubFolder(Self, Analysis.WS.sHome))) to sFolder
+            If (sFolder <> "\" and sFolder <> "") Begin
+                Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+                For iItem from 0 to (SizeOfArray(aFound) - 1)
+                    Move (sFolder + aFound[iItem].sFilename) to sFile
+                    If (SearchArray(Lowercase(sFile), asLow) = -1) Begin
+                        Move sFile to asFiles[SizeOfArray(asFiles)]
+                        Move (Lowercase(sFile)) to asLow[SizeOfArray(asLow)]
+                    End
+                Loop
+            End
+        Loop
+        Function_Return asFiles
+    End_Function
+
+    // AGENTS.md's list of the stubs to fill in, from aPending (PendingStubs: the stubs on disk that still have a TODO):
+    // those the AI tool left before (bMarked: a CS_BuilderLeftMark line above the stub) in a list of their own, to be
+    // skipped; the others numbered, riskiest first - in the order of Analysis.aRisk, with where the method is and why
+    // it is risky; and the stubs whose method is not on that list (StubsOnRiskList), apart - not to fill in, at most
+    // CI_BuilderOffListShown of them named. Pure.
+    Function AgentStubLines tBuilderResult Analysis tBuilderLeftStub[] aPending String sHome Returns String[]
+        String[] asOut asListed
+        String sShown sClass
+        Handle hoCoverage
+        Integer iItem iStub iNumber iLeft iOff
+
+        Get phoCoverage to hoCoverage
+        Move 0 to iLeft
+        For iStub from 0 to (SizeOfArray(aPending) - 1)
+            If (aPending[iStub].bMarked) Begin
+                Increment iLeft
+            End
+        Loop
+        Move "## The stubs to fill in, riskiest first" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        If (SizeOfArray(StubsOnRiskList(Self, Analysis, aPending)) - iLeft <= 0) Begin
+            Move "There are no stubs to fill in now: no test file has a stub with a TODO in it for a method the builder lists." to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move "Work from the top. Each method's stub is the procedure `Test_<method>` in the test file named - also a" to asOut[SizeOfArray(asOut)]
+            Move "`-MoreTests.pkg` file: the stubs for a source file that has a test file already." to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move 0 to iNumber
+        // riskiest first: in the order of the methods no test calls
+        For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+            For iStub from 0 to (SizeOfArray(aPending) - 1)
+                If (aPending[iStub].bMarked = False and aPending[iStub].sName = Lowercase(Analysis.aRisk[iItem].sName) and SearchArray(aPending[iStub].sName, asListed) = -1) Begin
+                    Increment iNumber
+                    Move aPending[iStub].sName to asListed[SizeOfArray(asListed)]
+                    Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile sHome to sShown
+                    Move (If((Analysis.aRisk[iItem].sClass = ""), "", (" (class " + Analysis.aRisk[iItem].sClass + ")"))) to sClass
+                    Move (String(iNumber) + ". `" + Analysis.aRisk[iItem].sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aRisk[iItem].iLine) + ;
+                        " - " + Reason(hoCoverage, Analysis.aRisk[iItem]) + " - its stub: `" + ShownPath(hoCoverage, aPending[iStub].sFile, sHome) + "`") to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+        Loop
+        If (iNumber > 0) Begin
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+        // the stubs whose method the builder no longer lists (StubsOnRiskList): not to fill in - the user decides
+        Move 0 to iOff
+        For iStub from 0 to (SizeOfArray(aPending) - 1)
+            If (aPending[iStub].bMarked = False and SearchArray(aPending[iStub].sName, asListed) = -1) Begin
+                If (iOff = 0) Begin
+                    Move "Not asked for any more - skip these: the builder no longer lists their methods. Their source file is left out" to asOut[SizeOfArray(asOut)]
+                    Move "now (a file the Studio or a tool generated, say), or the method was renamed, deleted or named in" to asOut[SizeOfArray(asOut)]
+                    Move "NotUnitTested.txt. Do not fill them in, and do not delete them: name their test files in your summary, in one" to asOut[SizeOfArray(asOut)]
+                    Move "line, so the user can delete them." to asOut[SizeOfArray(asOut)]
+                    Move "" to asOut[SizeOfArray(asOut)]
+                End
+                Increment iOff
+                Move aPending[iStub].sName to asListed[SizeOfArray(asListed)]
+                If (iOff <= CI_BuilderOffListShown) Begin
+                    Move ("- `" + aPending[iStub].sMethod + "` - its stub: `" + ShownPath(hoCoverage, aPending[iStub].sFile, sHome) + "`") to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        If (iOff > CI_BuilderOffListShown) Begin
+            Move ("- ... and " + String(iOff - CI_BuilderOffListShown) + " more, in the same test files.") to asOut[SizeOfArray(asOut)]
+        End
+        If (iOff > 0) Begin
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+        If (iLeft > 0) Begin
+            Move "Left before - skip these: each has a `// Left:` line above it that says why it cannot be filled in." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iStub from 0 to (SizeOfArray(aPending) - 1)
+                If (aPending[iStub].bMarked) Begin
+                    Move ("- `" + aPending[iStub].sMethod + "` - its stub: `" + ShownPath(hoCoverage, aPending[iStub].sFile, sHome) + "`") to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+        Function_Return asOut
+    End_Function
+
     Function AgentLines tBuilderResult Analysis Integer iTop String sFolder String sProgram String sDfCli String sWritten tBuilderTestFailure[] aFailures Integer iDFUnitKind Returns String[]
-        String[] asOut asGroups asDeleted
+        String[] asOut asGroups
         String sHome sShown sClass sProgramFolder sExe sBase sWhere sNotTested sDoneFile
         Handle hoCoverage
         Integer iItem iKnown iNumber
@@ -6938,35 +7070,11 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
-        // a method whose stub was deleted has no stub to fill in: not listed (DeletedStubNames - 2026-12-18 AGENTS.md
-        // listed 20 such methods while the Stubs folder was empty, and the AI tool found nothing to do)
-        Move (DeletedStubNames(Self, Analysis, sFolder)) to asDeleted
-        Move 0 to iNumber
-        For iItem from 0 to (iTop - 1)
-            If (SearchArray(Analysis.aRisk[iItem].sName, asDeleted) = -1) Begin
-                Increment iNumber
-            End
-        Loop
-        Move "## The methods, riskiest first" to asOut[SizeOfArray(asOut)]
-        Move "" to asOut[SizeOfArray(asOut)]
-        If (iNumber = 0) Begin
-            Move "There are no stubs to fill in now. Each of the methods that most need a test had a test stub before, and the" to asOut[SizeOfArray(asOut)]
-            Move "stub was deleted." to asOut[SizeOfArray(asOut)]
-        End
-        Else Begin
-            Move "Work from the top. Each method's stub is the procedure `Test_<method>` in the stub file of its source file." to asOut[SizeOfArray(asOut)]
-        End
-        Move "" to asOut[SizeOfArray(asOut)]
-        Move 0 to iNumber
-        For iItem from 0 to (iTop - 1)
-            If (SearchArray(Analysis.aRisk[iItem].sName, asDeleted) = -1) Begin
-                Increment iNumber
-                Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile sHome to sShown
-                Move (If((Analysis.aRisk[iItem].sClass = ""), "", (" (class " + Analysis.aRisk[iItem].sClass + ")"))) to sClass
-                Move (String(iNumber) + ". `" + Analysis.aRisk[iItem].sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aRisk[iItem].iLine) + " - " + Reason(hoCoverage, Analysis.aRisk[iItem])) to asOut[SizeOfArray(asOut)]
-            End
-        Loop
-        Move "" to asOut[SizeOfArray(asOut)]
+        // The stubs waiting to be filled in, as they are on disk - in the workspace's files, the folder of the stubs and
+        // the builder's folder (AgentStubFiles) - riskiest first (AgentStubLines). 2026-12-27: until then the list was the
+        // riskiest methods cut at the number chosen under '2. Write test stubs', less those whose stub was deleted; DUF's
+        // AGENTS.md named 1 stub, already left, while 194 waited in the -MoreTests files, and the AI tool did nothing.
+        Move (AppendArray(asOut, AgentStubLines(Self, Analysis, PendingStubs(Self, AgentStubFiles(Self, Analysis, sFolder)), sHome))) to asOut
 
         // The tested methods that need more tests (Add more tests)
         If (SizeOfArray(Analysis.aMore) > 0) Begin

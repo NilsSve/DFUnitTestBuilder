@@ -527,6 +527,29 @@
             Get _AnalyzedShop sRoot to Analysis
             Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "Total and Recalc"
 
+            // the stubs waiting on disk (2026-12-27): Recalc first in the file, so the list's order is the risk's; a stub
+            // left before, with its // Left: line; and a filled-in test, not listed
+            Move "Object oOrder_MoreTests is a cTestFixture" to asProgram[0]
+            Move "    Procedure Test_Recalc" to asProgram[1]
+            Move '        Send Skip "Recalc: TODO - not filled in yet"' to asProgram[2]
+            Move "    End_Procedure" to asProgram[3]
+            Move "    // Left: it needs a change in the code under test" to asProgram[4]
+            Move "    Procedure Test_Shipping" to asProgram[5]
+            Move '        Send Skip "Shipping: TODO - not filled in yet"' to asProgram[6]
+            Move "    End_Procedure" to asProgram[7]
+            Move "    Procedure Test_Total" to asProgram[8]
+            Move '        Send Skip "Total: TODO - not filled in yet"' to asProgram[9]
+            Move "    End_Procedure" to asProgram[10]
+            Move "    Procedure Test_Discount" to asProgram[11]
+            Move '        Send AssertIAreEqual 5 (Discount(oOrder, 50)) "half"' to asProgram[12]
+            Move "    End_Procedure" to asProgram[13]
+            Move "    Procedure Test_ComGetImplAddrStr" to asProgram[14]
+            Move '        Send Skip "ComGetImplAddrStr: TODO - not filled in yet"' to asProgram[15]
+            Move "    End_Procedure" to asProgram[16]
+            Move "End_Object" to asProgram[17]
+            Send _WriteFile (sRoot + "UnitTests\oOrder-MoreTests.pkg") asProgram
+            Move (ResizeArray(asProgram, 0)) to asProgram
+
             // the stubs in the test program's folder, df-cli on this computer
             Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "C:\DF\Bin64\df-cli.exe" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
@@ -534,6 +557,14 @@
             Send Assert (sAll contains "# Filling in the DFUnit test stubs of Shop26") "the title"
             Send Assert (sAll contains ("1. `Total` (class cOrder) - AppSrc\cOrder.pkg, line 2 - ")) "the riskiest method first, with where it is"
             Send Assert (sAll contains "2. `Recalc` (class cOrder)") "the next one"
+            Send Assert (sAll contains "its stub: `UnitTests\oOrder-MoreTests.pkg`") "where its stub is - a -MoreTests file too"
+            Send Assert (sAll contains "Left before - skip these") "the stubs left before, apart"
+            Send Assert (sAll contains "- `Shipping` - its stub: `UnitTests\oOrder-MoreTests.pkg`") "...each named"
+            Send AssertFalse (sAll contains "3. `Shipping`") "a stub left before is not one to fill in"
+            Send AssertFalse (sAll contains "Discount") "a filled-in test is no stub"
+            Send Assert (sAll contains "Not asked for any more - skip these") "a stub for a method the builder no longer lists, apart"
+            Send Assert (sAll contains "- `ComGetImplAddrStr` - its stub:") "...named there"
+            Send AssertFalse (sAll contains "3. `ComGetImplAddrStr`") "...and not one to fill in"
             Send Assert (sAll contains "Never change the code under test") "the rule"
             Send Assert (sAll contains ('"C:\DF\Bin64\df-cli.exe" build-file "' + sRoot + 'UnitTests\UnitTests.src" --workspace "' + sRoot + 'Shop26.sws"')) "the compile command"
             Send AssertFalse (sAll contains "--cfg") "no .cfg there, so none named"
@@ -587,13 +618,13 @@
             Send Assert (sAll contains "### Fixing the found bugs - only when your instruction asks for it") "how to fix them, when asked"
             Send Assert (Pos("### Fixing the found bugs", sAll) > Pos("## Found bugs", sAll)) "under the found bugs"
             Send AssertFalse (sAll contains "`Test_Limit` - fails") "a known bug is not one to check"
-            Send Assert (Pos("## Failing tests", sAll) < Pos("## The methods, riskiest first", sAll)) "before the stubs"
+            Send Assert (Pos("## Failing tests", sAll) < Pos("## The stubs to fill in, riskiest first", sAll)) "before the stubs"
 
             // the builder's own folder, no test program, no df-cli
             Get AgentLines of oBuilder Analysis 1 (sRoot + "DFUnitTestBuilder\") "" "" "2026-12-07" aNone CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
-            Send Assert (sAll contains "1. `Total`") "the one method asked for"
-            Send AssertFalse (sAll contains "2. `Recalc`") "...and no more"
+            Send Assert (sAll contains "There are no stubs to fill in now") "no stub on disk there: none listed, whatever the number asked for"
+            Send AssertFalse (sAll contains "1. `Total`") "...not the riskiest methods"
             Send Assert (sAll contains "The workspace has no DFUnit test program yet") "says to set one up first"
             Send AssertFalse (sAll contains "## Compile and run") "nothing to compile"
 
