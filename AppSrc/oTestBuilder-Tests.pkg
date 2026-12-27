@@ -578,6 +578,7 @@
             Send AssertFalse (sAll contains "## Into the test program") "the stubs are in the test program's folder already"
             Send AssertFalse (sAll contains "## Failing tests") "no run yet: nothing to check"
             Send Assert (sAll contains "## DataFlex mistakes to avoid") "the mistakes AI tools make again and again"
+            Send Assert (sAll contains "it leaves only that block") "Break inside a Begin block leaves only the block, not the loop"
             Send Assert (sAll contains "There is no `Next`") "a loop ends with Loop"
             Send Assert (sAll contains "never counts on another test file having Used it first") "each test file Uses its own packages"
             Send Assert (sAll contains "Never hand the code under test a file or folder that does not exist") "a missing file can show an error box"

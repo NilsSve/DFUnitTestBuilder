@@ -6821,6 +6821,13 @@ Class cTestBuilder is a cObject
         Move "- A loop ends with `Loop`: `For iItem from 0 to (iCount - 1)` ... `Loop`, `While (...)` ... `Loop`, `Repeat` ... `Until (...)`." to asOut[SizeOfArray(asOut)]
         Move "  There is no `Next`. One block left open gives a screen of errors far below it (`End_Object without Object`," to asOut[SizeOfArray(asOut)]
         Move "  `Classes cannot be nested`, the Published meta-tag): fix the first error, and compile again." to asOut[SizeOfArray(asOut)]
+        // 2026-12-27: AI rounds in DUF wrote If (bCancel = True) Begin / Break / End in seven loops: a cancel ran on
+        Move "- `Break` leaves the block it is in: inside `If (...) Begin` ... `End` it leaves only that block, and the loop" to asOut[SizeOfArray(asOut)]
+        Move "  around it runs on. To leave a loop, write `If (bDone) Break` with no `Begin` - on one line, or with `;` to" to asOut[SizeOfArray(asOut)]
+        Move "  put `Break` on the next line: `If (bDone) ;` then `Break`. No comment after that `;`: a comment there ends the" to asOut[SizeOfArray(asOut)]
+        Move "  statement, and `Break` runs every time. In a `For` loop, moving the end value to the counter (`Move iLast to" to asOut[SizeOfArray(asOut)]
+        Move "  iItem`) inside a `Begin` block ends the loop once the rest of that pass has run; or leave the method with" to asOut[SizeOfArray(asOut)]
+        Move "  `Procedure_Return`/`Function_Return`." to asOut[SizeOfArray(asOut)]
         Move "- A test file Uses every package it needs itself - the class it builds on, the data dictionary, the table -" to asOut[SizeOfArray(asOut)]
         Move "  and never counts on another test file having Used it first: '4. Run tests' moves a filled-in stub file into" to asOut[SizeOfArray(asOut)]
         Move "  the test file of its name, which the test program may Use before that other one (error 4345, MUST BE DEFINED)." to asOut[SizeOfArray(asOut)]
