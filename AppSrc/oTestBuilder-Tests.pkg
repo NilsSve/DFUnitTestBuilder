@@ -2403,9 +2403,12 @@
             String[] asGroups
             Send AssertSAreEqual "" (GroupArguments(oBuilder, asGroups)) "no group: nothing added"
             Move "database" to asGroups[0]
-            Send AssertSAreEqual " --include-group database" (GroupArguments(oBuilder, asGroups))
+            Send AssertSAreEqual ' --include-group "database"' (GroupArguments(oBuilder, asGroups))
             Move "slow" to asGroups[1]
-            Send AssertSAreEqual " --include-group database;slow" (GroupArguments(oBuilder, asGroups)) "';'-separated"
+            Send AssertSAreEqual ' --include-group "database;slow"' (GroupArguments(oBuilder, asGroups)) "';'-separated"
+            Move "sql server" to asGroups[0]
+            Move (ResizeArray(asGroups, 1)) to asGroups
+            Send AssertSAreEqual ' --include-group "sql server"' (GroupArguments(oBuilder, asGroups)) "a name with a space stays one argument"
         End_Procedure
 
         // A group counts only in a file that also sets pbTestGroupOnRequest to True; names lowercase, once, sorted

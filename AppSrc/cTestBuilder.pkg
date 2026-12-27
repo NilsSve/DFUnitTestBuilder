@@ -5872,13 +5872,14 @@ Class cTestBuilder is a cObject
         Function_Return ("-c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt")
     End_Function
 
-    // The argument that runs the tests of the groups asGroups too, groups that run only when asked for: " --include-group
-    // a;b", or "" without groups. Pure.
+    // The argument that runs the tests of the groups asGroups too, groups that run only when asked for:
+    // ' --include-group "a;b"', or "" without groups. In quotes: a name with a space ("sql server", DUF's group) was
+    // two arguments, and the group did not run (2026-12-27). Pure.
     Function GroupArguments String[] asGroups Returns String
         If (SizeOfArray(asGroups) = 0) Begin
             Function_Return ""
         End
-        Function_Return (" --include-group " + StrJoinFromArray(asGroups, ";"))
+        Function_Return (' --include-group "' + StrJoinFromArray(asGroups, ";") + '"')
     End_Function
 
     // The DFUnit test groups that run only when asked for, in the lines asCode, lowercase, each once, sorted: when a
@@ -7321,7 +7322,7 @@ Class cTestBuilder is a cObject
             Move "" to asOut[SizeOfArray(asOut)]
             Get OnRequestTestGroups Analysis sProgram to asGroups
             If (SizeOfArray(asGroups) > 0) Begin
-                Move ("Test groups that run only when asked for: `" + StrJoinFromArray(asGroups, ", ") + "`. A stub in one of them runs only with `--include-group " + StrJoinFromArray(asGroups, ";") + "` added to the line above;") to asOut[SizeOfArray(asOut)]
+                Move ("Test groups that run only when asked for: `" + StrJoinFromArray(asGroups, ", ") + "`. A stub in one of them runs only with `--include-group " + '"' + StrJoinFromArray(asGroups, ";") + '"' + "` added to the line above;") to asOut[SizeOfArray(asOut)]
                 Move "without it, its tests are not run at all - neither passed nor failed." to asOut[SizeOfArray(asOut)]
                 Move "" to asOut[SizeOfArray(asOut)]
             End

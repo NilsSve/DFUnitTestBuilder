@@ -1767,7 +1767,7 @@ Object oTestBuilder is a cRDCView
                             End
                         Loop
                         If (iGroupTests = 0) Begin
-                            Move ("    ! Also run: test group " + asAlso[iGroup] + " - but none of its tests ran. Is the test program compiled with DFUnit 0.1.5 or later?") to asExtra[SizeOfArray(asExtra)]
+                            Move ("    ! Also run: test group " + asAlso[iGroup] + " - but none of its tests ran. Check the group's name in the 'Also run' box (as its fixture's psTestGroup says it), and that the test program is compiled with DFUnit 0.1.5 or later.") to asExtra[SizeOfArray(asExtra)]
                         End
                         Else Begin
                             Move ("    + Also run: test group " + asAlso[iGroup] + " - " + String(iGroupTests) + If((iGroupTests = 1), " test", " tests") + ;
