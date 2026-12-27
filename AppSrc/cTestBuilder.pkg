@@ -6011,9 +6011,71 @@ Class cTestBuilder is a cObject
         Function_Return asObjects
     End_Function
 
-    // The fixtures of the test group sGroup that runs only when asked for, lowercase: the objects declared in the
-    // .pkg files of TestFixtureFolders of a class whose file puts it in that group (OnRequestGroupsIn) - DFRefactor's
-    // cDatabaseTestFixture. (A fixture nested inside one of them is in the group too, but is not found here.)
+    // The fixtures in the lines asCode that are in the test group sGroup (lowercase): the objects of one of the classes
+    // asClasses - classes that set the group (DFRefactor's cDatabaseTestFixture) - and the objects that set psTestGroup
+    // to it themselves (DUF's oSqlServer_Tests, 2026-12-27). For each, lowercase, its name and the psTestFixtureName it
+    // sets: the results file names a fixture by that name when it has one ("DUF / SQL Server"). Pure.
+    Function FixtureObjectsIn String[] asCode String[] asClasses String sGroup Returns String[]
+        String[] asFixtures asNames asTitles
+        Boolean[] abInGroup
+        String sLine sClass sValue
+        Integer iItem iIsA iTop iStop
+        Move (Lowercase(sGroup)) to sGroup
+        For iItem from 0 to (SizeOfArray(asCode))
+            If (iItem < SizeOfArray(asCode)) Begin
+                Get PlainCodeLine asCode[iItem] to sLine
+            End
+            Else Begin
+                Move "end_object" to sLine
+            End
+            Move (SizeOfArray(asNames) - 1) to iTop
+            Move (Pos(" is a ", sLine)) to iIsA
+            If (Left(sLine, 7) = "object " and iIsA > 8) Begin
+                Move (Trim(Mid(sLine, (Length(sLine) - iIsA - 5), (iIsA + 6)))) to sClass
+                If (Pos(" ", sClass) > 0) Begin
+                    Move (Left(sClass, (Pos(" ", sClass) - 1))) to sClass
+                End
+                Move (Trim(Mid(sLine, (iIsA - 8), 8))) to asNames[iTop + 1]
+                Move "" to asTitles[iTop + 1]
+                Move (SearchArray(sClass, asClasses) <> -1) to abInGroup[iTop + 1]
+            End
+            Else If (iTop >= 0 and Left(sLine, 19) = "set pstestgroup to ") Begin
+                Move (Trim(Replaces("'", Replaces('"', Mid(sLine, (Length(sLine) - 19), 20), ""), ""))) to sValue
+                If (sValue = sGroup) Begin
+                    Move True to abInGroup[iTop]
+                End
+            End
+            Else If (iTop >= 0 and Left(sLine, 25) = "set pstestfixturename to ") Begin
+                Move (Trim(Replaces("'", Replaces('"', Mid(sLine, (Length(sLine) - 25), 26), ""), ""))) to asTitles[iTop]
+            End
+            Else If (iTop >= 0 and Left(sLine, 10) = "end_object") Begin
+                // An End_Object ends the innermost object; the end of the lines (iItem = SizeOfArray(asCode)) ends all
+                // that are still open
+                Move iTop to iStop
+                If (iItem = SizeOfArray(asCode)) Begin
+                    Move 0 to iStop
+                End
+                While (iTop >= iStop)
+                    If (abInGroup[iTop]) Begin
+                        Move asNames[iTop] to asFixtures[SizeOfArray(asFixtures)]
+                        If (asTitles[iTop] <> "") Begin
+                            Move asTitles[iTop] to asFixtures[SizeOfArray(asFixtures)]
+                        End
+                    End
+                    Move (ResizeArray(asNames, iTop)) to asNames
+                    Move (ResizeArray(asTitles, iTop)) to asTitles
+                    Move (ResizeArray(abInGroup, iTop)) to abInGroup
+                    Move (iTop - 1) to iTop
+                Loop
+            End
+        Loop
+        Function_Return asFixtures
+    End_Function
+
+    // The fixtures of the test group sGroup that runs only when asked for, lowercase, in the .pkg files of
+    // TestFixtureFolders: FixtureObjectsIn, with the classes declared in a file that puts them in that group
+    // (OnRequestGroupsIn) - DFRefactor's cDatabaseTestFixture. (A fixture nested inside one of them is in the group too,
+    // but is not found here.)
     Function GroupFixtureNames tBuilderResult Analysis String sProgram String sGroup Returns String[]
         tRFSearchResult[] aFiles
         String[] asFolders asPaths asCode asClasses asFound asFixtures
@@ -6034,11 +6096,8 @@ Class cTestBuilder is a cObject
                 Loop
             End
         Loop
-        If (SizeOfArray(asClasses) = 0) Begin
-            Function_Return asFixtures
-        End
         For iFile from 0 to (SizeOfArray(asPaths) - 1)
-            Get ObjectsOfClassesIn (rfReadEncodedFileAsStringArray(asPaths[iFile])) asClasses to asFound
+            Get FixtureObjectsIn (rfReadEncodedFileAsStringArray(asPaths[iFile])) asClasses sGroup to asFound
             For iItem from 0 to (SizeOfArray(asFound) - 1)
                 Move asFound[iItem] to asFixtures[SizeOfArray(asFixtures)]
             Loop

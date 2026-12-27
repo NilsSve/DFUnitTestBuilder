@@ -2481,6 +2481,32 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // A group's fixtures in a file: of a class that sets the group, or setting it themselves (DUF's oSqlServer_Tests),
+        // each with the psTestFixtureName the results file shows; a nested object and another group's fixture are not
+        {Published = True}
+        Procedure TestBuilder_FixtureObjectsIn
+            String[] asCode asClasses asFixtures
+            Move "Object oSqlServer_Tests is a cTestFixture" to asCode[0]
+            Move '    Set psTestFixtureName to "SQL Server"   // as the results show it' to asCode[1]
+            Move "    Object oErrors is a cObject" to asCode[2]
+            Move '        Set psTestFixtureName to "Errors"' to asCode[3]
+            Move "    End_Object" to asCode[4]
+            Move "    Set psTestGroup to 'SQL Server'" to asCode[5]
+            Move "End_Object" to asCode[6]
+            Move "Object oOther_Tests is a cTestFixture" to asCode[7]
+            Move '    Set psTestGroup to "slow"' to asCode[8]
+            Move "End_Object" to asCode[9]
+            Move "Object oOrder_DatabaseTests is a cDatabaseFixture" to asCode[10]
+            Move "    Procedure Test_Order" to asCode[11]
+            Get FixtureObjectsIn of oBuilder asCode asClasses "sql server" to asFixtures
+            Send AssertSAreEqual "osqlserver_tests|sql server" (StrJoinFromArray(asFixtures, "|")) "its name and its fixture name; not the nested object's name"
+            Move "cdatabasefixture" to asClasses[0]
+            Get FixtureObjectsIn of oBuilder asCode asClasses "database" to asFixtures
+            Send AssertSAreEqual "oorder_databasetests" (StrJoinFromArray(asFixtures, "|")) "of the group's class, open at the end of the lines"
+            Get FixtureObjectsIn of oBuilder asCode asClasses "slow" to asFixtures
+            Send AssertSAreEqual "oother_tests|oorder_databasetests" (StrJoinFromArray(asFixtures, "|")) "both ways at once"
+        End_Procedure
+
         // Classes and objects declared, any spacing and case, a comment after them; the fixture a path ends with
         {Published = True}
         Procedure TestBuilder_ClassesAndObjectsDeclared
