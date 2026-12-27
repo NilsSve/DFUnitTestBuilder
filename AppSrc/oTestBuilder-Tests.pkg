@@ -583,6 +583,7 @@
             Send Assert (sAll contains "Never hand the code under test a file or folder that does not exist") "a missing file can show an error box"
             Send Assert (sAll contains "byte order mark") "a file's BOM is kept, not made plain ASCII"
             Send AssertFalse (sAll contains "Keep the files' CRLF line ends and plain ASCII") "the old rule 7"
+            Send AssertFalse (sAll contains "## Tests that need the database") "no database login in the test program: no such section"
 
             // a workspace that keeps its tests in DFUnitTests: the kept tests' instructions, whoever writes AGENTS.md
             Move (sRoot + "DFUnitTests\Stubs\") to Analysis.WS.asSourceFolders[SizeOfArray(Analysis.WS.asSourceFolders)]
@@ -3920,6 +3921,99 @@
             Set pasCompileErrors of oBuilder to asNone
             Set psCompileMoved of oBuilder to ""
             Set psCompileTried of oBuilder to ""
+        End_Procedure
+
+        // The tests' database login (2026-12-27): added to the test program in its application object, once
+        {Published = True}
+        Procedure TestBuilder_LinesWithDatabaseLogin
+            String[] asLines asOut
+            String sAll
+
+            Move "Use DFAllEnt.pkg" to asLines[0]
+            Move "Use DFUnit.pkg" to asLines[1]
+            Move "" to asLines[2]
+            Move "Object oApplication is a cApplication" to asLines[3]
+            Move '    Set psProduct to "Shop Unit Tests"' to asLines[4]
+            Move "End_Object" to asLines[5]
+            Move "Object oTestApplication is a cDFUnitTestApplication" to asLines[6]
+            Move "End_Object" to asLines[7]
+            Get LinesWithDatabaseLogin of oBuilder asLines True to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send AssertSAreEqual "Use cConnection.pkg" asOut[2] "cConnection under DFUnit"
+            Send Assert (Pos("Object oConnection is a cConnection", sAll) > Pos("Object oApplication is a cApplication", sAll)) "in the application object"
+            Send Assert (Pos("Object oConnection is a cConnection", sAll) < Pos("Set psProduct", sAll)) "...first in it"
+            Send Assert (sAll contains "        Use LoginEncryption.pkg") "passwords encrypted with the workspace's key"
+            Send Assert (sAll contains "        Use DatabaseLoginDialog.dg") "DataFlex's login dialog"
+            Send Assert (sAll contains "        #Include DFUnitTestDatabase.inc") "the login"
+            Send AssertFalse (sAll contains "Object oConnection is a cConnection" and Pos("cDFUnitTestApplication", sAll) < Pos("Object oConnection", sAll)) "not in DFUnit's application object"
+
+            Get LinesWithDatabaseLogin of oBuilder asLines False to asOut
+            Move (StrJoinFromArray(asOut, Character(10))) to sAll
+            Send Assert (sAll contains "Set pbEncryptPassword to False") "no key: no encryption"
+            Send AssertFalse (sAll contains "LoginEncryption.pkg") "...and no LoginEncryption.pkg, which would not compile"
+
+            Get LinesWithDatabaseLogin of oBuilder asOut True to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "it has the login: nothing to add"
+            Send Assert (StrJoinFromArray(AgentDatabaseLines(oBuilder), Character(10)) contains "Send Skip (DatabaseProblem(ghoConnection))") "AGENTS.md: how a test that needs the database skips itself"
+
+            Move "Object oApplication is a cApplication" to asLines[0]
+            Move "    Object oConnection is a cConnection" to asLines[1]
+            Move "    End_Object" to asLines[2]
+            Move "End_Object" to asLines[3]
+            Get LinesWithDatabaseLogin of oBuilder asLines True to asOut
+            Send AssertIAreEqual 0 (SizeOfArray(asOut)) "a cConnection object of its own: not changed"
+        End_Procedure
+
+        // The connections file: what it points at, the warning for the application's own database, a password in it,
+        // and the argument the test program gets
+        {Published = True}
+        Procedure TestBuilder_ConnectionsFile
+            tBuilderWorkspace WS
+            String[] asLines asTargets
+            String sRoot sWarning
+            Boolean bOk
+
+            Move "[Connection1]" to asLines[0]
+            Move "id=SHOP" to asLines[1]
+            Move "driver=MSSQLDRV" to asLines[2]
+            Move "connection=SERVER=.\SQL_DEV;DATABASE=Shop;TrustServerCertificate=yes" to asLines[3]
+            Move "trusted_connection=yes" to asLines[4]
+            Get ConnectionTargets of oBuilder asLines to asTargets
+            Send AssertIAreEqual 1 (SizeOfArray(asTargets)) "one connection"
+            Send AssertSAreEqual ".\sql_dev|shop" asTargets[0] "its server and database, lowercase"
+
+            Move (_Root(Self) + "Connections\") to sRoot
+            Move (rfDirectoryCreateEx((sRoot + "Data"), False)) to bOk
+            Move (sRoot + "Data\Filelist.cfg") to WS.sFilelist
+            Send _WriteFile (sRoot + "Data\DFConnId.ini") asLines
+            Send AssertSAreEqual (sRoot + "Data\DFConnId.ini") (AppConnectionsFile(oBuilder, WS)) "beside Filelist.cfg"
+            Get SameDatabaseWarning of oBuilder WS (sRoot + "Data\DFConnId.ini") to sWarning
+            Send Assert (sWarning contains "This is the application's own connections file") "the application's own file"
+            Move "connection=SERVER=.\sql_dev; DATABASE=SHOP" to asLines[3]
+            Send _WriteFile (sRoot + "Tests.ini") asLines
+            Get SameDatabaseWarning of oBuilder WS (sRoot + "Tests.ini") to sWarning
+            Send Assert (sWarning contains "points at the same server and database") "a copy that still points at it, any case and spacing"
+            Move "connection=SERVER=.\SQL_DEV;DATABASE=ShopTests" to asLines[3]
+            Send _WriteFile (sRoot + "Tests.ini") asLines
+            Send AssertSAreEqual "" (SameDatabaseWarning(oBuilder, WS, (sRoot + "Tests.ini"))) "a test database: no warning"
+            Move "connection=SERVER=.\SQL_DEV;DATABASE=Master" to asLines[3]
+            Send _WriteFile (sRoot + "Tests.ini") asLines
+            Send Assert (SameDatabaseWarning(oBuilder, WS, (sRoot + "Tests.ini")) contains "one of SQL Server's own databases") "master: refused, any case"
+            Move "connection=SERVER=.\SQL_DEV;DATABASE=ShopTests" to asLines[3]
+            Send _WriteFile (sRoot + "Tests.ini") asLines
+
+            Send AssertFalse (ConnectionsFileHasPassword(oBuilder, (sRoot + "Tests.ini"))) "a Windows login: no password"
+            Move "UID=tester" to asLines[4]
+            Move "PWD=secret" to asLines[5]
+            Send _WriteFile (sRoot + "Tests.ini") asLines
+            Send Assert (ConnectionsFileHasPassword(oBuilder, (sRoot + "Tests.ini"))) "a password"
+
+            Set psConnectionsFile of oBuilder to ""
+            Send AssertSAreEqual "" (ConnectionArgument(oBuilder)) "none chosen: no argument, the test program logs in nowhere"
+            Set psConnectionsFile of oBuilder to "C:\My Tests\DFConnId.ini"
+            Send AssertSAreEqual ' "dfconnid=C:\My Tests\DFConnId.ini"' (ConnectionArgument(oBuilder)) "quoted: a path with a space"
+            Set psConnectionsFile of oBuilder to ""
+            Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
     End_Object

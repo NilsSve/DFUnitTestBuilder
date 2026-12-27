@@ -272,6 +272,7 @@ Object oTestBuilder is a cRDCView
         Set psCompileTried of oBuilder to ""
         Set pasUseTriedFailed of oBuilder to asNone
         Set pasAlsoRunGroups of oBuilder to asNone
+        Set psConnectionsFile of oBuilder to ""
         Set pbFillingTop to True
         Send Combo_Delete_Data of (oTop_cf(oViewHost(Self)))
         Send Combo_Fill_List of (oTop_cf(oViewHost(Self)))
@@ -356,6 +357,7 @@ Object oTestBuilder is a cRDCView
             Send ShowValue of (oOutput_fm(oViewHost(Self))) (StubFolder(oBuilder, WS.sHome))
         End
         Send RefreshKeepTests
+        Send RefreshConnections
         Send RefreshAlsoRun
         // The choices under button 2 say how many new stubs each writes: the methods that get none, first
         Send RefreshNoStubNames
@@ -739,6 +741,188 @@ Object oTestBuilder is a cRDCView
         Send ShowValue of (oAlsoRun_cf(oViewHost(Self))) sChoice
         Set pbFillingAlsoRun to False
         Set pasAlsoRunGroups of oBuilder to (AlsoRunGroups(Self, sChoice))
+    End_Procedure
+
+    // ---- Database: the connections file the tests log in with (2026-12-27) -----------------------------------------
+
+    // Database shows the connections file chosen for the analysed workspace's tests, and the builder passes it to the
+    // test program (psConnectionsFile: dfconnid=<file>).
+    Procedure RefreshConnections
+        String sFile
+        Get WorkspaceText CS_BuilderConnectionsSetting "" to sFile
+        Set psConnectionsFile of oBuilder to sFile
+        Send ShowValue of (oDatabase_fm(oViewHost(Self))) sFile
+        Send UpdateOptions
+    End_Procedure
+
+    // The row shows once the workspace is analysed and logs in to a database - a DFConnId.ini beside its
+    // Filelist.cfg - or a connections file was chosen for its tests.
+    Function DatabaseRowShown Returns Boolean
+        tBuilderResult Analysis
+        Get pResult to Analysis
+        If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
+            Function_Return False
+        End
+        Function_Return (psConnectionsFile(oBuilder) <> "" or vFilePathExists(AppConnectionsFile(oBuilder, Analysis.WS)))
+    End_Function
+
+    // sFile made the tests' connections file, saved for the workspace - after a warning, when it points at the
+    // application's own database (SameDatabaseWarning), that the user can say No to. True when it was taken.
+    Function UseConnectionsFile String sFile Returns Boolean
+        tBuilderResult Analysis
+        String sWarning sCRLF
+        Integer iAnswer
+        Get pResult to Analysis
+        Move (Character(13) + Character(10)) to sCRLF
+        Get SameDatabaseWarning of oBuilder Analysis.WS sFile to sWarning
+        If (sWarning <> "") Begin
+            Get FTYesNoBox (sWarning + sCRLF + sCRLF + "Use this connections file for the tests anyway?") "Database" MB_DEFBUTTON2 to iAnswer
+            If (iAnswer <> MBR_Yes) Begin
+                Function_Return False
+            End
+        End
+        Send SaveWorkspaceText CS_BuilderConnectionsSetting sFile
+        Send RefreshConnections
+        Function_Return True
+    End_Function
+
+    // What to know about the tests' connections file sFile once it is chosen: that it keeps a password, so it must not
+    // be committed. "" when there is nothing to say.
+    Function ConnectionsFileNote String sFile Returns String
+        If (ConnectionsFileHasPassword(oBuilder, sFile)) Begin
+            Function_Return ("The connections file " + sFile + " keeps a password. Do not commit it: when the workspace is in a git repository, add the file's name to its .gitignore. A Windows login (trusted_connection=yes) needs no password in the file.")
+        End
+        Function_Return ""
+    End_Function
+
+    // Choose...: a connections file for the tests
+    Procedure ChooseConnectionsFile
+        tBuilderResult Analysis
+        String sFile sFolder sNote
+        Boolean bTaken
+        Get pResult to Analysis
+        Get psConnectionsFile of oBuilder to sFile
+        Move (If((sFile <> ""), Left(sFile, RightPos("\", sFile)), StubFolder(oBuilder, Analysis.WS.sHome))) to sFolder
+        Move (vSelect_File("Connections files (*.ini)|*.ini", "Choose the connections file for the tests", sFolder)) to sFile
+        If (sFile = "") Begin
+            Procedure_Return
+        End
+        Get UseConnectionsFile sFile to bTaken
+        If (bTaken) Begin
+            Get ConnectionsFileNote sFile to sNote
+            If (sNote <> "") Begin
+                Send FTInfoBox sNote "Database"
+            End
+        End
+    End_Procedure
+
+    // Make a test copy...: the application's own connections file copied into the builder's folder and chosen for the
+    // tests; the user changes the database name in it to a test database - it opens in the editor for .ini files.
+    Procedure MakeTestConnectionsFile
+        tBuilderResult Analysis
+        String sApp sCopy sCRLF sNote
+        Integer iAnswer iFailed
+        Boolean bVoid bTaken
+        Get pResult to Analysis
+        Move (Character(13) + Character(10)) to sCRLF
+        Get AppConnectionsFile of oBuilder Analysis.WS to sApp
+        If (sApp = "" or vFilePathExists(sApp) = 0) Begin
+            Send FTInfoBox ("The workspace has no connections file of its own to copy: there is no " + CS_BuilderConnectionsIni + " beside its Filelist.cfg. Click 'Choose...' to pick one.") "Make a test copy"
+            Procedure_Return
+        End
+        Move (StubFolder(oBuilder, Analysis.WS.sHome) + CS_BuilderConnectionsIni) to sCopy
+        If (vFilePathExists(sCopy)) Begin
+            Get FTYesNoBox (sCopy + " is there already. Replace it with a new copy of " + sApp + "?" + sCRLF + sCRLF + "No: it is chosen for the tests as it is.") "Make a test copy" MB_DEFBUTTON2 to iAnswer
+            If (iAnswer = MBR_Yes) Begin
+                Move (rfDeleteFile(sCopy)) to bVoid
+            End
+        End
+        If (vFilePathExists(sCopy) = 0) Begin
+            Move (rfDirectoryCreateEx(StubFolder(oBuilder, Analysis.WS.sHome), False)) to bVoid
+            Move (vCopyFile(sApp, sCopy)) to iFailed
+            If (vFilePathExists(sCopy) = 0) Begin
+                Send FTInfoBox (sApp + " could not be copied to " + sCopy + ".") "Make a test copy"
+                Procedure_Return
+            End
+            // the copy points at the application's database until the user changes it: chosen without the warning
+            Send SaveWorkspaceText CS_BuilderConnectionsSetting sCopy
+            Send RefreshConnections
+            Get ConnectionsFileNote sCopy to sNote
+            Send FTInfoBox ("The application's connections file was copied to " + sCopy + ", and the tests log in with the copy." + sCRLF + sCRLF + ;
+                "It still points at the application's own database. Change the database name in it (DATABASE= on each connection= line) to a test database before the tests run: the tests save, change and delete records. The copy opens now, to change." + ;
+                If((sNote <> ""), (sCRLF + sCRLF + sNote), "")) "Make a test copy"
+            Send vShellExecute "open" sCopy "" ""
+            Procedure_Return
+        End
+        Get UseConnectionsFile sCopy to bTaken
+    End_Procedure
+
+    // Test connection: the test program logs in with the chosen connections file and says how it went
+    // (CheckDatabaseLogin) - the login added to it first when it has none (AddDatabaseLogin), and compiled.
+    Procedure TestDatabaseLogin
+        tBuilderResult Analysis
+        String[] asLog asLines
+        String sProgram sFile sCRLF sText sWarning sNote
+        Integer iAnswer iItem
+        Boolean bOk
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Get pResult to Analysis
+        Get psConnectionsFile of oBuilder to sFile
+        If (sFile = "") Begin
+            Send FTInfoBox "Choose the connections file for the tests first: click 'Choose...' or 'Make a test copy...'." "Test connection"
+            Procedure_Return
+        End
+        Get ExistingTestProgram of oBuilder Analysis to sProgram
+        If (sProgram = "") Begin
+            Send FTInfoBox "The workspace has no test program yet: set one up with '2. Set up test program...' first." "Test connection"
+            Procedure_Return
+        End
+        If (HasDatabaseLogin(oBuilder, sProgram) = False) Begin
+            Get FTYesNoBox ("The test program, " + sProgram + ", has no database login yet. Add it?" + sCRLF + sCRLF + ;
+                "Yes: " + CS_BuilderDatabaseInc + " is written beside it, and a cConnection object with DataFlex's login dialog is added to its application object. The test program then logs in only with the connections file chosen here, and a test that needs the database can skip itself when the login fails.") "Test connection" MB_DEFBUTTON1 to iAnswer
+            If (iAnswer <> MBR_Yes) Begin
+                Procedure_Return
+            End
+            Get AddDatabaseLogin of oBuilder Analysis sProgram (&asLog) to bOk
+            If (bOk = False) Begin
+                Send FTInfoBox (StrJoinFromArray(asLog, sCRLF)) "Test connection"
+                Procedure_Return
+            End
+        End
+        Set phoRunPanel of oBuilder to oBuilderRunPanel
+        Send ShowRunStep of oBuilderRunPanel "Test connection" ("Compiling the test program, " + TestProgramExe(oBuilder, sProgram) + " (df-cli)...") ""
+        Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
+        If (bOk) Begin
+            Send ShowRunStep of oBuilderRunPanel "Test connection" ("Logging in with " + sFile + "...") ""
+            Get CheckDatabaseLogin of oBuilder Analysis sProgram sFile (&asLog) to asLines
+        End
+        Set phoRunPanel of oBuilder to 0
+        Send Stop_StatusPanel of oBuilderRunPanel
+        If (SizeOfArray(asLines) = 0) Begin
+            Send FTInfoBox ("The connection could not be tested." + sCRLF + sCRLF + StrJoinFromArray(asLog, sCRLF)) "Test connection"
+            Procedure_Return
+        End
+        If (Trim(asLines[0]) = "OK") Begin
+            Move ("The test program logged in with " + sFile + ":") to sText
+        End
+        Else Begin
+            Move ("The test program could not log in with " + sFile + ":") to sText
+        End
+        For iItem from 1 to (SizeOfArray(asLines) - 1)
+            If (Trim(asLines[iItem]) <> "") Begin
+                Move (sText + sCRLF + sCRLF + asLines[iItem]) to sText
+            End
+        Loop
+        Get SameDatabaseWarning of oBuilder Analysis.WS sFile to sWarning
+        If (sWarning <> "") Begin
+            Move (sText + sCRLF + sCRLF + "Warning: " + sWarning) to sText
+        End
+        Get ConnectionsFileNote sFile to sNote
+        If (sNote <> "") Begin
+            Move (sText + sCRLF + sCRLF + sNote) to sText
+        End
+        Send FTInfoBox sText "Test connection"
     End_Procedure
 
     // New stubs go shows the analysed workspace's saved answer.
@@ -2013,6 +2197,10 @@ Object oTestBuilder is a cRDCView
         Send ShowRender of (oKeepTests_cf(oViewHost(Self))) (bAnalyzed and pbHasTestProgram(Self))
         Send ShowRender of (oOutput_fm(oViewHost(Self))) bAnalyzed
         Send UpdateRender of (oOpen_btn(oViewHost(Self))) bAnalyzed
+        Send ShowRender of (oDatabase_fm(oViewHost(Self))) (DatabaseRowShown(Self))
+        Send UpdateRender of (oChooseDb_btn(oViewHost(Self))) (DatabaseRowShown(Self))
+        Send UpdateRender of (oCopyDb_btn(oViewHost(Self))) (DatabaseRowShown(Self))
+        Send UpdateRender of (oTestDb_btn(oViewHost(Self))) (DatabaseRowShown(Self))
     End_Procedure
 
     // Step 2's label, and the Next line, from what is known now.
@@ -2354,7 +2542,7 @@ Object oTestBuilder is a cRDCView
         // The report takes the extra height - minmax(0,1fr), not 1fr, for the same reason: a long report made its row
         // as tall as all its lines, and pushed the rows under it out of the window (2026-12-19). Air above Output Info:,
         // under the report and between the two last rows.
-        Set psRowHeights to "4/8px 6/minmax(0,1fr) 7/8px 9/4px"
+        Set psRowHeights to "4/8px 6/minmax(0,1fr) 7/8px 9/4px 11/4px"
 
         Object oInstructions_lbl is a cFTWebLabel
             Set piColumnIndex to 0
@@ -2744,6 +2932,55 @@ Object oTestBuilder is a cRDCView
                     Send RefreshNewStubs of oTestBuilder
                     Send UpdateSteps of oTestBuilder
                 End
+            End_Procedure
+        End_Object
+
+        // Database: the connections file the tests log in with (dfconnid=<file>) - chosen, never the application's own
+        // by default - and a test of the login (2026-12-27)
+        Object oDatabase_fm is a cBuilderWebForm
+            Set piColumnIndex to 0
+            Set piColumnSpan to 54
+            Set piRowIndex to 12
+            Set piLabelOffset to 104
+            Set psLabel to "Database:"
+            Set pbReadOnly to True
+            Set psToolTip to "The connections file (DFConnId.ini) the test program logs in with when it runs the tests: a copy of the application's, pointing at a test database. With none chosen, the test program logs in nowhere, and the tests that need the database are skipped. The choice is saved for each workspace."
+        End_Object
+
+        Object oChooseDb_btn is a cFTWebButton
+            Set piColumnIndex to 54
+            Set piColumnSpan to 11
+            Set piRowIndex to 12
+            Set psCaption to "Choose..."
+            Set psCSSClass to "ftbtn ftg-folderopen"
+            Set psToolTip to "Choose the connections file (DFConnId.ini) the tests log in with"
+
+            Procedure OnButtonClick
+                Send ChooseConnectionsFile of oTestBuilder
+            End_Procedure
+        End_Object
+
+        Object oCopyDb_btn is a cFTWebButton
+            Set piColumnIndex to 65
+            Set piColumnSpan to 19
+            Set piRowIndex to 12
+            Set psCaption to "Make a test copy..."
+            Set psToolTip to "Copy the application's own DFConnId.ini into the builder's folder and choose it for the tests - then change the database name in the copy to a test database"
+
+            Procedure OnButtonClick
+                Send MakeTestConnectionsFile of oTestBuilder
+            End_Procedure
+        End_Object
+
+        Object oTestDb_btn is a cFTWebButton
+            Set piColumnIndex to 84
+            Set piColumnSpan to 16
+            Set piRowIndex to 12
+            Set psCaption to "Test connection"
+            Set psToolTip to "Compile the test program and let it log in with the chosen connections file - no test runs. A test program without a database login gets one first, when you say so."
+
+            Procedure OnButtonClick
+                Send TestDatabaseLogin of oTestBuilder
             End_Procedure
         End_Object
     End_Object
