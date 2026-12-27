@@ -8699,7 +8699,7 @@ Class cTestBuilder is a cObject
             Move (sProgram + " could not be written, so the database login was not added.") to asLog[SizeOfArray(asLog)]
             Function_Return False
         End
-        Move ("  " + Pad(TestProgramBase(Self, sProgram) + ".src", 40) + "logs in with the connections file chosen under 'Database'") to asLog[SizeOfArray(asLog)]
+        Move ("  " + Pad(TestProgramBase(Self, sProgram) + ".src", 40) + "logs in with the connections file chosen under 'Connections file'") to asLog[SizeOfArray(asLog)]
         Function_Return True
     End_Function
 
@@ -8763,7 +8763,7 @@ Class cTestBuilder is a cObject
             Function_Return ""
         End
         If (Lowercase(sFile) = Lowercase(sApp)) Begin
-            Function_Return ("This is the application's own connections file, " + sApp + ": the tests would save, change and delete records in the application's database. Make a copy of it for the tests ('Make a test copy...') and change the database name in the copy to a test database.")
+            Function_Return ("This is the application's own connections file, " + sApp + ": the tests would save, change and delete records in the application's database. Make a copy of it for the tests ('Copy DFConnId.ini...') and change the database name in the copy to a test database.")
         End
         If (vFilePathExists(sApp) = 0 or vFilePathExists(sFile) = 0) Begin
             Function_Return ""
@@ -8961,7 +8961,7 @@ Class cTestBuilder is a cObject
         End
         Move ("  " + Pad(CS_BuilderTestManifest, 40) + "its manifest, built into it") to asLog[SizeOfArray(asLog)]
         // a workspace that logs in to a database (a DFConnId.ini beside its Filelist.cfg): the tests' database login, used
-        // once a connections file for the tests is chosen under 'Database'
+        // once a connections file for the tests is chosen under 'Connections file'
         If (vFilePathExists(AppConnectionsFile(Self, Analysis.WS))) Begin
             Get AddDatabaseLogin Analysis (sFolder + CS_BuilderTestProgram) (&asLog) to bOk
         End

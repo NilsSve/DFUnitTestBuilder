@@ -755,15 +755,29 @@ Object oTestBuilder is a cRDCView
         Send UpdateOptions
     End_Procedure
 
-    // The row shows once the workspace is analysed and logs in to a database - a DFConnId.ini beside its
-    // Filelist.cfg - or a connections file was chosen for its tests.
+    // The row shows once the workspace is analysed and uses a database: a connections file was chosen for its tests,
+    // it has a DFConnId.ini beside its Filelist.cfg, its test program has the database login (DUF: it keeps its
+    // connections elsewhere), or the folder of its Filelist.cfg has .int files (tables of a database driver).
     Function DatabaseRowShown Returns Boolean
         tBuilderResult Analysis
+        String sProgram sFolder
         Get pResult to Analysis
         If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
             Function_Return False
         End
-        Function_Return (psConnectionsFile(oBuilder) <> "" or vFilePathExists(AppConnectionsFile(oBuilder, Analysis.WS)))
+        If (psConnectionsFile(oBuilder) <> "" or vFilePathExists(AppConnectionsFile(oBuilder, Analysis.WS))) Begin
+            Function_Return True
+        End
+        Get ExistingTestProgram of oBuilder Analysis to sProgram
+        If (sProgram <> "" and HasDatabaseLogin(oBuilder, sProgram)) Begin
+            Function_Return True
+        End
+        Get AppConnectionsFile of oBuilder Analysis.WS to sFolder
+        If (sFolder = "") Begin
+            Function_Return False
+        End
+        Move (Left(sFolder, RightPos("\", sFolder))) to sFolder
+        Function_Return (vFilePathExists(sFolder + "*.int") <> 0)
     End_Function
 
     // sFile made the tests' connections file, saved for the workspace - after a warning, when it points at the
@@ -776,7 +790,7 @@ Object oTestBuilder is a cRDCView
         Move (Character(13) + Character(10)) to sCRLF
         Get SameDatabaseWarning of oBuilder Analysis.WS sFile to sWarning
         If (sWarning <> "") Begin
-            Get FTYesNoBox (sWarning + sCRLF + sCRLF + "Use this connections file for the tests anyway?") "Database" MB_DEFBUTTON2 to iAnswer
+            Get FTYesNoBox (sWarning + sCRLF + sCRLF + "Use this connections file for the tests anyway?") "Connections file" MB_DEFBUTTON2 to iAnswer
             If (iAnswer <> MBR_Yes) Begin
                 Function_Return False
             End
@@ -811,12 +825,12 @@ Object oTestBuilder is a cRDCView
         If (bTaken) Begin
             Get ConnectionsFileNote sFile to sNote
             If (sNote <> "") Begin
-                Send FTInfoBox sNote "Database"
+                Send FTInfoBox sNote "Connections file"
             End
         End
     End_Procedure
 
-    // Make a test copy...: the application's own connections file copied into the builder's folder and chosen for the
+    // Copy DFConnId.ini...: the application's own connections file copied into the builder's folder and chosen for the
     // tests; the user changes the database name in it to a test database - it opens in the editor for .ini files.
     Procedure MakeTestConnectionsFile
         tBuilderResult Analysis
@@ -827,12 +841,12 @@ Object oTestBuilder is a cRDCView
         Move (Character(13) + Character(10)) to sCRLF
         Get AppConnectionsFile of oBuilder Analysis.WS to sApp
         If (sApp = "" or vFilePathExists(sApp) = 0) Begin
-            Send FTInfoBox ("The workspace has no connections file of its own to copy: there is no " + CS_BuilderConnectionsIni + " beside its Filelist.cfg. Click 'Choose...' to pick one.") "Make a test copy"
+            Send FTInfoBox ("The workspace has no connections file of its own to copy: there is no " + CS_BuilderConnectionsIni + " beside its Filelist.cfg. Click 'Choose...' to pick one.") "Copy DFConnId.ini"
             Procedure_Return
         End
         Move (StubFolder(oBuilder, Analysis.WS.sHome) + CS_BuilderConnectionsIni) to sCopy
         If (vFilePathExists(sCopy)) Begin
-            Get FTYesNoBox (sCopy + " is there already. Replace it with a new copy of " + sApp + "?" + sCRLF + sCRLF + "No: it is chosen for the tests as it is.") "Make a test copy" MB_DEFBUTTON2 to iAnswer
+            Get FTYesNoBox (sCopy + " is there already. Replace it with a new copy of " + sApp + "?" + sCRLF + sCRLF + "No: it is chosen for the tests as it is.") "Copy DFConnId.ini" MB_DEFBUTTON2 to iAnswer
             If (iAnswer = MBR_Yes) Begin
                 Move (rfDeleteFile(sCopy)) to bVoid
             End
@@ -841,7 +855,7 @@ Object oTestBuilder is a cRDCView
             Move (rfDirectoryCreateEx(StubFolder(oBuilder, Analysis.WS.sHome), False)) to bVoid
             Move (vCopyFile(sApp, sCopy)) to iFailed
             If (vFilePathExists(sCopy) = 0) Begin
-                Send FTInfoBox (sApp + " could not be copied to " + sCopy + ".") "Make a test copy"
+                Send FTInfoBox (sApp + " could not be copied to " + sCopy + ".") "Copy DFConnId.ini"
                 Procedure_Return
             End
             // the copy points at the application's database until the user changes it: chosen without the warning
@@ -850,7 +864,7 @@ Object oTestBuilder is a cRDCView
             Get ConnectionsFileNote sCopy to sNote
             Send FTInfoBox ("The application's connections file was copied to " + sCopy + ", and the tests log in with the copy." + sCRLF + sCRLF + ;
                 "It still points at the application's own database. Change the database name in it (DATABASE= on each connection= line) to a test database before the tests run: the tests save, change and delete records. The copy opens now, to change." + ;
-                If((sNote <> ""), (sCRLF + sCRLF + sNote), "")) "Make a test copy"
+                If((sNote <> ""), (sCRLF + sCRLF + sNote), "")) "Copy DFConnId.ini"
             Send vShellExecute "open" sCopy "" ""
             Procedure_Return
         End
@@ -870,7 +884,7 @@ Object oTestBuilder is a cRDCView
         Get pResult to Analysis
         Get psConnectionsFile of oBuilder to sFile
         If (sFile = "") Begin
-            Send FTInfoBox "Choose the connections file for the tests first: click 'Choose...' or 'Make a test copy...'." "Test connection"
+            Send FTInfoBox "Choose the connections file for the tests first: click 'Choose...' or 'Copy DFConnId.ini...'." "Test connection"
             Procedure_Return
         End
         Get ExistingTestProgram of oBuilder Analysis to sProgram
@@ -2942,7 +2956,7 @@ Object oTestBuilder is a cRDCView
             Set piColumnSpan to 54
             Set piRowIndex to 12
             Set piLabelOffset to 104
-            Set psLabel to "Database:"
+            Set psLabel to "Connections file:"
             Set pbReadOnly to True
             Set psToolTip to "The connections file (DFConnId.ini) the test program logs in with when it runs the tests: a copy of the application's, pointing at a test database. With none chosen, the test program logs in nowhere, and the tests that need the database are skipped. The choice is saved for each workspace."
         End_Object
@@ -2964,7 +2978,7 @@ Object oTestBuilder is a cRDCView
             Set piColumnIndex to 65
             Set piColumnSpan to 19
             Set piRowIndex to 12
-            Set psCaption to "Make a test copy..."
+            Set psCaption to "Copy DFConnId.ini..."
             Set psToolTip to "Copy the application's own DFConnId.ini into the builder's folder and choose it for the tests - then change the database name in the copy to a test database"
 
             Procedure OnButtonClick
