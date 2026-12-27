@@ -751,34 +751,9 @@ Object oTestBuilder is a cRDCView
         String sFile
         Get WorkspaceText CS_BuilderConnectionsSetting "" to sFile
         Set psConnectionsFile of oBuilder to sFile
-        Send ShowValue of (oDatabase_fm(oViewHost(Self))) sFile
+        Send ShowValue of (oDatabase_fm(oDatabaseHost(Self))) sFile
         Send UpdateOptions
     End_Procedure
-
-    // The row shows once the workspace is analysed and uses a database: a connections file was chosen for its tests,
-    // it has a DFConnId.ini beside its Filelist.cfg, its test program has the database login (DUF: it keeps its
-    // connections elsewhere), or the folder of its Filelist.cfg has .int files (tables of a database driver).
-    Function DatabaseRowShown Returns Boolean
-        tBuilderResult Analysis
-        String sProgram sFolder
-        Get pResult to Analysis
-        If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
-            Function_Return False
-        End
-        If (psConnectionsFile(oBuilder) <> "" or vFilePathExists(AppConnectionsFile(oBuilder, Analysis.WS))) Begin
-            Function_Return True
-        End
-        Get ExistingTestProgram of oBuilder Analysis to sProgram
-        If (sProgram <> "" and HasDatabaseLogin(oBuilder, sProgram)) Begin
-            Function_Return True
-        End
-        Get AppConnectionsFile of oBuilder Analysis.WS to sFolder
-        If (sFolder = "") Begin
-            Function_Return False
-        End
-        Move (Left(sFolder, RightPos("\", sFolder))) to sFolder
-        Function_Return (vFilePathExists(sFolder + "*.int") <> 0)
-    End_Function
 
     // sFile made the tests' connections file, saved for the workspace - after a warning, when it points at the
     // application's own database (SameDatabaseWarning), that the user can say No to. True when it was taken.
@@ -2211,10 +2186,6 @@ Object oTestBuilder is a cRDCView
         Send ShowRender of (oKeepTests_cf(oViewHost(Self))) (bAnalyzed and pbHasTestProgram(Self))
         Send ShowRender of (oOutput_fm(oViewHost(Self))) bAnalyzed
         Send UpdateRender of (oOpen_btn(oViewHost(Self))) bAnalyzed
-        Send ShowRender of (oDatabase_fm(oViewHost(Self))) (DatabaseRowShown(Self))
-        Send UpdateRender of (oChooseDb_btn(oViewHost(Self))) (DatabaseRowShown(Self))
-        Send UpdateRender of (oCopyDb_btn(oViewHost(Self))) (DatabaseRowShown(Self))
-        Send UpdateRender of (oTestDb_btn(oViewHost(Self))) (DatabaseRowShown(Self))
     End_Procedure
 
     // Step 2's label, and the Next line, from what is known now.
@@ -2301,6 +2272,12 @@ Object oTestBuilder is a cRDCView
         Send ShowEnabled   of (oTop_cf(hoHost))        (TopChoiceMatters(Self))
         Send ShowEnabled   of (oFillInTool_cf(hoHost)) (Step3HasWork(Self))
         Send ShowEnabled   of (oAlsoRun_cf(hoHost))    (AlsoRunMatters(Self))
+        // The Connections file row always shows: its buttons are enabled when they can do something - Choose once a
+        // workspace is analysed, Copy when it has a DFConnId.ini of its own, Test connection once a file is chosen.
+        Move (oDatabaseHost(Self)) to hoHost
+        Send UpdateEnabled of (oChooseDb_btn(hoHost)) (psAnalyzed(Self) <> "" and Analysis.WS.sError = "")
+        Send UpdateEnabled of (oCopyDb_btn(hoHost))   (psAnalyzed(Self) <> "" and Analysis.WS.sError = "" and vFilePathExists(AppConnectionsFile(oBuilder, Analysis.WS)) <> 0)
+        Send UpdateEnabled of (oTestDb_btn(hoHost))   (psAnalyzed(Self) <> "" and Analysis.WS.sError = "" and psConnectionsFile(oBuilder) <> "")
     End_Procedure
 
     // The report box's text: plain text, shown as it is - in a fixed-width font, its lines and spaces kept, to select
@@ -2547,7 +2524,7 @@ Object oTestBuilder is a cRDCView
 
     Object oViewHost is a cFTGridHost
         Set Location to 26 0
-        Set Size to 267 628
+        Set Size to 241 628
         Set peAnchors to anAll
         Set piColumnCount to 111
         // minmax(0,1fr), not 1fr: a 1fr column is never narrower than its content, and the report's long lines made
@@ -2556,7 +2533,7 @@ Object oTestBuilder is a cRDCView
         // The report takes the extra height - minmax(0,1fr), not 1fr, for the same reason: a long report made its row
         // as tall as all its lines, and pushed the rows under it out of the window (2026-12-19). Air above Output Info:,
         // under the report and between the two last rows.
-        Set psRowHeights to "4/8px 6/minmax(0,1fr) 7/8px 9/4px 11/4px"
+        Set psRowHeights to "4/8px 6/minmax(0,1fr) 7/8px 9/4px"
 
         Object oInstructions_lbl is a cFTWebLabel
             Set piColumnIndex to 0
@@ -2948,55 +2925,68 @@ Object oTestBuilder is a cRDCView
                 End
             End_Procedure
         End_Object
+    End_Object
 
-        // Database: the connections file the tests log in with (dfconnid=<file>) - chosen, never the application's own
-        // by default - and a test of the login (2026-12-27)
-        Object oDatabase_fm is a cBuilderWebForm
-            Set piColumnIndex to 0
-            Set piColumnSpan to 54
-            Set piRowIndex to 12
-            Set piLabelOffset to 104
-            Set psLabel to "Connections file:"
-            Set pbReadOnly to True
-            Set psToolTip to "The connections file (DFConnId.ini) the test program logs in with when it runs the tests: a copy of the application's, pointing at a test database. With none chosen, the test program logs in nowhere, and the tests that need the database are skipped. The choice is saved for each workspace."
-        End_Object
 
-        Object oChooseDb_btn is a cFTWebButton
-            Set piColumnIndex to 54
-            Set piColumnSpan to 11
-            Set piRowIndex to 12
-            Set psCaption to "Choose..."
-            Set psCSSClass to "ftbtn ftg-folderopen"
-            Set psToolTip to "Choose the connections file (DFConnId.ini) the tests log in with"
+    // The Connections file row, a host of its own at the bottom (2026-12-27): its field stretches and its buttons stay at
+    // the right edge - in the view's grid the column that stretches lies under the buttons. It always shows: a host
+    // that hides and hands its height to oViewHost does not work - anchoring keeps the sizes of the layout, and the
+    // next resize of the window put oViewHost back over the row.
+    Object oDatabaseHost is a cFTGridHost
+        Set Location to 267 0
+        Set Size to 26 628
+        Set peAnchors to anBottomLeftRight
+        Set piColumnCount to 101        // the field's 54, column 54, Choose's 11, Copy's 19 and Test connection's 16
+        Set psColumnWidths to "54/minmax(0,1fr)"
 
-            Procedure OnButtonClick
-                Send ChooseConnectionsFile of oTestBuilder
-            End_Procedure
-        End_Object
+            // Database: the connections file the tests log in with (dfconnid=<file>) - chosen, never the application's own
+            // by default - and a test of the login (2026-12-27)
+            Object oDatabase_fm is a cBuilderWebForm
+                Set piColumnIndex to 0
+                Set piColumnSpan to 55
+                Set piRowIndex to 0
+                Set piLabelOffset to 104
+                Set psLabel to "Connections file:"
+                Set pbReadOnly to True
+                Set psToolTip to "The connections file (DFConnId.ini) the test program logs in with when it runs the tests: a copy of the application's, pointing at a test database. With none chosen, the test program logs in nowhere, and the tests that need the database are skipped. The choice is saved for each workspace."
+            End_Object
 
-        Object oCopyDb_btn is a cFTWebButton
-            Set piColumnIndex to 65
-            Set piColumnSpan to 19
-            Set piRowIndex to 12
-            Set psCaption to "Copy DFConnId.ini..."
-            Set psToolTip to "Copy the application's own DFConnId.ini into the builder's folder and choose it for the tests - then change the database name in the copy to a test database"
+            Object oChooseDb_btn is a cFTWebButton
+                Set piColumnIndex to 55
+                Set piColumnSpan to 11
+                Set piRowIndex to 0
+                Set psCaption to "Choose..."
+                Set psCSSClass to "ftbtn ftg-folderopen"
+                Set psToolTip to "Choose the connections file (DFConnId.ini) the tests log in with"
 
-            Procedure OnButtonClick
-                Send MakeTestConnectionsFile of oTestBuilder
-            End_Procedure
-        End_Object
+                Procedure OnButtonClick
+                    Send ChooseConnectionsFile of oTestBuilder
+                End_Procedure
+            End_Object
 
-        Object oTestDb_btn is a cFTWebButton
-            Set piColumnIndex to 84
-            Set piColumnSpan to 16
-            Set piRowIndex to 12
-            Set psCaption to "Test connection"
-            Set psToolTip to "Compile the test program and let it log in with the chosen connections file - no test runs. A test program without a database login gets one first, when you say so."
+            Object oCopyDb_btn is a cFTWebButton
+                Set piColumnIndex to 66
+                Set piColumnSpan to 19
+                Set piRowIndex to 0
+                Set psCaption to "Copy DFConnId.ini..."
+                Set psToolTip to "Copy the application's own DFConnId.ini into the builder's folder and choose it for the tests - then change the database name in the copy to a test database"
 
-            Procedure OnButtonClick
-                Send TestDatabaseLogin of oTestBuilder
-            End_Procedure
-        End_Object
+                Procedure OnButtonClick
+                    Send MakeTestConnectionsFile of oTestBuilder
+                End_Procedure
+            End_Object
+
+            Object oTestDb_btn is a cFTWebButton
+                Set piColumnIndex to 85
+                Set piColumnSpan to 16
+                Set piRowIndex to 0
+                Set psCaption to "Test connection"
+                Set psToolTip to "Compile the test program and let it log in with the chosen connections file - no test runs. A test program without a database login gets one first, when you say so."
+
+                Procedure OnButtonClick
+                    Send TestDatabaseLogin of oTestBuilder
+                End_Procedure
+            End_Object
     End_Object
 
     // The buttons' enabled states, kept current while the program is idle (RefreshButtons) - below the hosts, as it
