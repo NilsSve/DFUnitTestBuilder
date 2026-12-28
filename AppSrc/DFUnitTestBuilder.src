@@ -27,12 +27,13 @@ If (BuilderIsBatch()) Begin
     Send BuilderRunBatch
 End
 
-// THE SETTINGS, in two JSON files: the user's in %APPDATA%, a workspace's in its DFUnitTests folder (cBuilderSettings).
+// THE SETTINGS, in two JSON files: the user's in the program's Data folder, a workspace's in its DFUnitTests folder
+// (cBuilderSettings). Up to 1.3.x the user's file was in %APPDATA%: it moves into the Data folder, the first time.
 // Up to 1.3.0 they were in the registry, under a key per version: the user's move into the file now, the first time.
 Use cBuilderSettings.pkg
 Object oBuilderSettings is a cBuilderSettings
 End_Object
-Send UseProgramSettings of oBuilderSettings (psCompany(ghoApplication)) (psProduct(ghoApplication))
+Send UseProgramSettings of oBuilderSettings (psDataPath(phoWorkspace(ghoApplication))) (psCompany(ghoApplication)) (psProduct(ghoApplication))
 
 // THE THEME - Light, Dark or Follow Windows, the toolbar's Theme button: read now, before the windows are built.
 Use BuilderTheme.pkg

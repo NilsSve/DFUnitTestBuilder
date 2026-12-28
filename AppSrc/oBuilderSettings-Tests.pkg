@@ -157,6 +157,53 @@
             Send Assert (vFilePathExists(psUserFile(oSettings))) "in its file"
         End_Procedure
 
+        // The program's Data folder is the first of the workspace's DataPath folders
+        {Published = True}
+        Procedure TestSettings_FirstFolder
+            Send AssertSAreEqual "C:\Builder\Data" (FirstFolder(oSettings, "C:\Builder\Data")) "one folder"
+            Send AssertSAreEqual "C:\Builder\Data" (FirstFolder(oSettings, " C:\Builder\Data ;C:\Other\Data")) "the first of two"
+            Send AssertSAreEqual "" (FirstFolder(oSettings, "")) "none"
+        End_Procedure
+
+        // The user's settings file of the versions that kept it in %APPDATA% moves into the Data folder: the settings
+        // read from the new file, the old one is gone
+        {Published = True}
+        Procedure TestSettings_MoveFromAppData
+            String sOld
+            Boolean bMoved
+            Move (_SettingsRoot(Self) + "AppData\" + CS_BuilderUserSettingsFile) to sOld
+            Set psUserFile of oSettings to sOld
+            Send SaveUserSettingText of oSettings "FillInTool" "Claude Code"
+            Send SaveUserSettingNumber of oSettings "FTTheme" 2
+            Set psUserFile of oSettings to (_SettingsRoot(Self) + "Data\" + CS_BuilderUserSettingsFile)
+
+            Get MoveAppDataSettings of oSettings sOld to bMoved
+            Send Assert bMoved "moved"
+            Send AssertSAreEqual "Claude Code" (UserSettingText(oSettings, "FillInTool", "")) "a text, from the new file"
+            Send AssertIAreEqual 2 (UserSettingNumber(oSettings, "FTTheme", 1)) "a number, from the new file"
+            Send AssertFalse (vFilePathExists(sOld)) "the old file is gone"
+        End_Procedure
+
+        // A settings file in the Data folder already is kept as it is, and the old file stays; no old file, nothing moves
+        {Published = True}
+        Procedure TestSettings_MoveFromAppDataNotOverNew
+            String sOld
+            Boolean bMoved
+            Move (_SettingsRoot(Self) + "AppData\" + CS_BuilderUserSettingsFile) to sOld
+            Set psUserFile of oSettings to sOld
+            Send SaveUserSettingText of oSettings "FillInTool" "Codex CLI"
+            Set psUserFile of oSettings to (_SettingsRoot(Self) + "Data\" + CS_BuilderUserSettingsFile)
+            Send SaveUserSettingText of oSettings "FillInTool" "Claude Code"
+
+            Get MoveAppDataSettings of oSettings sOld to bMoved
+            Send AssertFalse bMoved "not moved over a file there already"
+            Send AssertSAreEqual "Claude Code" (UserSettingText(oSettings, "FillInTool", "")) "the new file kept"
+            Send Assert (vFilePathExists(sOld)) "the old file stays"
+
+            Get MoveAppDataSettings of oSettings (_SettingsRoot(Self) + "None\" + CS_BuilderUserSettingsFile) to bMoved
+            Send AssertFalse bMoved "no old file"
+        End_Procedure
+
         // ---- the settings up to 1.3.0, in the registry -------------------------------------------------------------
 
         // A choice made is a number other than 0 - -1 is All - or text that is not blank

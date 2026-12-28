@@ -27,6 +27,8 @@
 **/Data/**/*.hdr
 **/Data/**/*.cch
 **/Data/**/*.tag
+# The builder's own settings (cBuilderSettings): the workspaces used, the AI tool, run times - the user's, not the repository's
+/Data/Settings.json
 
 # DDSrc
 **/ddsrc/**/*.def
