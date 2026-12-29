@@ -59,7 +59,7 @@ Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
 Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
 Define CS_BuilderKeepNo       for "Into DFUnitTests\Stubs, copied by hand"
 // The choices in the box under '4. Run tests': test groups that run only when asked for, run too or not
-Define CS_BuilderAlsoRunNothing for "Usual tests only"
+Define CS_BuilderAlsoRunNothing for "Standard tests"     // until 2026-12-29 "Usual tests only": a choice saved so shows as this one, the first
 Define CS_BuilderAlsoRunGroup   for "Plus - "            // + the group's name: "Plus - SQL Server" (until 2026-12-29 "Plus group: ", too long for the box)
 Define CS_BuilderAlsoRunAll     for "Plus - all groups"
 // What the greyed-out box under '4. Run tests' shows when it has no group to offer - why it is greyed out
@@ -7963,13 +7963,27 @@ Class cTestBuilder is a cObject
         Function_Return asShown
     End_Function
 
-    // How long a step has run, for the run panel: "35 s", and with the time it took the last time, iExpectedSecs
-    // (0: not known), "35 s - the last time it took 75 s". Pure.
+    // iSecs seconds as hours, minutes and seconds, "HH:MM:SS": 75 is "00:01:15"; 100 hours or more keep all their
+    // digits. Less than 0 counts as 0. Pure.
+    Function DurationText Integer iSecs Returns String
+        Integer iHours iMinutes
+        If (iSecs < 0) Begin
+            Move 0 to iSecs
+        End
+        Move (iSecs / 3600) to iHours
+        Move ((iSecs - (iHours * 3600)) / 60) to iMinutes
+        Move (iSecs - (iHours * 3600) - (iMinutes * 60)) to iSecs
+        Function_Return (Right(("0" + String(iHours)), If((iHours > 99), Length(String(iHours)), 2)) + ":" + ;
+            Right(("0" + String(iMinutes)), 2) + ":" + Right(("0" + String(iSecs)), 2))
+    End_Function
+
+    // How long a step has run, for the run panel: "00:00:35", and with the time it took the last time, iExpectedSecs
+    // (0: not known), "00:00:35 - the last time it took 00:01:15" (until 2026-12-29 in seconds: "35 s"). Pure.
     Function RunProgressText Integer iSecs Integer iExpectedSecs Returns String
         If (iExpectedSecs <= 0) Begin
-            Function_Return (String(iSecs) + " s")
+            Function_Return (DurationText(Self, iSecs))
         End
-        Function_Return (String(iSecs) + " s - the last time it took " + String(iExpectedSecs) + " s")
+        Function_Return (DurationText(Self, iSecs) + " - the last time it took " + DurationText(Self, iExpectedSecs))
     End_Function
 
     // How far the run panel's bar is, in thousandths: iWaitedMs against the iExpectedSecs the step took the last

@@ -311,7 +311,7 @@ Object oTestBuilder is a cRDCView
         // The run panel shows the files read, and how long it took the last time (saved per workspace)
         Get UserSettingNumber of oBuilderSettings ("AnalyzeSeconds " + sSws) 0 to iSeconds
         Send ShowRunStep of oBuilderRunPanel "Analyze" ("Analyzing " + Right(sSws, (Length(sSws) - RightPos("\", sSws))) + "...") ;
-            (If((iSeconds > 0), ("The last time it took " + String(iSeconds) + " s"), ""))
+            (If((iSeconds > 0), ("The last time it took " + DurationText(oBuilder, iSeconds)), ""))
         Set phoRunPanel of oBuilder to oBuilderRunPanel
         Send Cursor_Wait of Cursor_Control
         Move (CurrentDateTime()) to dtStart

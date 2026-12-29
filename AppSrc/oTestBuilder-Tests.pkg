@@ -651,8 +651,14 @@
 
         {Published = True}
         Procedure TestBuilder_RunProgress
-            Send AssertSAreEqual "35 s" (RunProgressText(oBuilder, 35, 0)) "no last time"
-            Send AssertSAreEqual "35 s - the last time it took 75 s" (RunProgressText(oBuilder, 35, 75))
+            Send AssertSAreEqual "00:00:35" (RunProgressText(oBuilder, 35, 0)) "no last time"
+            Send AssertSAreEqual "00:00:35 - the last time it took 00:01:15" (RunProgressText(oBuilder, 35, 75))
+            Send AssertSAreEqual "00:00:00" (DurationText(oBuilder, 0)) "none"
+            Send AssertSAreEqual "00:00:00" (DurationText(oBuilder, -5)) "less than none"
+            Send AssertSAreEqual "00:23:30" (DurationText(oBuilder, 1410)) "a DUF test run"
+            Send AssertSAreEqual "01:00:00" (DurationText(oBuilder, 3600)) "an hour"
+            Send AssertSAreEqual "25:01:01" (DurationText(oBuilder, 90061)) "more than a day: still hours"
+            Send AssertSAreEqual "100:00:00" (DurationText(oBuilder, 360000)) "100 hours: all the digits"
             Send AssertIAreEqual -1 (RunProgressPerMille(oBuilder, 5000, 0)) "no last time: the bar just moves"
             Send AssertIAreEqual 0 (RunProgressPerMille(oBuilder, 0, 75))
             Send AssertIAreEqual 500 (RunProgressPerMille(oBuilder, 37500, 75)) "half the last time: half the bar"
