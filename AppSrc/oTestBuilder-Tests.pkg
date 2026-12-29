@@ -2411,7 +2411,8 @@
             Send AssertSAreEqual ' --include-group "sql server"' (GroupArguments(oBuilder, asGroups)) "a name with a space stays one argument"
         End_Procedure
 
-        // A group counts only in a file that also sets pbTestGroupOnRequest to True; names lowercase, once, sorted
+        // A group counts only in a file that also sets pbTestGroupOnRequest to True; names as written, once whatever
+        // their letter case, sorted
         {Published = True}
         Procedure TestBuilder_OnRequestGroupsIn
             String[] asCode asGroups
@@ -2423,11 +2424,12 @@
             Send AssertIAreEqual 0 (SizeOfArray(asGroups)) "commented out: not on request"
             Move ("    " + Character(9) + "Set  pbTestGroupOnRequest  to  True   // only when asked for") to asCode[1]
             Move "Set psTestGroup to 'slow' // single quotes" to asCode[2]
-            Move 'Set psTestGroup to "database"' to asCode[3]
+            Move 'Set psTestGroup to "Database"' to asCode[3]
+            Move 'Set psTestGroup to "database"' to asCode[4]
             Get OnRequestGroupsIn of oBuilder asCode to asGroups
-            Send AssertIAreEqual 2 (SizeOfArray(asGroups)) "two groups, the second database once"
+            Send AssertIAreEqual 2 (SizeOfArray(asGroups)) "two groups, the second Database once"
             If (SizeOfArray(asGroups) = 2) Begin
-                Send AssertSAreEqual "database" asGroups[0] "lowercase, sorted"
+                Send AssertSAreEqual "Database" asGroups[0] "as written first, sorted"
                 Send AssertSAreEqual "slow" asGroups[1]
             End
         End_Procedure

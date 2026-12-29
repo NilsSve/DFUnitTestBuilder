@@ -60,8 +60,8 @@ Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
 Define CS_BuilderKeepNo       for "Into DFUnitTests\Stubs, copied by hand"
 // The choices in the box under '4. Run tests': test groups that run only when asked for, run too or not
 Define CS_BuilderAlsoRunNothing for "Usual tests only"
-Define CS_BuilderAlsoRunGroup   for "Plus group: "
-Define CS_BuilderAlsoRunAll     for "Plus all groups"
+Define CS_BuilderAlsoRunGroup   for "Plus - "            // + the group's name: "Plus - SQL Server" (until 2026-12-29 "Plus group: ", too long for the box)
+Define CS_BuilderAlsoRunAll     for "Plus - all groups"
 // What the greyed-out box under '4. Run tests' shows when it has no group to offer - why it is greyed out
 Define CS_BuilderAlsoRunNoGroup   for "All tests - no test group to choose"
 Define CS_BuilderAlsoRunNoProgram for "No test program yet"
@@ -5882,7 +5882,20 @@ Class cTestBuilder is a cObject
         Function_Return (' --include-group "' + StrJoinFromArray(asGroups, ";") + '"')
     End_Function
 
-    // The DFUnit test groups that run only when asked for, in the lines asCode, lowercase, each once, sorted: when a
+    // sText's place in asList, the letter case left aside; -1 when it is not there. Pure.
+    Function SearchTextNoCase String sText String[] asList Returns Integer
+        Integer iItem
+        Move (Lowercase(sText)) to sText
+        For iItem from 0 to (SizeOfArray(asList) - 1)
+            If (Lowercase(asList[iItem]) = sText) Begin
+                Function_Return iItem
+            End
+        Loop
+        Function_Return -1
+    End_Function
+
+    // The DFUnit test groups that run only when asked for, in the lines asCode, as they are written, each once whatever
+    // its letter case (DFUnit's own match leaves the case aside), sorted: when a
     // line sets pbTestGroupOnRequest to True, the names its lines set psTestGroup to. (A fixture class does both in
     // its Construct_Object - DFRefactor's cDatabaseTestFixture: "database".) A line commented out does not count.
     // Pure.
@@ -5906,8 +5919,8 @@ Class cTestBuilder is a cObject
                 Move (Mid(sLine, (Length(sLine) - 20), 21)) to sName
                 Move (Pos(Mid(sLine, 1, 20), sName)) to iEnd
                 If (iEnd > 1) Begin
-                    Move (Lowercase(Trim(Left(sName, (iEnd - 1))))) to sName
-                    If (sName <> "" and SearchArray(sName, asNames) = -1) Begin
+                    Move (Trim(Left(sName, (iEnd - 1)))) to sName
+                    If (sName <> "" and SearchTextNoCase(Self, sName, asNames) = -1) Begin
                         Move sName to asNames[SizeOfArray(asNames)]
                     End
                 End
@@ -5922,7 +5935,7 @@ Class cTestBuilder is a cObject
 
     // The test groups that run only when asked for (OnRequestGroupsIn) in the .pkg files of the test program
     // sProgram's folder, the kept tests' folder and its Stubs folder (KeptTestsFolder, NewStubsFolder) - where a test
-    // fixture class is. Lowercase, each once, sorted. None when the workspace's DFUnit has no test groups
+    // fixture class is. As they are written, each once whatever its letter case, sorted. None when the workspace's DFUnit has no test groups
     // (DFUnitHasGroups).
     Function OnRequestTestGroups tBuilderResult Analysis String sProgram Returns String[]
         tRFSearchResult[] aFiles
@@ -5937,7 +5950,7 @@ Class cTestBuilder is a cObject
             For iFile from 0 to (SizeOfArray(aFiles) - 1)
                 Get OnRequestGroupsIn (rfReadEncodedFileAsStringArray(asFolders[iFolder] + aFiles[iFile].sFilename)) to asFound
                 For iGroup from 0 to (SizeOfArray(asFound) - 1)
-                    If (SearchArray(asFound[iGroup], asGroups) = -1) Begin
+                    If (SearchTextNoCase(Self, asFound[iGroup], asGroups) = -1) Begin
                         Move asFound[iGroup] to asGroups[SizeOfArray(asGroups)]
                     End
                 Loop
@@ -6089,7 +6102,7 @@ Class cTestBuilder is a cObject
         Loop
         For iFile from 0 to (SizeOfArray(asPaths) - 1)
             Move (rfReadEncodedFileAsStringArray(asPaths[iFile])) to asCode
-            If (SearchArray(Lowercase(sGroup), OnRequestGroupsIn(Self, asCode)) <> -1) Begin
+            If (SearchTextNoCase(Self, sGroup, OnRequestGroupsIn(Self, asCode)) <> -1) Begin
                 Get ClassesDeclaredIn asCode to asFound
                 For iItem from 0 to (SizeOfArray(asFound) - 1)
                     Move asFound[iItem] to asClasses[SizeOfArray(asClasses)]

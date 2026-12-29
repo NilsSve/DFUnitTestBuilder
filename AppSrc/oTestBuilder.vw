@@ -720,11 +720,14 @@ Object oTestBuilder is a cRDCView
         Get OnRequestTestGroups of oBuilder Analysis (ExistingTestProgram(oBuilder, Analysis)) to asGroups
         Set pasOnRequestGroups to asGroups
         Get WorkspaceText CS_BuilderAlsoRunSetting "" to sSaved
-        // A choice saved under the old names (until 2026-12-12)
+        // A choice saved under the old names (until 2026-12-12, and "Plus group: " until 2026-12-29)
         If (Left(sSaved, 7) = "Group: ") Begin
             Move (CS_BuilderAlsoRunGroup + Mid(sSaved, (Length(sSaved) - 7), 8)) to sSaved
         End
-        If (sSaved = "All of these groups") Begin
+        If (Left(sSaved, 12) = "Plus group: ") Begin
+            Move (CS_BuilderAlsoRunGroup + Mid(sSaved, (Length(sSaved) - 12), 13)) to sSaved
+        End
+        If (sSaved = "All of these groups" or sSaved = "Plus all groups") Begin
             Move CS_BuilderAlsoRunAll to sSaved
         End
         Set pbFillingAlsoRun to True
@@ -734,8 +737,9 @@ Object oTestBuilder is a cRDCView
         Move (Combo_Value((oAlsoRun_cf(oViewHost(Self))), 0)) to sChoice
         Get Combo_Item_Count of (oAlsoRun_cf(oViewHost(Self))) to iCount
         For iItem from 0 to (iCount - 1)
-            If (Combo_Value((oAlsoRun_cf(oViewHost(Self))), iItem) = sSaved) Begin
-                Move sSaved to sChoice
+            // the letter case left aside: a group saved before 2026-12-29 is in small letters
+            If (Lowercase(Combo_Value((oAlsoRun_cf(oViewHost(Self))), iItem)) = Lowercase(sSaved)) Begin
+                Move (Combo_Value((oAlsoRun_cf(oViewHost(Self))), iItem)) to sChoice
             End
         Loop
         Send ShowValue of (oAlsoRun_cf(oViewHost(Self))) sChoice

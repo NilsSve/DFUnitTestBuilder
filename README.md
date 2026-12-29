@@ -132,7 +132,7 @@ Class cDatabaseTestFixture is a cTestFixture
 End_Class
 ```
 
-Every fixture object of that class is then left out of a usual run. The box **Tests to run:** under **4. Run tests** offers each such group it finds in the test program's folders - "Plus group: database" - and **4. Run tests** then runs that group's tests too. The choice is saved per workspace.
+Every fixture object of that class is then left out of a usual run. The box **Tests to run:** under **4. Run tests** offers each such group it finds in the test program's folders - "Plus - database" - and **4. Run tests** then runs that group's tests too. The choice is saved per workspace.
 
 Until the workspace has such a group, the box is greyed out and says why: **All tests (no test group to add)**, or **No test program yet**. Nothing in the window enables it - a fixture class like the one above does, at the next Analyze.
 
