@@ -86,6 +86,9 @@ Object oTestBuilder is a cRDCView
     // started). The stubs it was given, and whether it has finished, are saved per workspace in the user's settings
     // (AIGivenStubs, AIGivenEnded): a builder closed and started again still knows them (2026-12-24).
     Property String psAIGivenSws ""
+    // The record of the Add more tests round the AI tool step 3 started works on (MoreRecordFile); "" for another step.
+    // When the tool says it has finished, the round's file says so (MarkMoreRoundFinished).
+    Property String psAIMoreRecord ""
     // The stubs that AI tool was given and left, from the last analysis (LeftStubsOf): '3. Fill in stubs' does not
     // count them - it would give it the same stubs again - and 'Stubs left...' shows them, for the user to decide.
     // 2026-12-25: until then only when it had left every stub it was given, and the Instructions line only said so.
@@ -1426,8 +1429,10 @@ Object oTestBuilder is a cRDCView
             Procedure_Return
         End
         // the methods this round gets wait: the next analysis records each once more tests call it, and leaves it out
+        Set psAIMoreRecord to ""
         If (bMore and HasCompileErrors(Self) = False and piLastFailed(Self) = 0) Begin
             Get RecordMoreTestsRound of oBuilder Analysis to iRecorded
+            Set psAIMoreRecord to (MoreRecordFile(oBuilder, Analysis.WS))
         End
         Get_Environment "ComSpec" to sComSpec
         If (Trim(sComSpec) = "") Begin
@@ -1537,6 +1542,11 @@ Object oTestBuilder is a cRDCView
             Set psAIFinished to (sTool + " has finished - what it says it did is at the top of the report.")
             Set pbAIWorking to False
             Send AIGivenEnded
+            // an Add more tests round that it finished counts, even with no test added (MoreRoundSettled)
+            If (psAIMoreRecord(Self) <> "") Begin
+                Get MarkMoreRoundFinished of oBuilder (psAIMoreRecord(Self)) to bOk
+                Set psAIMoreRecord to ""
+            End
             Send FilelistAfterAI
             Send UpdateSteps
             If (pbAIWindowWatched(Self) = False) Begin

@@ -91,6 +91,9 @@ Define CS_BuilderStubsRecord    for "StubsWritten.txt"
 // The record of the methods an Add more tests round added tests for, beside it: the next round gets the next ones
 Define CS_BuilderMoreRecord     for "MoreTestsDone.txt"
 Define CS_BuilderMoreRound      for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
+// The line put into MoreTestsRound.txt when the AI tool of the round said it had finished (MarkMoreRoundFinished): such a
+// round counts as one for its methods even when it added no test for any of them (MoreRoundSettled)
+Define CS_BuilderMoreRoundFinished for "// The AI tool said it had finished this round."
 // The methods no unit test can run, each with why, beside them - written by the AI tool, by hand, or by the window of
 // the stubs the AI tool left ('No test', AddNotTested): left off the lists
 Define CS_BuilderNotTestedRecord for "NotUnitTested.txt"
@@ -1365,6 +1368,46 @@ Class cTestBuilder is a cObject
         Function_Return (sName + "|" + String(iTests) + If((iRounds > 0), ("|" + String(iRounds)), ""))
     End_Function
 
+    // The AI tool of the Add more tests round in the file of the record sRecord (MoreRoundFile) said it had finished:
+    // a line in the round's file says so (CS_BuilderMoreRoundFinished), once. False when there is no such file, or it
+    // could not be written.
+    Function MarkMoreRoundFinished String sRecord Returns Boolean
+        String[] asLines
+        String sRound
+        Boolean bOk
+        If (sRecord = "") Begin
+            Function_Return False
+        End
+        Get MoreRoundFile sRecord to sRound
+        If (vFilePathExists(sRound) = 0) Begin
+            Function_Return False
+        End
+        Get MoreRoundFinished sRound to bOk
+        If (bOk) Begin
+            Function_Return True
+        End
+        Move (rfReadEncodedFileAsStringArray(sRound)) to asLines
+        Move CS_BuilderMoreRoundFinished to asLines[SizeOfArray(asLines)]
+        Get WriteRecordLines sRound asLines to bOk
+        Function_Return bOk
+    End_Function
+
+    // Whether the Add more tests round's file sRound says its AI tool said it had finished (MarkMoreRoundFinished)
+    Function MoreRoundFinished String sRound Returns Boolean
+        String[] asLines
+        Integer iItem
+        If (vFilePathExists(sRound) = 0) Begin
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sRound)) to asLines
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (Trim(asLines[iItem]) = CS_BuilderMoreRoundFinished) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
     // The lines of an Add more tests round's file (MoreRoundFile): what it is, then asEntries (RoundEntry) - the
     // number of tests that called each method when the round started, and the rounds before that added none. Pure.
     Function MoreRoundLines String[] asEntries Returns String[]
@@ -1428,8 +1471,11 @@ Class cTestBuilder is a cObject
     // asWait gets the lines of the others. When the round added tests for some, it was worked on, so each of the
     // others has had one more round that added none: one that has had CI_BuilderMoreRounds goes into asReleased - its
     // tests try what is worth trying, or no test can reach the rest (2026-12-13: such a method came back in every
-    // round) - and the others wait with the round counted. A round that added none counts for none. Pure.
-    Function MoreRoundSettled String[] asRound tBuilderMoreTests[] ByRef aMore String[] ByRef asWait String[] ByRef asReleased Returns String[]
+    // round) - and the others wait with the round counted. A round that added none counts for none - it may never have
+    // run, its window closed at once - unless bFinished: its AI tool said it had finished (MarkMoreRoundFinished). A
+    // round with a method no test can reach, and nothing else, then still ends (2026-12-29: DUF's last method was
+    // offered round after round). Pure.
+    Function MoreRoundSettled String[] asRound tBuilderMoreTests[] ByRef aMore Boolean bFinished String[] ByRef asWait String[] ByRef asReleased Returns String[]
         String[] asSettled asNone asStill
         String sName
         Integer iItem iMore iBar iStarted iNow iRounds
@@ -1455,7 +1501,7 @@ Class cTestBuilder is a cObject
                 End
             End
         Loop
-        If (SizeOfArray(asSettled) = 0) Begin
+        If (SizeOfArray(asSettled) = 0 and bFinished = False) Begin
             Move asStill to asWait
             Function_Return asSettled
         End
@@ -1485,7 +1531,7 @@ Class cTestBuilder is a cObject
         String sRound sFolder
         Integer iItem iAdded
         DateTime dtStarted
-        Boolean bChanged bCounts bOk
+        Boolean bChanged bCounts bFinished bOk
         Move asNone to asReleased
         Get MoreRoundFile sRecord to sRound
         If (vFilePathExists(sRound) = False) Begin
@@ -1498,8 +1544,9 @@ Class cTestBuilder is a cObject
                 Move False to bCounts
             End
         Loop
+        Get MoreRoundFinished sRound to bFinished
         If (bCounts) Begin
-            Get MoreRoundSettled asRound (&aMore) (&asWait) (&asReleased) to asSettled
+            Get MoreRoundSettled asRound (&aMore) bFinished (&asWait) (&asReleased) to asSettled
         End
         Else Begin
             Move (rfFileDate(sRound)) to dtStarted
@@ -1551,7 +1598,8 @@ Class cTestBuilder is a cObject
         If (SizeOfArray(asWait) = 0) Begin
             Move (rfDeleteFile(sRound)) to bOk
         End
-        Else If (SizeOfArray(asSettled) > 0) Begin
+        // counted: the methods that wait, with their rounds - and without the finished line, for the next round
+        Else If (SizeOfArray(asSettled) > 0 or bFinished) Begin
             Get WriteRecordLines sRound (MoreRoundLines(Self, asWait)) to bOk
         End
         Function_Return iAdded

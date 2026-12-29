@@ -3042,7 +3042,7 @@
             Move 1         to aMore[2].iTests
             Move "Epsilon" to aMore[3].Tested.sName
             Move 1         to aMore[3].iTests
-            Get MoreRoundSettled of oBuilder asRound (&aMore) (&asWait) (&asReleased) to asSettled
+            Get MoreRoundSettled of oBuilder asRound (&aMore) False (&asWait) (&asReleased) to asSettled
             Send AssertIAreEqual 2 (SizeOfArray(asSettled)) "two have tests added"
             If (SizeOfArray(asSettled) = 2) Begin
                 Send AssertSAreEqual "alpha" asSettled[0] "more tests call it"
@@ -3061,12 +3061,81 @@
             // a round that added tests for none: the lines wait as they were
             Move asNone to asRound
             Move "beta|2|1" to asRound[0]
-            Get MoreRoundSettled of oBuilder asRound (&aMore) (&asWait) (&asReleased) to asSettled
+            Get MoreRoundSettled of oBuilder asRound (&aMore) False (&asWait) (&asReleased) to asSettled
             Send AssertIAreEqual 0 (SizeOfArray(asSettled)) "none settled"
             Send AssertIAreEqual 0 (SizeOfArray(asReleased)) "none leaves"
             If (SizeOfArray(asWait) = 1) Begin
                 Send AssertSAreEqual "beta|2|1" asWait[0] "no round counted"
             End
+
+            // ...but one its AI tool said it had finished counts: a second round with none added leaves, a first waits
+            Move "delta|1" to asRound[1]
+            Get MoreRoundSettled of oBuilder asRound (&aMore) True (&asWait) (&asReleased) to asSettled
+            Send AssertIAreEqual 0 (SizeOfArray(asSettled)) "finished, none settled"
+            Send AssertIAreEqual 1 (SizeOfArray(asReleased)) "finished: one leaves"
+            If (SizeOfArray(asReleased) = 1) Begin
+                Send AssertSAreEqual "beta" asReleased[0] "its second round with no test added"
+            End
+            Send AssertIAreEqual 1 (SizeOfArray(asWait)) "finished: one waits"
+            If (SizeOfArray(asWait) = 1) Begin
+                Send AssertSAreEqual "delta|1|1" asWait[0] "a round counted"
+            End
+        End_Procedure
+
+        // An Add more tests round whose AI tool said it had finished: the line in its file says so, and the next analysis
+        // counts the round though it added no test - the last method on the list leaves it (2026-12-29: DUF's came back
+        // round after round). Without that line the round waits as it was.
+        {Published = True}
+        Procedure TestBuilder_MoreRoundFinished
+            tBuilderMoreTests[] aMore
+            String[] asEntries asTestFiles asReleased asDone
+            String sFolder sRecord sRound
+            Integer iAdded
+            Boolean bOk
+
+            Move (_Root(Self) + "MoreRoundFinished\") to sFolder
+            Move (rfRemoveFolderTree(sFolder)) to bOk
+            Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+            Move (sFolder + CS_BuilderMoreRecord) to sRecord
+            Get MoreRoundFile of oBuilder sRecord to sRound
+            Move "SqlUtilDbTypeToInteger" to aMore[0].Tested.sName
+            Move 4 to aMore[0].iTests
+            Move "sqlutildbtypetointeger|4|1" to asEntries[0]
+
+            Send AssertFalse (MarkMoreRoundFinished(oBuilder, sRecord)) "no round: nothing to mark"
+            Get WriteRecordLines of oBuilder sRound (MoreRoundLines(oBuilder, asEntries)) to bOk
+            Send AssertFalse (MoreRoundFinished(oBuilder, sRound)) "not finished yet"
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) (&asReleased) to iAdded
+            Send AssertIAreEqual 0 iAdded "not said to be finished: the round counts for none"
+            Send Assert (vFilePathExists(sRound)) "it still waits"
+
+            Send Assert (MarkMoreRoundFinished(oBuilder, sRecord)) "marked"
+            Send Assert (MarkMoreRoundFinished(oBuilder, sRecord)) "marked again: still once"
+            Send Assert (MoreRoundFinished(oBuilder, sRound)) "finished"
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) (&asReleased) to iAdded
+            Send AssertIAreEqual 1 iAdded "finished: the method leaves the rounds"
+            Send AssertIAreEqual 1 (SizeOfArray(asReleased)) "released"
+            Send AssertFalse (vFilePathExists(sRound)) "nothing waits: the round's file is gone"
+            Get StubsRecordNames of oBuilder sRecord to asDone
+            Send AssertIAreEqual 1 (SizeOfArray(asDone)) "in the record"
+            If (SizeOfArray(asDone) = 1) Begin
+                Send AssertSAreEqual "sqlutildbtypetointeger" asDone[0]
+            End
+
+            // a first finished round with no test added: the method waits with the round counted, the line gone
+            Move "sqlutildbtypetointeger|4" to asEntries[0]
+            Move (rfDeleteFile(sRecord)) to bOk
+            Get WriteRecordLines of oBuilder sRound (MoreRoundLines(oBuilder, asEntries)) to bOk
+            Get MarkMoreRoundFinished of oBuilder sRecord to bOk
+            Get SettleMoreTestsRound of oBuilder sRecord asTestFiles (&aMore) (&asReleased) to iAdded
+            Send AssertIAreEqual 0 iAdded "a first round: nothing recorded"
+            Send AssertFalse (MoreRoundFinished(oBuilder, sRound)) "the finished line is gone, for the next round"
+            Get StubsRecordNames of oBuilder sRound to asDone
+            If (SizeOfArray(asDone) = 1) Begin
+                Send AssertSAreEqual "sqlutildbtypetointeger|4|1" asDone[0] "it waits, one round counted"
+            End
+            Send AssertIAreEqual 1 (SizeOfArray(asDone)) "one waits"
+            Move (rfRemoveFolderTree(sFolder)) to bOk
         End_Procedure
 
         // An Add more tests round's lines: the name, the tests, and the rounds that added none only when there were any;
