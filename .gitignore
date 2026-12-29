@@ -63,3 +63,6 @@ AppHtml/RDCFlexTron/
 Bitmaps/RDCFlexTron/
 # CodeJock controls beside the program (registration-free COM) - vendor files
 **/Programs/*.ocx
+
+# Codex CLI settings, per machine
+.codex/
