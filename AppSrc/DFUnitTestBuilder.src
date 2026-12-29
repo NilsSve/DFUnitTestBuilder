@@ -53,7 +53,6 @@ Object oMain is a Panel
     Set Label to (psProduct(ghoApplication))
     Set Location to 4 3
     Set Size to 380 620
-//    Set Locate_Mode to Center_On_Screen
     Set Icon to "UnitTestBuilder.ico"
 
     // In the dark theme the title bar is dark too - once the window exists.
