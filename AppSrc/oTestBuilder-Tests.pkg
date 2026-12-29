@@ -1625,12 +1625,13 @@
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send AssertFalse (sAll contains "## Methods that need more tests") "none to list"
             Move aMore to Analysis.aMore
+            Move (MoreWorthTheRounds(oBuilder, aMore)) to Analysis.aMoreRounds
             Get AgentLines of oBuilder Analysis 20 (sRoot + "UnitTests") (sRoot + "UnitTests\UnitTests.src") "" "2026-12-07" aNoFailures CI_DFUnitKindRDC to asLines
             Move (StrJoinFromArray(asLines, Character(10))) to sAll
             Send Assert (sAll contains "## Methods that need more tests") "the section"
             Send Assert (sAll contains "never fill it with an assert that cannot fail") "no assert that always holds to fill a round"
             Send Assert (sAll contains "1. `Tax` (class cShop) - AppSrc\cShop.pkg, line 10 - 4 decisions, 1 test calls it - its tests: `UnitTests\oShop-Tests.pkg`") "named by a test first, with where its tests are"
-            Send Assert (sAll contains "2. `Deep` (class cShop) - AppSrc\cShop.pkg, line 40 - 6 decisions, no test calls it by name") "then one reached through others"
+            Send AssertFalse (sAll contains "`Deep`") "one reached only through others: not worth a round"
             Get MorePrompt of oBuilder (sRoot + "UnitTests") sRoot to sPrompt
             Send Assert (sPrompt contains "Read UnitTests\AGENTS.md and add tests for the methods it lists under Methods that need more tests") "the prompt"
             Send AssertFalse (sPrompt contains '"') "one argument on a command line"
@@ -2921,10 +2922,13 @@
             Integer iAdded iLeft iItem
             Boolean bOk
 
+            // each worth a round: more than CI_BuilderMoreWorthPerTest decisions for its one test
             For iItem from 0 to 11
                 Move ("Method" + String(iItem)) to Analysis.aMore[iItem].Tested.sName
                 Move 1 to Analysis.aMore[iItem].iTests
+                Move (CI_BuilderMoreWorthPerTest + 1) to Analysis.aMore[iItem].Tested.iDecisions
             Loop
+            Move Analysis.aMore to Analysis.aMoreRounds
             Move (_Root(Self) + "MoreRecord\") to sFolder
             Move (sFolder + CS_BuilderMoreRecord) to sRecord
             Move (_Root(Self) + "MoreRecordTests\") to sTestFile
@@ -2986,6 +2990,7 @@
                 Send AssertSAreEqual "Method5" aMore[0].Tested.sName "in their order"
             End
             Move aMore to Analysis.aMore
+            Move aMore to Analysis.aMoreRounds
             Get RecordMoreTestsRound of oBuilder Analysis to iAdded
             Send AssertIAreEqual 7 iAdded "the next round: the five that wait, then the next two"
             Get StubsRecordNames of oBuilder (MoreRoundFile(oBuilder, sRecord)) to asRound
@@ -3136,6 +3141,37 @@
             End
             Send AssertIAreEqual 1 (SizeOfArray(asDone)) "one waits"
             Move (rfRemoveFolderTree(sFolder)) to bOk
+        End_Procedure
+
+        // Worth an Add more tests round: more than CI_BuilderMoreWorthPerTest decisions for each test that calls it by
+        // name; not a method no test calls by name. The rounds' list keeps the order, the others left out.
+        {Published = True}
+        Procedure TestBuilder_MoreWorthARound
+            tBuilderMoreTests[] aMore aWorth
+            Move "Seven" to aMore[0].Tested.sName
+            Move 7       to aMore[0].Tested.iDecisions
+            Move 2       to aMore[0].iTests
+            Move "Six"   to aMore[1].Tested.sName
+            Move 6       to aMore[1].Tested.iDecisions
+            Move 2       to aMore[1].iTests
+            Move "Deep"  to aMore[2].Tested.sName
+            Move 9       to aMore[2].Tested.iDecisions
+            Move 0       to aMore[2].iTests
+            Move "Four"  to aMore[3].Tested.sName
+            Move 4       to aMore[3].Tested.iDecisions
+            Move 1       to aMore[3].iTests
+            Send AssertIAreEqual 3 CI_BuilderMoreWorthPerTest "the threshold these values are for"
+            Send Assert      (IsMoreWorthARound(oBuilder, aMore[0])) "7 decisions, 2 tests: 3.5 a test"
+            Send AssertFalse (IsMoreWorthARound(oBuilder, aMore[1])) "6 decisions, 2 tests: 3 a test, not more"
+            Send AssertFalse (IsMoreWorthARound(oBuilder, aMore[2])) "no test calls it by name"
+            Send Assert      (IsMoreWorthARound(oBuilder, aMore[3])) "4 decisions, 1 test"
+            Send AssertIAreEqual 2 (MoreWorthARound(oBuilder, aMore)) "two worth a round"
+            Get MoreWorthTheRounds of oBuilder aMore to aWorth
+            Send AssertIAreEqual 2 (SizeOfArray(aWorth)) "the rounds' list"
+            If (SizeOfArray(aWorth) = 2) Begin
+                Send AssertSAreEqual "Seven" aWorth[0].Tested.sName "in the list's order"
+                Send AssertSAreEqual "Four" aWorth[1].Tested.sName
+            End
         End_Procedure
 
         // An Add more tests round's lines: the name, the tests, and the rounds that added none only when there were any;

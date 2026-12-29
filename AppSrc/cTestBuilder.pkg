@@ -134,6 +134,11 @@ Define CI_BuilderTestSeconds        for 1800    // the test program, running the
 
 // Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
 Define CI_BuilderMoreTop            for 10
+// Step 3 suggests Add more tests only for a method with more decisions than this many per test that calls it by name
+// (IsMoreWorthARound): below it, its tests are close to one for each branch already. A method no test calls by name is
+// left out too: the tests run it through other methods (2026-12-29: of DUF's 225 left, 142 had no test of their own;
+// with 2 here 32 were worth a round, with 3 11 - and its last rounds added tests for few of theirs, so 3)
+Define CI_BuilderMoreWorthPerTest   for 3
 // Add more tests: a method this many rounds added no test for - while they added tests for others - leaves the rounds
 Define CI_BuilderMoreRounds         for 2
 // A run's results: the tests that skip themselves listed with their reasons, at most - the rest are counted
@@ -226,6 +231,8 @@ Struct tBuilderResult
     tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first -
                                        // but for those an Add more tests round has had (CS_BuilderMoreRecord)
     Integer           iMoreDone        // ...those left out: an Add more tests round has had them
+    tBuilderMoreTests[] aMoreRounds    // ...those of aMore worth a round (MoreWorthTheRounds), in its order: what step 3
+                                       // suggests Add more tests for, and what a round gets
     String[]          asMoreReleased   // ...those this analysis put into the record: CI_BuilderMoreRounds rounds added no
                                        // test for them (MoreRoundSettled), lowercase
     tCoverageMethod[] aNotTested       // the methods NotUnitTested.txt names that no test calls: off the other lists
@@ -1422,7 +1429,7 @@ Class cTestBuilder is a cObject
         Function_Return asOut
     End_Function
 
-    // An Add more tests round starts: the methods it gets - the first CI_BuilderMoreTop of Analysis.aMore, as AGENTS.md
+    // An Add more tests round starts: the methods it gets - the first CI_BuilderMoreTop of Analysis.aMoreRounds, as AGENTS.md
     // lists them, but for those the record (MoreRecordFile) has - wait in MoreRoundFile, each with the number of tests
     // that call it now. The AI tool runs in a window of its own, so what it does is seen only later: the next analysis
     // puts a method into the record once more tests call it (SettleMoreTestsRound), and the next round gets the next
@@ -1434,19 +1441,19 @@ Class cTestBuilder is a cObject
         Integer iItem iOld iLast iAdded iRounds
         Boolean bOk
         Get MoreRecordFile Analysis.WS to sRecord
-        If (sRecord = "" or SizeOfArray(Analysis.aMore) = 0) Begin
+        If (sRecord = "" or SizeOfArray(Analysis.aMoreRounds) = 0) Begin
             Function_Return 0
         End
         Get StubsRecordNames sRecord to asDone
         // the last round's methods that wait, each with the rounds that added no test for it (MoreRoundSettled)
         Get StubsRecordNames (MoreRoundFile(Self, sRecord)) to asOld
-        Move (SizeOfArray(Analysis.aMore)) to iLast
+        Move (SizeOfArray(Analysis.aMoreRounds)) to iLast
         If (iLast > CI_BuilderMoreTop) Begin
             Move CI_BuilderMoreTop to iLast
         End
         Move 0 to iAdded
         For iItem from 0 to (iLast - 1)
-            Move (Lowercase(Analysis.aMore[iItem].Tested.sName)) to sName
+            Move (Lowercase(Analysis.aMoreRounds[iItem].Tested.sName)) to sName
             If (SearchArray(sName, asDone) = -1) Begin
                 Move 0 to iRounds
                 For iOld from 0 to (SizeOfArray(asOld) - 1)
@@ -1454,7 +1461,7 @@ Class cTestBuilder is a cObject
                         Move (RoundEntryNumber(Self, asOld[iOld], 2)) to iRounds
                     End
                 Loop
-                Move (RoundEntry(Self, sName, Analysis.aMore[iItem].iTests, iRounds)) to asEntries[SizeOfArray(asEntries)]
+                Move (RoundEntry(Self, sName, Analysis.aMoreRounds[iItem].iTests, iRounds)) to asEntries[SizeOfArray(asEntries)]
                 Move sName to asDone[SizeOfArray(asDone)]
                 Increment iAdded
             End
@@ -1872,6 +1879,39 @@ Class cTestBuilder is a cObject
     End_Function
 
     // Why a tested method needs more tests, in plain words: "12 decisions, 2 tests call it". Pure.
+    // Whether More is worth an Add more tests round: more than CI_BuilderMoreWorthPerTest decisions for each test that
+    // calls it by name. Not when no test calls it by name: the tests reach it through other methods. Pure.
+    Function IsMoreWorthARound tBuilderMoreTests More Returns Boolean
+        If (More.iTests <= 0) Begin
+            Function_Return False
+        End
+        Function_Return (More.Tested.iDecisions > (CI_BuilderMoreWorthPerTest * More.iTests))
+    End_Function
+
+    // aMore without the methods not worth an Add more tests round (IsMoreWorthARound), in its order. Pure.
+    Function MoreWorthTheRounds tBuilderMoreTests[] aMore Returns tBuilderMoreTests[]
+        tBuilderMoreTests[] aWorth
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(aMore) - 1)
+            If (IsMoreWorthARound(Self, aMore[iItem])) Begin
+                Move aMore[iItem] to aWorth[SizeOfArray(aWorth)]
+            End
+        Loop
+        Function_Return aWorth
+    End_Function
+
+    // How many of aMore are worth an Add more tests round (IsMoreWorthARound). Pure.
+    Function MoreWorthARound tBuilderMoreTests[] aMore Returns Integer
+        Integer iItem iWorth
+        Move 0 to iWorth
+        For iItem from 0 to (SizeOfArray(aMore) - 1)
+            If (IsMoreWorthARound(Self, aMore[iItem])) Begin
+                Increment iWorth
+            End
+        Loop
+        Function_Return iWorth
+    End_Function
+
     Function MoreReason tBuilderMoreTests More Returns String
         String sReason
         Move (String(More.Tested.iDecisions) + " decisions, ") to sReason
@@ -2184,6 +2224,8 @@ Class cTestBuilder is a cObject
             Get StubsRecordNames sMoreRecord to asMoreDone
             Get WithoutMoreDone (&Analysis.aMore) asMoreDone to Analysis.iMoreDone
         End
+        // ...and of those, the ones worth a round: step 3 suggests Add more tests for them, and a round gets them
+        Move (MoreWorthTheRounds(Self, Analysis.aMore)) to Analysis.aMoreRounds
         // the builder's folder of version 1.2 and earlier, left behind: whether anything in it is still needed
         Get OldBuilderFolder WS.sHome to Analysis.sOldFolder
         If (Analysis.sOldFolder <> "") Begin
@@ -2432,6 +2474,7 @@ Class cTestBuilder is a cObject
         Move ("  Worth a test, not called by a test: " + String(Analysis.iLogic - Analysis.iDeleted - Analysis.iLogicCalled) + If(((Analysis.iLogic - Analysis.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
         If (SizeOfArray(Analysis.aMore) > 0) Begin
             Move ("  Need more tests - many branches, few tests: " + String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) > CI_BuilderMoreTop), (" - the " + String(CI_BuilderMoreTop) + " with the most branches per test listed above"), "")) to asOut[SizeOfArray(asOut)]
+            Move ("    worth a round of 3. Add more tests - more than " + String(CI_BuilderMoreWorthPerTest) + " decisions for each test that calls them by name: " + String(SizeOfArray(Analysis.aMoreRounds)) + If((SizeOfArray(Analysis.aMoreRounds) = 0), " - step 3 no longer suggests it", "")) to asOut[SizeOfArray(asOut)]
         End
         Move ("  Hard to test with DFUnit (views, dialogs, programs, window classes): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
         Move ("  Not worth a test on their own (no decision and at most two lines, only shows, returns at once, or a constructor with no decision): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
@@ -7259,8 +7302,8 @@ Class cTestBuilder is a cObject
         Move (AppendArray(asOut, AgentStubLines(Self, Analysis, PendingStubs(Self, AgentStubFiles(Self, Analysis, sFolder)), sHome))) to asOut
 
         // The tested methods that need more tests (Add more tests)
-        If (SizeOfArray(Analysis.aMore) > 0) Begin
-            Move (SizeOfArray(Analysis.aMore)) to iNumber
+        If (SizeOfArray(Analysis.aMoreRounds) > 0) Begin
+            Move (SizeOfArray(Analysis.aMoreRounds)) to iNumber
             If (iNumber > CI_BuilderMoreTop) Begin
                 Move CI_BuilderMoreTop to iNumber
             End
@@ -7286,13 +7329,13 @@ Class cTestBuilder is a cObject
             Move "5. Only these methods in one run: the change stays small enough to review." to asOut[SizeOfArray(asOut)]
             Move "" to asOut[SizeOfArray(asOut)]
             For iItem from 0 to (iNumber - 1)
-                Get ShownPath of hoCoverage Analysis.aMore[iItem].Tested.sFile sHome to sShown
-                Move (If((Analysis.aMore[iItem].Tested.sClass = ""), "", (" (class " + Analysis.aMore[iItem].Tested.sClass + ")"))) to sClass
+                Get ShownPath of hoCoverage Analysis.aMoreRounds[iItem].Tested.sFile sHome to sShown
+                Move (If((Analysis.aMoreRounds[iItem].Tested.sClass = ""), "", (" (class " + Analysis.aMoreRounds[iItem].Tested.sClass + ")"))) to sClass
                 Move "" to sWhere
-                If (Analysis.aMore[iItem].sTestFile <> "") Begin
-                    Move (" - its tests: `" + ShownPath(hoCoverage, Analysis.aMore[iItem].sTestFile, sHome) + "`") to sWhere
+                If (Analysis.aMoreRounds[iItem].sTestFile <> "") Begin
+                    Move (" - its tests: `" + ShownPath(hoCoverage, Analysis.aMoreRounds[iItem].sTestFile, sHome) + "`") to sWhere
                 End
-                Move (String(iItem + 1) + ". `" + Analysis.aMore[iItem].Tested.sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aMore[iItem].Tested.iLine) + " - " + MoreReason(Self, Analysis.aMore[iItem]) + sWhere) to asOut[SizeOfArray(asOut)]
+                Move (String(iItem + 1) + ". `" + Analysis.aMoreRounds[iItem].Tested.sName + "`" + sClass + " - " + sShown + ", line " + String(Analysis.aMoreRounds[iItem].Tested.iLine) + " - " + MoreReason(Self, Analysis.aMoreRounds[iItem]) + sWhere) to asOut[SizeOfArray(asOut)]
             Loop
             Move "" to asOut[SizeOfArray(asOut)]
         End

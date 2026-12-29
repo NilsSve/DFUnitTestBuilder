@@ -192,11 +192,12 @@ Object oTestBuilder is a cRDCView
     End_Function
 
     // True when step 3 is Add more tests: the last Run tests had no failure to check, no stub waits to be filled in
-    // (StubsWait), no stubs wait to be copied in, and some tested methods decide more than their tests try (aMore).
+    // (StubsWait), no stubs wait to be copied in, and some tested methods decide more than their tests try - by more than
+    // CI_BuilderMoreWorthPerTest decisions a test (aMoreRounds; aMore has the others too).
     Function IsMoreTestsStep Returns Boolean
         tBuilderResult Analysis
         Get pResult to Analysis
-        Function_Return (pbHasTestProgram(Self) and piLastFailed(Self) = 0 and StubsWait(Self) = False and psStubsWritten(Self) = "" and SizeOfArray(Analysis.aMore) > 0)
+        Function_Return (pbHasTestProgram(Self) and piLastFailed(Self) = 0 and StubsWait(Self) = False and psStubsWritten(Self) = "" and SizeOfArray(Analysis.aMoreRounds) > 0)
     End_Function
 
     // Whether step 3 is Fix found bugs: every failing test of the last run is a known bug (// Shows a bug:), the test
@@ -2154,7 +2155,7 @@ Object oTestBuilder is a cRDCView
             // says so - only a larger choice that would still write stubs is worth a word (2026-12-13)
             // ...and how many methods are left for it: a long list read as a loop that never ends (2026-12-13)
             Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to existing unit tests, that have few tests and many branches. " + ;
-                MoreTestsLeft(oBuilder, SizeOfArray(Analysis.aMore))) to sMore
+                MoreTestsLeft(oBuilder, SizeOfArray(Analysis.aMoreRounds))) to sMore
             If (pbTopWritesNone(Self) = False and Step2Advice(Self) <> "") Begin
                 Function_Return (sDone + " " + Step2Advice(Self) + " Or click " + sMore + sLeft)
             End
