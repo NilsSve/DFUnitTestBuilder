@@ -42,6 +42,10 @@ Register_Function StopAsked Returns Boolean
 
 // RunShown's answer when the user stopped the run
 Define CI_BuilderRunStopped for -3
+// ... and when the program stopped on a message box Windows did not show (BuilderHiddenBoxText): psRunHiddenBox has its text
+Define CI_BuilderRunHiddenBox for -4
+// How many seconds the same hidden box must stay before the program counts as stopped on it
+Define CI_BuilderHiddenBoxSeconds for 5
 
 // ---- A program the builder started ends with the builder ----------------------------------------------------------
 // A Windows job object that ends every program in it when its last handle closes. The builder keeps the only handle,
@@ -94,6 +98,76 @@ Function BuilderEndsWithUs Global Handle hProcess Returns Boolean
         Function_Return False
     End
     Function_Return (Builder_AssignProcessToJobObject(ghBuilderJob, hProcess) <> 0)
+End_Function
+
+// ---- A message box of a program that runs hidden ---------------------------------------------------------------------
+// The tests run with their window hidden, and Windows then hides the first window the program shows - also when that is
+// DataFlex's box about an error. Nobody can click its OK, so the program waits for ever (Nils 2026-12-30: DFAbout's test
+// program, error 4415, looked like a loop).
+External_Function Builder_GetWindowThreadProcessId "GetWindowThreadProcessId" User32.dll Handle hWindow Pointer lpProcessId Returns DWord
+External_Function Builder_IsWindowVisible "IsWindowVisible" User32.dll Handle hWindow Returns Integer
+External_Function Builder_FindWindowEx "FindWindowExW" User32.dll ;
+    Handle hParent Handle hAfter Pointer lpClass Pointer lpCaption Returns Handle
+External_Function Builder_GetWindowText "GetWindowTextW" User32.dll Handle hWindow Pointer lpText Integer iMax Returns Integer
+
+// The caption of the window hWindow, or the text of a text control in a box, its lines joined with a space.
+Function BuilderWindowText Global Handle hWindow Returns String
+    UShort[] usaText
+    WString wsText
+    String sText
+    Integer iChars
+    Move (ResizeArray(usaText, 4000, 0)) to usaText
+    Move (Builder_GetWindowText(hWindow, AddressOf(usaText), 3999)) to iChars
+    If (iChars < 1) Begin
+        Function_Return ""
+    End
+    Move (PointerToWString(AddressOf(usaText))) to wsText
+    Move wsText to sText
+    Move (Replaces(Character(10), Replaces(Character(13), sText, " "), " ")) to sText
+    While (sText contains "  ")
+        Move (Replaces("  ", sText, " ")) to sText
+    Loop
+    Function_Return (Trim(sText))
+End_Function
+
+// The text of a message box the running program hProcess has open and Windows does not show: "<caption>: <text>"; ""
+// when it has none. A box is a dialog (window class #32770) with a button and a text.
+Function BuilderHiddenBoxText Global Handle hProcess Returns String
+    WString wsDialog wsButton wsStatic
+    Handle hBox hItem
+    DWord dwProcess dwOwner dwVoid
+    String sText sPart
+
+    Move (GetProcessIdEf(hProcess)) to dwProcess
+    If (dwProcess = 0) Begin
+        Function_Return ""
+    End
+    Move "#32770" to wsDialog
+    Move "Button" to wsButton
+    Move "Static" to wsStatic
+    Move (Builder_FindWindowEx(0, 0, AddressOf(wsDialog), 0)) to hBox
+    While (hBox <> 0)
+        Move 0 to dwOwner
+        Move (Builder_GetWindowThreadProcessId(hBox, AddressOf(dwOwner))) to dwVoid
+        If (dwOwner = dwProcess and Builder_IsWindowVisible(hBox) = 0) Begin
+            If (Builder_FindWindowEx(hBox, 0, AddressOf(wsButton), 0) <> 0) Begin
+                Move "" to sText
+                Move (Builder_FindWindowEx(hBox, 0, AddressOf(wsStatic), 0)) to hItem
+                While (hItem <> 0)
+                    Move (BuilderWindowText(hItem)) to sPart
+                    If (sPart <> "") Begin
+                        Move (Trim(sText + " " + sPart)) to sText
+                    End
+                    Move (Builder_FindWindowEx(hBox, hItem, AddressOf(wsStatic), 0)) to hItem
+                Loop
+                If (sText <> "") Begin
+                    Function_Return (BuilderWindowText(hBox) + ": " + sText)
+                End
+            End
+        End
+        Move (Builder_FindWindowEx(0, hBox, AddressOf(wsDialog), 0)) to hBox
+    Loop
+    Function_Return ""
 End_Function
 
 // The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
@@ -413,6 +487,8 @@ Class cTestBuilder is a cObject
         Property String psRunProgressLine ""
         // The user stopped the last program RunShown ran, with the cross of the run panel
         Property Boolean pbRunStopped False
+        // The text of the hidden message box the last program RunShown ran stopped on (CI_BuilderRunHiddenBox); "" when none
+        Property String psRunHiddenBox ""
         // The test groups that run only when asked for (pbTestGroupOnRequest) that '4. Run tests' runs too
         // (--include-group); empty = none of them. Lowercase.
         Property String[] pasAlsoRunGroups
@@ -734,6 +810,50 @@ Class cTestBuilder is a cObject
         Function_Return (rfCanonicalPath(vFolderFormat(sHome) + sNamed))
     End_Function
 
+    // The source folder of a DataFlex 26 workspace whose .sws names none, as df-cli config takes it (measured
+    // 2026-12-30): AppSrc when the home folder sHome has one, else "." - the home folder itself, as in a library that
+    // keeps its packages there (DFAbout).
+    Function DefaultSourceFolder String sHome Returns String
+        If (vFolderExists(vFolderFormat(sHome) + "AppSrc")) Begin
+            Function_Return "AppSrc"
+        End
+        Function_Return "."
+    End_Function
+
+    // Whether the DataFlex 26 workspace file sSwsFile names its source folders ("appSrc" under "paths").
+    { Visibility=Private }
+    Function SwsNamesSourceFolder String sSwsFile Returns Boolean
+        Handle hoJson hoPaths hoAppSrc
+        Boolean bNamed
+        Integer iItem
+
+        Move False to bNamed
+        Get Create (RefClass(cJsonObject)) to hoJson
+        If (ParseString(hoJson, StrJoinFromArray(rfReadEncodedFileAsStringArray(sSwsFile), Character(10)))) Begin
+            If (JsonType(hoJson) = jsonTypeObject) Begin
+                For iItem from 0 to (MemberCount(hoJson) - 1)
+                    If (MemberNameByIndex(hoJson, iItem) = "paths") Begin
+                        Get MemberByIndex of hoJson iItem to hoPaths
+                    End
+                Loop
+            End
+        End
+        If (hoPaths <> 0) Begin
+            If (JsonType(hoPaths) = jsonTypeObject) Begin
+                For iItem from 0 to (MemberCount(hoPaths) - 1)
+                    If (MemberNameByIndex(hoPaths, iItem) = "appSrc") Begin
+                        Get MemberByIndex of hoPaths iItem to hoAppSrc
+                        Move (JsonType(hoAppSrc) = jsonTypeString or MemberCount(hoAppSrc) > 0) to bNamed
+                        Send Destroy of hoAppSrc
+                    End
+                Loop
+            End
+            Send Destroy of hoPaths
+        End
+        Send Destroy of hoJson
+        Function_Return bNamed
+    End_Function
+
     // The workspace a .sws file describes. WS.sError says, in plain words, why it could not be read.
     Function ReadWorkspace String sSwsFile Returns tBuilderWorkspace
         tBuilderWorkspace WS
@@ -770,6 +890,12 @@ Class cTestBuilder is a cObject
             End
             Move Sws.sDfVersion to WS.sDfVersion
             Move (vFolderFormat(sSwsFolder)) to WS.sHome
+            // DFSourceReader answers AppSrc when the .sws names no source folder; DataFlex takes the home folder when
+            // there is no AppSrc folder (DefaultSourceFolder)
+            If (DefaultSourceFolder(Self, WS.sHome) = "." and SwsNamesSourceFolder(Self, sSwsFile) = False) Begin
+                Move (ResizeArray(Sws.Paths.asAppSrc, 1)) to Sws.Paths.asAppSrc
+                Move "." to Sws.Paths.asAppSrc[0]
+            End
             For iItem from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
                 Send AddFolders Sws.Paths.asAppSrc[iItem] WS.sHome (&WS.asSourceFolders)
             Loop
@@ -3507,7 +3633,7 @@ Class cTestBuilder is a cObject
         Get ReadBytes WS.sSwsFile to ucOld
         Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
         If (bHasFolder = False) Begin
-            Get SwsWithSourceFolder sJson (KeptTestsSwsPath(Self)) (&sError) to sNew
+            Get SwsWithSourceFolder sJson (DefaultSourceFolder(Self, WS.sHome)) (KeptTestsSwsPath(Self)) (&sError) to sNew
             If (sError <> "") Begin
                 Move sError to asLog[SizeOfArray(asLog)]
                 Function_Return False
@@ -3515,7 +3641,7 @@ Class cTestBuilder is a cObject
             Move sNew to sJson
         End
         If (bHasStubs = False) Begin
-            Get SwsWithSourceFolder sJson (StubsSwsPath(Self)) (&sError) to sNew
+            Get SwsWithSourceFolder sJson (DefaultSourceFolder(Self, WS.sHome)) (StubsSwsPath(Self)) (&sError) to sNew
             If (sError <> "") Begin
                 Move sError to asLog[SizeOfArray(asLog)]
                 Function_Return False
@@ -4984,9 +5110,9 @@ Class cTestBuilder is a cObject
     End_Function
 
     // The source folders (appSrc), with sAdd - a path from the home folder, "/" or "\" - added when it is not there.
-    // None named means AppSrc, the default, which has to be named once another folder is.
+    // None named means sDefault (DefaultSourceFolder), which has to be named once another folder is.
     { Visibility=Private }
-    Function JsonAppSrc Handle hoItem String sAdd Returns Handle
+    Function JsonAppSrc Handle hoItem String sAdd String sDefault Returns Handle
         Handle hoArray hoElement
         String sPath
         Integer iItem
@@ -4994,7 +5120,7 @@ Class cTestBuilder is a cObject
 
         Get JsonArrayOf hoItem to hoArray
         If (MemberCount(hoArray) = 0) Begin
-            Send AddMemberValue of hoArray jsonTypeString "AppSrc"
+            Send AddMemberValue of hoArray jsonTypeString sDefault
         End
         Move False to bFound
         For iItem from 0 to (MemberCount(hoArray) - 1)
@@ -5022,7 +5148,7 @@ Class cTestBuilder is a cObject
 
     // The paths object, its members kept in their order, with appSrc as JsonAppSrc makes it, sAdd in it.
     { Visibility=Private }
-    Function JsonPaths Handle hoItem String sAdd Returns Handle
+    Function JsonPaths Handle hoItem String sAdd String sDefault Returns Handle
         Handle hoPaths hoMember hoAppSrc
         String sMember
         Integer iItem
@@ -5037,7 +5163,7 @@ Class cTestBuilder is a cObject
                     Get MemberNameByIndex of hoItem iItem to sMember
                     Get Member of hoItem sMember to hoMember
                     If (sMember = "appSrc") Begin
-                        Get JsonAppSrc hoMember sAdd to hoAppSrc
+                        Get JsonAppSrc hoMember sAdd sDefault to hoAppSrc
                         Send SetMember of hoPaths sMember hoAppSrc
                         Send Destroy of hoAppSrc
                         Move True to bAppSrc
@@ -5050,7 +5176,7 @@ Class cTestBuilder is a cObject
             End
         End
         If (bAppSrc = False) Begin
-            Get JsonAppSrc 0 sAdd to hoAppSrc
+            Get JsonAppSrc 0 sAdd sDefault to hoAppSrc
             Send SetMember of hoPaths "appSrc" hoAppSrc
             Send Destroy of hoAppSrc
         End
@@ -5077,26 +5203,27 @@ Class cTestBuilder is a cObject
     // A DataFlex 26 workspace file's JSON, changed: when bTestProgram, the test folder among the source folders and
     // UnitTests.src among the projects - as a test project; when bAddDFUnit, the DFUnit library among the
     // dependencies. What is there is kept, in its order; what is there already is not added twice. Returns "" - and
-    // sError says why - when sJson is no JSON object. Pure.
-    Function SwsChanged String sJson Boolean bTestProgram Boolean bAddDFUnit String ByRef sError Returns String
+    // sError says why - when sJson is no JSON object. sDefault: the source folder it has when it names none
+    // (DefaultSourceFolder). Pure.
+    Function SwsChanged String sJson String sDefault Boolean bTestProgram Boolean bAddDFUnit String ByRef sError Returns String
         String sOut
-        Get SwsChangedFor sJson (If(bTestProgram, CS_BuilderTestFolder, "")) bTestProgram bAddDFUnit (&sError) to sOut
+        Get SwsChangedFor sJson sDefault (If(bTestProgram, CS_BuilderTestFolder, "")) bTestProgram bAddDFUnit (&sError) to sOut
         Function_Return sOut
     End_Function
 
     // A DataFlex 26 workspace file's JSON with the source folder sPath - from the home folder, "/" or "\" - among
     // its source folders, when it is not there; the rest as it is. "" - and sError says why - when sJson is no JSON
-    // object. Pure.
-    Function SwsWithSourceFolder String sJson String sPath String ByRef sError Returns String
+    // object. sDefault as SwsChanged's. Pure.
+    Function SwsWithSourceFolder String sJson String sDefault String sPath String ByRef sError Returns String
         String sOut
-        Get SwsChangedFor sJson sPath False False (&sError) to sOut
+        Get SwsChangedFor sJson sDefault sPath False False (&sError) to sOut
         Function_Return sOut
     End_Function
 
     // SwsChanged and SwsWithSourceFolder: sSourceFolder ("" = none) added to the source folders, the test program to
     // the projects when bAddProject, DFUnit to the dependencies when bAddDFUnit. Pure.
     { Visibility=Private }
-    Function SwsChangedFor String sJson String sSourceFolder Boolean bAddProject Boolean bAddDFUnit String ByRef sError Returns String
+    Function SwsChangedFor String sJson String sDefault String sSourceFolder Boolean bAddProject Boolean bAddDFUnit String ByRef sError Returns String
         Handle hoJson hoNew hoItem hoChanged
         String sMember sOut
         Integer iItem
@@ -5128,7 +5255,7 @@ Class cTestBuilder is a cObject
                 Move True to bDeps
             End
             Else If (sMember = "paths" and sSourceFolder <> "") Begin
-                Get JsonPaths hoItem sSourceFolder to hoChanged
+                Get JsonPaths hoItem sSourceFolder sDefault to hoChanged
                 Move True to bPaths
             End
             Else If (sMember = "projects" and bAddProject) Begin
@@ -5150,7 +5277,7 @@ Class cTestBuilder is a cObject
             Send Destroy of hoChanged
         End
         If (bPaths = False and sSourceFolder <> "") Begin
-            Get JsonPaths 0 sSourceFolder to hoChanged
+            Get JsonPaths 0 sSourceFolder sDefault to hoChanged
             Send SetMember of hoNew "paths" hoChanged
             Send Destroy of hoChanged
         End
@@ -5168,9 +5295,10 @@ Class cTestBuilder is a cObject
         Function_Return (JsonIndented(Self, sOut))
     End_Function
 
-    // SwsChanged for a test program: the test folder, UnitTests.src and - when bAddDFUnit - DFUnit. Pure.
+    // SwsChanged for a test program in a workspace with an AppSrc folder: the test folder, UnitTests.src and - when
+    // bAddDFUnit - DFUnit. Pure.
     Function SwsWithTestProgram String sJson Boolean bAddDFUnit String ByRef sError Returns String
-        Function_Return (SwsChanged(Self, sJson, True, bAddDFUnit, &sError))
+        Function_Return (SwsChanged(Self, sJson, "AppSrc", True, bAddDFUnit, &sError))
     End_Function
 
     // A file's bytes, as they are; none when it cannot be read.
@@ -5582,7 +5710,7 @@ Class cTestBuilder is a cObject
     End_Function
 
     // The workspace's packages installed - DFUnit among them - by DataFlex's own tool, df-cli config, run on the
-    // .sws as the Studio does when it opens a workspace; it also writes the Programs folder's Config.ws. The tool's
+    // .sws as the Studio does when it opens a workspace; it also writes the workspace's Config.ws. The tool's
     // output goes to a file in the temp folder, so a question it might ask ends it instead of waiting for an answer,
     // and a run that hangs is ended after CI_BuilderInstallSeconds. False when it did not finish: asLog then has
     // the tool's last lines.
@@ -5607,7 +5735,7 @@ Class cTestBuilder is a cObject
         Move ('/c ""' + sDfCli + '" config "' + WS.sSwsFile + '" > "' + sOutput + '" 2>&1"') to sParams
         Move (RDCRunProgramBounded(Trim(sComSpec), sParams, WS.sHome, CI_BuilderInstallSeconds)) to iToolExit
         If (iToolExit = 0) Begin
-            Move "DFUnit installed (df-cli config), and the Programs folder's Config.ws written." to asLog[SizeOfArray(asLog)]
+            Move "DFUnit installed (df-cli config), and the workspace's Config.ws written." to asLog[SizeOfArray(asLog)]
             Function_Return True
         End
 
@@ -5644,7 +5772,7 @@ Class cTestBuilder is a cObject
         Move "" to sBackup
         Get ReadBytes WS.sSwsFile to ucOld
         Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
-        Get SwsChanged sJson bTestProgram bAddDFUnit (&sError) to sNew
+        Get SwsChanged sJson (DefaultSourceFolder(Self, WS.sHome)) bTestProgram bAddDFUnit (&sError) to sNew
         If (sError <> "") Begin
             Move sError to asLog[SizeOfArray(asLog)]
             Function_Return False
@@ -8321,6 +8449,20 @@ Class cTestBuilder is a cObject
         Function_Return (sText + ". This run has no results. The stopped test could not clean up, so its test files or test data may still be there.")
     End_Function
 
+    // The report line of a test program that stopped on a message box Windows did not show, the box's own text on the line
+    // after it; sLine the last progress line (RunProgressFile), "" when there is none. Pure.
+    Function HiddenBoxText String sLine Returns String
+        Integer iNumber
+        String sCount sName
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to sCount
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        If (Trim(sLine) = "" or iNumber < 1 or sName = "") Begin
+            Function_Return "The test program showed a message box that cannot be seen on the screen, before its first test. It waited for an answer, so it was ended. The message:"
+        End
+        Function_Return ("Test " + String(iNumber) + " of " + sCount + " (" + sName + ") showed a message box that cannot be seen on the screen. The test program waited for an answer, so it was ended. The message:")
+    End_Function
+
     // The progress file's line (sFile, RunProgressFile), "" when there is none yet. The test program writes the file
     // again before each test - empty first, then the new line - so it can be read half-written, or shorter than it
     // was a moment before: only the bytes read are looked at (rfReadToolOutputLines went past its array there - it
@@ -8358,14 +8500,22 @@ Class cTestBuilder is a cObject
     // the panel is kept painted. When the builder ends first, the program ends with it (BuilderEndsWithUs).
     // When the user clicks the panel's cross (StopAsked), the program is ended, pbRunStopped is True and
     // CI_BuilderRunStopped comes back (Nils 2026-12-30).
+    // When the program has had the same hidden message box open for CI_BuilderHiddenBoxSeconds (BuilderHiddenBoxText), it
+    // is ended, psRunHiddenBox has the box's text and CI_BuilderRunHiddenBox comes back.
     Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
         Handle hoProc hoPanel
         Boolean bOk bRunning bStopped bInJob
         Integer iWaitedMs iLimitMs iEndMs iChildExit iVoid iLineSinceMs iTestSecs iPerMille
-        String sProgressFile sProgressLine sLine
+        String sProgressFile sProgressLine sLine sBox sBoxBefore
+        Integer iBoxSecs
+        Boolean bHiddenBox
 
         Set piRunSeconds to 0
         Set pbRunStopped to False
+        Set psRunHiddenBox to ""
+        Move "" to sBoxBefore
+        Move 0 to iBoxSecs
+        Move False to bHiddenBox
         Set psRunProgressLine to ""
         Get psRunProgressFile to sProgressFile
         Move "" to sProgressLine
@@ -8391,7 +8541,7 @@ Class cTestBuilder is a cObject
         Move 0 to iWaitedMs
         Move True to bRunning
         Move False to bStopped
-        While (bRunning = True and bStopped = False and iWaitedMs < iLimitMs)
+        While (bRunning = True and bStopped = False and bHiddenBox = False and iWaitedMs < iLimitMs)
             Move (SleepEf(200)) to iVoid
             Move (iWaitedMs + 200) to iWaitedMs
             // Once a second: the test that runs, and since when - the line stays the same while one test runs
@@ -8414,6 +8564,13 @@ Class cTestBuilder is a cObject
                 End
                 Send ShowRunProgress of hoPanel iWaitedMs iPerMille (RunProgressText(Self, (iWaitedMs / 1000), iExpectedSecs))
                 Get StopAsked of hoPanel to bStopped
+            End
+            // Once a second: a message box nobody can see, and so nobody can answer
+            If (Mod(iWaitedMs, 1000) = 0) Begin
+                Move (BuilderHiddenBoxText(phProcess(hoProc))) to sBox
+                Move (If((sBox <> "" and sBox = sBoxBefore), (iBoxSecs + 1), 0)) to iBoxSecs
+                Move sBox to sBoxBefore
+                Move (iBoxSecs >= CI_BuilderHiddenBoxSeconds) to bHiddenBox
             End
             Get IsProcessRunning of hoProc to bRunning
         Loop
@@ -8440,6 +8597,10 @@ Class cTestBuilder is a cObject
             If (bStopped = True) Begin
                 Set pbRunStopped to True
                 Function_Return CI_BuilderRunStopped
+            End
+            If (bHiddenBox = True) Begin
+                Set psRunHiddenBox to sBoxBefore
+                Function_Return CI_BuilderRunHiddenBox
             End
             Function_Return CI_RDCRunToolTimedOut
         End
@@ -8539,6 +8700,83 @@ Class cTestBuilder is a cObject
         Function_Return (bNamed = False)
     End_Function
 
+    // The way from the Programs folder sPrograms to the workspace's home folder sHome, for a Config.ws there: "..\" for each
+    // folder between them, ".\" when they are the same, the full path when Programs is not under the home folder. Pure.
+    Function HomeFromPrograms String sPrograms String sHome Returns String
+        String sRest sOut
+        Move (vFolderFormat(sPrograms)) to sPrograms
+        Move (vFolderFormat(sHome)) to sHome
+        If (Lowercase(Left(sPrograms, Length(sHome))) <> Lowercase(sHome)) Begin
+            Function_Return sHome
+        End
+        Move (Mid(sPrograms, Length(sPrograms), (Length(sHome) + 1))) to sRest
+        If (sRest = "") Begin
+            Function_Return ".\"
+        End
+        Move "" to sOut
+        While (sRest contains "\")
+            Move (sOut + "..\") to sOut
+            Move (Mid(sRest, Length(sRest), (Pos("\", sRest) + 1))) to sRest
+        Loop
+        Function_Return sOut
+    End_Function
+
+    // A DataFlex program reads the Config.ws in its own folder, and stops with error 4415 when there is none. A workspace
+    // can have its Config.ws elsewhere: a library keeps it in its home folder, and so does one that had no Programs folder
+    // when df-cli wrote it. The test program goes to the Programs folder, so that folder then gets a copy, its Home= and
+    // ProgramPath= set for the place. Nothing is done when one is there, or when the workspace has none to copy.
+    // True when one was written; asLog then says so.
+    Function EnsureProgramConfig tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
+        tSwsFile Sws
+        String[] asWs
+        String sTarget sSource sBreak sPrograms
+        Boolean bBom bOk
+
+        If (WS.sPrograms = "" or WS.sHome = "") Begin
+            Function_Return False
+        End
+        Move (vFolderFormat(WS.sPrograms) + "Config.ws") to sTarget
+        If (vFilePathExists(sTarget)) Begin
+            Function_Return False
+        End
+        Move WS.sWsFile to sSource
+        If (WS.bIni = False) Begin
+            If (vFilePathExists(WS.sSwsFile) = False) Begin
+                Function_Return False
+            End
+            Move (rfReadSwsJsonFile(WS.sSwsFile)) to Sws
+            Move (Replaces("/", Sws.Paths.sConfigFile, "\")) to sSource
+            If (Mid(sSource, 1, 2) <> ":" and Left(sSource, 2) <> "\\") Begin
+                Move (rfCanonicalPath(vFolderFormat(WS.sHome) + sSource)) to sSource
+            End
+            If (vFilePathExists(sSource) = False) Begin
+                Move (vFolderFormat(WS.sHome) + "Config.ws") to sSource
+            End
+        End
+        If (sSource = "" or vFilePathExists(sSource) = False) Begin
+            Function_Return False
+        End
+        Get TextLinesKeepingForm sSource (&bBom) (&sBreak) to asWs
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        Move WS.sPrograms to sPrograms
+        If (Lowercase(Left(sPrograms, Length(WS.sHome))) = Lowercase(WS.sHome)) Begin
+            Move (Mid(sPrograms, Length(sPrograms), (Length(WS.sHome) + 1))) to sPrograms
+        End
+        If (Right(sPrograms, 1) = "\") Begin
+            Move (Left(sPrograms, (Length(sPrograms) - 1))) to sPrograms
+        End
+        Get IniLinesWithValue asWs "Workspace" "Home" (HomeFromPrograms(Self, WS.sPrograms, WS.sHome)) to asWs
+        Get IniLinesWithValue asWs "Workspace" "ProgramPath" sPrograms to asWs
+        Move (rfDirectoryCreateEx(WS.sPrograms, False)) to bOk
+        Get WriteTextKeepingForm sTarget asWs bBom sBreak to bOk
+        If (bOk) Begin
+            Move ("Config.ws copied from " + sSource + " to " + WS.sPrograms + ": the test program needs one in its own folder.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return bOk
+    End_Function
+
     // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
     // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
     // compiler's error lines. Not compiled at all when the workspace file names libraries that are not there
@@ -8578,6 +8816,7 @@ Class cTestBuilder is a cObject
         Set piBuildSeconds to (piRunSeconds(Self))
         Set pasCompileErrors to asShown
         If (iToolExit = 0) Begin
+            Move (EnsureProgramConfig(Self, Analysis.WS, &asLog)) to bVoid
             Function_Return True
         End
         If (pbRunStopped(Self)) Begin
@@ -9095,6 +9334,11 @@ Class cTestBuilder is a cObject
         Move (Left(RunProgressFile(Self), RightPos("\", RunProgressFile(Self))) + "login-check.txt") to sResult
         Move (rfDeleteFile(sResult)) to bVoid
         Move (RunShown(Self, sExe, ('"dfunit-login-check=' + sResult + '" "dfconnid=' + sConnections + '"'), Analysis.WS.sPrograms, CI_BuilderLoginSeconds, 0)) to iExitCode
+        If (iExitCode = CI_BuilderRunHiddenBox) Begin
+            Move (HiddenBoxText(Self, "")) to asLog[SizeOfArray(asLog)]
+            Move ("    " + psRunHiddenBox(Self)) to asLog[SizeOfArray(asLog)]
+            Function_Return asNone
+        End
         If (vFilePathExists(sResult) = 0) Begin
             Move (TestProgramExe(Self, sProgram) + " wrote no answer: it may have no database login yet, or it ended with an error before the login (exit code " + String(iExitCode) + ").") to asLog[SizeOfArray(asLog)]
             Function_Return asNone
@@ -9114,6 +9358,7 @@ Class cTestBuilder is a cObject
             Move (sExe + " is not there: the test program has not been compiled.") to asLog[SizeOfArray(asLog)]
             Function_Return ""
         End
+        Move (EnsureProgramConfig(Self, Analysis.WS, &asLog)) to bVoid
         Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
         Move (rfDeleteFile(sResults)) to bVoid
         Get RecordsCoverage sProgram to bCoverage
@@ -9143,6 +9388,12 @@ Class cTestBuilder is a cObject
             // no results file: one the test program had begun to write is not whole
             Move (rfDeleteFile(sResults)) to bVoid
             Move (StoppedText(Self, psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        If (iExitCode = CI_BuilderRunHiddenBox) Begin
+            Move (rfDeleteFile(sResults)) to bVoid
+            Move (HiddenBoxText(Self, psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
+            Move ("    " + psRunHiddenBox(Self)) to asLog[SizeOfArray(asLog)]
             Function_Return ""
         End
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
@@ -9298,6 +9549,10 @@ Class cTestBuilder is a cObject
         End
         If (bInstall) Begin
             // At once: the Studio reloads a workspace whose .sws changed, and DFUnit has to be there by then
+            // The Programs folder first: without it df-cli takes the home folder for it, and writes Config.ws there
+            If (Analysis.WS.sPrograms <> "") Begin
+                Move (rfDirectoryCreateEx(Analysis.WS.sPrograms, False)) to bOk
+            End
             Get InstallPackages Analysis.WS (&asLog) to bOk
         End
         Else If (iState = CI_DFUnitNone) Begin

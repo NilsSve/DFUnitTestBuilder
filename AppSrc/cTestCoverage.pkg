@@ -810,6 +810,11 @@ Class cTestCoverage is a cObject
                 Move True to bGlobal
                 Increment iItem
             End
+            Else If (sType = "desktop" and iParams = 0) Begin
+                // the old way to write "for cDesktop": Function Network_User_Name Desktop Returns String
+                Move "cDesktop" to sForClass
+                Increment iItem
+            End
             Else If (sType = "returns") Begin
                 If ((iItem + 1) < iWords) Begin
                     Move asWord[iItem + 1] to sReturns
@@ -860,6 +865,10 @@ Class cTestCoverage is a cObject
         If (bFunction and sReturns <> "") Begin
             Move (VarPrefix(Self, sReturns) + "Result") to sResult
             Move ("        " + sReturns + " " + sResult) to asOut[SizeOfArray(asOut)]
+        End
+        Else If (bFunction) Begin
+            // what it returns could not be read: a variable all the same, or the test program does not compile
+            Move "        Variant vResult" to asOut[SizeOfArray(asOut)]
         End
         Move "" to asOut[SizeOfArray(asOut)]
         // Until it is filled in, the stub fails here and calls nothing: the method called with placeholder values
@@ -913,10 +922,10 @@ Class cTestCoverage is a cObject
         Loop
         // A global function called with Get, which also takes ByRef parameters: Get Foo a (&b) to c
         If (bFunction and bGlobal) Begin
-            Move ("        Get " + MethodInfo.sName + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
+            Move ("        Get " + MethodInfo.sName + sArgs + " to " + If((sResult = ""), "vResult", sResult)) to sLine
         End
         Else If (bFunction) Begin
-            Move ("        Get " + MethodInfo.sName + " of hoSubject" + sArgs + " to " + If((sResult = ""), "uResult", sResult)) to sLine
+            Move ("        Get " + MethodInfo.sName + " of hoSubject" + sArgs + " to " + If((sResult = ""), "vResult", sResult)) to sLine
         End
         Else If (bSet and iParams > 0) Begin
             // the last parameter is the value: Set Foo of hoSubject [a b] to c

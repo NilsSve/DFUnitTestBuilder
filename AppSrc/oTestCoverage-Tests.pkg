@@ -304,6 +304,22 @@
             Send Assert (not(sAll contains "hoSubject")) "no object for a global"
             Send Assert (sAll contains "Send AssertSAreEqual") "a String assert"
 
+            // "Desktop" in place of a class: a function every object has (DFAbout, 2026-12-30)
+            Move "Function UserName Desktop Integer iMax Returns String" to MethodInfo.sDecl
+            Move "UserName" to MethodInfo.sName
+            Get TestStub of oCoverage MethodInfo to asStub
+            Move (StrJoinFromArray(asStub, Character(10))) to sAll
+            Send Assert (sAll contains "Move Desktop to hoSubject") "sent to Desktop"
+            Send Assert (sAll contains "Get UserName of hoSubject iMax to sResult") "its parameter and its result"
+
+            // a declaration that cannot be read still gives a stub that compiles
+            Move "Function Odd Integer" to MethodInfo.sDecl
+            Move "Odd" to MethodInfo.sName
+            Get TestStub of oCoverage MethodInfo to asStub
+            Move (StrJoinFromArray(asStub, Character(10))) to sAll
+            Send Assert (sAll contains "Variant vResult") "the variable is declared"
+            Send Assert (sAll contains "to vResult") "and used"
+
             Move "Procedure Fill String[] ByRef asRows Integer iMax" to MethodInfo.sDecl
             Move "Fill" to MethodInfo.sName
             Get TestStub of oCoverage MethodInfo to asStub

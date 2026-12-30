@@ -754,6 +754,42 @@
             Send AssertFalse (pbRunStopped(oBuilder)) "not stopped"
         End_Procedure
 
+        // A program run hidden that opens a message box nobody can see: ended, with the box's text
+        {Published = True}
+        Procedure TestBuilder_RunShownEndsOnAHiddenBox
+            String sExe sPrograms sFolder
+            Integer iChildExit iVoid
+            Boolean bOk
+            // this test program in a folder without a Config.ws: DataFlex shows its error 4415, in a hidden box
+            Get psProgramPath of (phoWorkspace(ghoApplication)) to sPrograms
+            Move (vFolderFormat(sPrograms) + "UnitTests64.exe") to sExe
+            If (vFilePathExists(sExe) = 0) Begin
+                Send Skip "UnitTests64.exe is not in the Programs folder"
+                Procedure_Return
+            End
+            Move (_Root(Self) + "HiddenBox\") to sFolder
+            Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+            Move (vCopyFile(sExe, (sFolder + "UnitTests64.exe"))) to iVoid
+            Set phoRunPanel of oBuilder to 0
+            Get RunShown of oBuilder (sFolder + "UnitTests64.exe") "-c" sFolder 40 0 to iChildExit
+            Send AssertIAreEqual CI_BuilderRunHiddenBox iChildExit "ended"
+            Send Assert (piRunSeconds(oBuilder) < 20) "not at the time limit"
+            Send Assert (psRunHiddenBox(oBuilder) contains "Config.ws") "the text of the box"
+            Send Assert (psRunHiddenBox(oBuilder) contains "4415") "to its end"
+            Get RunShown of oBuilder "cmd.exe" "/c exit 7" "." 30 0 to iChildExit
+            Send AssertIAreEqual 7 iChildExit "the next program runs to its end"
+            Send AssertSAreEqual "" (psRunHiddenBox(oBuilder)) "and has no box"
+            Move (rfRemoveFolderTree(sFolder)) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_HiddenBoxText
+            String sTab
+            Move (Character(9)) to sTab
+            Send Assert (HiddenBoxText(oBuilder, "") contains "before its first test") "no progress line"
+            Send Assert (HiddenBoxText(oBuilder, ("12" + sTab + "40" + sTab + "DUF / Easter")) contains "Test 12 of 40 (DUF / Easter) showed a message box") "the test that ran"
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_StoppedText
             String sTab sText
@@ -2646,14 +2682,14 @@
         {Published = True}
         Procedure TestBuilder_SwsWithSourceFolder
             String sOut sError
-            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0, "paths": { "appSrc": [ "AppSrc", "Shared" ] }, "projects": [ "Shop.src" ] }' "DFUnitTestBuilder/Tests" (&sError) to sOut
+            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0, "paths": { "appSrc": [ "AppSrc", "Shared" ] }, "projects": [ "Shop.src" ] }' "AppSrc" "DFUnitTestBuilder/Tests" (&sError) to sOut
             Send AssertSAreEqual "" sError
             Send Assert (sOut contains '"DFUnitTestBuilder/Tests"') "added"
             Send Assert (sOut contains '"Shared"') "the others kept"
             Send AssertFalse (Lowercase(sOut) contains "unittests.src") "no test program added"
-            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0, "paths": { "appSrc": [ "AppSrc", "dfunittestbuilder\tests\" ] } }' "DFUnitTestBuilder/Tests" (&sError) to sOut
+            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0, "paths": { "appSrc": [ "AppSrc", "dfunittestbuilder\tests\" ] } }' "AppSrc" "DFUnitTestBuilder/Tests" (&sError) to sOut
             Send AssertFalse (sOut contains '"DFUnitTestBuilder/Tests"') "there already, any case and slash: not twice"
-            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0 }' "DFUnitTestBuilder/Tests" (&sError) to sOut
+            Get SwsWithSourceFolder of oBuilder '{ "df": 26.0 }' "AppSrc" "DFUnitTestBuilder/Tests" (&sError) to sOut
             Send Assert (sOut contains '"AppSrc"') "none named: AppSrc, the default, named too"
             Send Assert (sOut contains '"DFUnitTestBuilder/Tests"') "and the folder"
         End_Procedure
@@ -3541,11 +3577,70 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // A library that keeps its packages in its home folder, with its Config.ws there, and names no source folder (Nils
+        // 2026-12-30, DFAbout): the home folder is the source folder, and the Programs folder gets a Config.ws
+        {Published = True}
+        Procedure TestBuilder_SourceInTheHomeFolder
+            tBuilderWorkspace WS
+            tBuilderResult Analysis
+            String[] asLines asLog asRead
+            String sRoot sOut sError sLow
+            Boolean bOk
+
+            Move (_Root(Self) + "HomeSource\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Move '{ "df": 26.0, "paths": { "configFile": "Config.ws" } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Send _WriteFile (sRoot + "cOrder.pkg") (_SamplePackage(Self))
+            Send AssertSAreEqual "." (DefaultSourceFolder(oBuilder, sRoot)) "no AppSrc folder"
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Send AssertSAreEqual "" WS.sError
+            Send AssertSAreEqual sRoot WS.asSourceFolders[0] "the home folder"
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "its methods are found"
+            Get SwsChanged of oBuilder asLines[0] (DefaultSourceFolder(oBuilder, sRoot)) True False (&sError) to sOut
+            Move (Lowercase(Replaces(" ", Replaces(Character(10), sOut, ""), ""))) to sLow
+            Send Assert (sLow contains '"appsrc":[".","dfunittests"]') "the home folder named, not AppSrc"
+
+            // Config.ws: none to copy, then the home folder's, then the one there is left alone
+            Send AssertFalse (EnsureProgramConfig(oBuilder, WS, &asLog)) "nothing to copy"
+            Move "[Workspace]" to asLines[0]
+            Move "Home=.\" to asLines[1]
+            Move "AppSrcPath=." to asLines[2]
+            Move "ProgramPath=." to asLines[3]
+            Send _WriteFile (sRoot + "Config.ws") asLines
+            Send Assert (EnsureProgramConfig(oBuilder, WS, &asLog)) "copied"
+            Send AssertIAreEqual 1 (SizeOfArray(asLog)) "and it says so"
+            Move (rfReadEncodedFileAsStringArray(sRoot + "Programs\Config.ws")) to asRead
+            Send AssertSAreEqual "..\" (IniValue(oBuilder, &asRead, "Workspace", "Home"))
+            Send AssertSAreEqual "." (IniValue(oBuilder, &asRead, "Workspace", "AppSrcPath")) "from the home folder, as it was"
+            Send AssertSAreEqual "Programs" (IniValue(oBuilder, &asRead, "Workspace", "ProgramPath"))
+            Send AssertFalse (EnsureProgramConfig(oBuilder, WS, &asLog)) "there already"
+
+            // named, though it is not there: as DataFlex, the folder named; and an AppSrc folder is the default
+            Move (ResizeArray(asLines, 0)) to asLines
+            Move '{ "df": 26.0, "paths": { "appSrc": "AppSrc" } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to WS
+            Send AssertSAreEqual (sRoot + "AppSrc\") WS.asSourceFolders[0] "the folder it names"
+            Move (rfDirectoryCreateEx(sRoot + "AppSrc", False)) to bOk
+            Send AssertSAreEqual "AppSrc" (DefaultSourceFolder(oBuilder, sRoot)) "an AppSrc folder"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_HomeFromPrograms
+            Send AssertSAreEqual "..\" (HomeFromPrograms(oBuilder, "C:\WS\Programs\", "C:\WS\"))
+            Send AssertSAreEqual "..\..\" (HomeFromPrograms(oBuilder, "c:\ws\Out\Programs", "C:\WS"))
+            Send AssertSAreEqual ".\" (HomeFromPrograms(oBuilder, "C:\WS\", "C:\WS\"))
+            Send AssertSAreEqual "C:\WS\" (HomeFromPrograms(oBuilder, "D:\Bin\", "C:\WS\")) "elsewhere: the full path"
+        End_Procedure
+
         // SwsChanged with DFUnit only: the dependency added, the paths and projects left as they are
         {Published = True}
         Procedure TestBuilder_SwsChangedDFUnitOnly
             String sOut sError sLow
-            Get SwsChanged of oBuilder '{ "df": 26.0, "projects": [ "Shop.src" ] }' False True (&sError) to sOut
+            Get SwsChanged of oBuilder '{ "df": 26.0, "projects": [ "Shop.src" ] }' "AppSrc" False True (&sError) to sOut
             Move (Lowercase(Replaces(" ", Replaces(Character(10), sOut, ""), ""))) to sLow
             Send Assert (sLow contains "library-dfunit") "DFUnit added"
             Send AssertFalse (sLow contains '"paths"') "no paths made"
