@@ -5,15 +5,15 @@
 // when it runs with -c. So this panel says which step runs, how long it has run, and how long it took the last
 // time, with a bar that fills against that time (or keeps moving when there is no last time). cTestBuilder's
 // RunShown sends it ShowRunProgress while it waits (phoRunPanel), and while the tests run ShowTestProgress: which
-// test runs and for how long, so a slow test and one that is stuck are told apart. No Cancel: a test run ended half-way can leave
-// the data the tests change as they left it.
+// test runs and for how long, so a slow test and one that is stuck are told apart. The cross of the window stops
+// the compile or the tests of '4. Run tests' (AllowStop, StopAsked - Nils 2026-12-30), and does nothing during any other step.
 Use cProcessStatusPanel.pkg
 Use cProgressBar.pkg
 Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
 
 Object oBuilderRunPanel is a cProcessStatusPanel
     Set Label to "Run tests"
-    Set Size to 110 300
+    Set Size to 122 300
     Set Border_Style to Border_Dialog
     Set Allow_Cancel_State to False
 
@@ -70,6 +70,35 @@ Object oBuilderRunPanel is a cProcessStatusPanel
         Set Justification_Mode to JMode_Left
         Set Label to ""
     End_Object
+
+    // How to stop the run, while it can be stopped (AllowStop)
+    Object oStopTxt is a TextBox
+        Set Location to 102 10
+        Set Size to 10 280
+        Set Auto_Size_State to False
+        Set Justification_Mode to JMode_Left
+        Set Label to ""
+    End_Object
+
+    // Whether the window's cross stops what runs. Each call forgets an earlier click.
+    Procedure AllowStop Boolean bAllow
+        Set Allow_Cancel_State to bAllow
+        Set pbCancel to False
+        Set Label of oStopTxt to (If(bAllow, "To stop the test run, click the cross in the upper right corner of this window.", ""))
+    End_Procedure
+
+    // True once the user clicked the cross while AllowStop let it stop the run. RunShown asks.
+    Function StopAsked Returns Boolean
+        Function_Return (pbCancel(Self))
+    End_Function
+
+    // The cross, or Alt+F4
+    Procedure Close_Panel
+        Forward Send Close_Panel
+        If (pbCancel(Self)) Begin
+            Set Label of oStopTxt to "Stopping..."
+        End
+    End_Procedure
 
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject

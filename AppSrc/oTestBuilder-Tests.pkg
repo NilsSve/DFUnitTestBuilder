@@ -724,6 +724,46 @@
             Send AssertFalse (BuilderEndsWithUs(0)) "no program: nothing to add"
         End_Procedure
 
+        // Stands in for the run panel: its cross is "clicked" at the third look
+        Object oStopPanel is a cObject
+            Property Integer piLooks 0
+            Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sTime
+            End_Procedure
+            Procedure ShowTestProgress String sTest String sTestTime String sStuck
+            End_Procedure
+            Function StopAsked Returns Boolean
+                Set piLooks to (piLooks(Self) + 1)
+                Function_Return (piLooks(Self) >= 3)
+            End_Function
+        End_Object
+
+        {Published = True}
+        Procedure TestBuilder_RunShownStopsWhenAsked
+            Integer iChildExit
+            Set phoRunPanel of oBuilder to oStopPanel
+            Set piLooks of oStopPanel to 0
+            // would run for a minute
+            Get RunShown of oBuilder "cmd.exe" "/c ping -n 60 127.0.0.1 >nul" "." 100 0 to iChildExit
+            Send AssertIAreEqual CI_BuilderRunStopped iChildExit "stopped"
+            Send Assert (pbRunStopped(oBuilder)) "and it says so"
+            Send AssertIAreEqual 3 (piLooks(oStopPanel)) "at the click, not later"
+            // the next program runs to its end, and is not taken for a stopped one
+            Set phoRunPanel of oBuilder to 0
+            Get RunShown of oBuilder "cmd.exe" "/c exit 7" "." 30 0 to iChildExit
+            Send AssertIAreEqual 7 iChildExit "its own exit code"
+            Send AssertFalse (pbRunStopped(oBuilder)) "not stopped"
+        End_Procedure
+
+        {Published = True}
+        Procedure TestBuilder_StoppedText
+            String sTab sText
+            Move (Character(9)) to sTab
+            Get StoppedText of oBuilder ("12" + sTab + "40" + sTab + "DUF / Calendar / Test Easter") to sText
+            Send Assert (sText contains "You stopped the tests at test 12 of 40: DUF / Calendar / Test Easter. This run has no results.") "the test that ran"
+            Get StoppedText of oBuilder "" to sText
+            Send Assert (sText contains "You stopped the tests. This run has no results.") "no progress line yet"
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_RunProgressFileLine
             String sFile sTab sCrLf

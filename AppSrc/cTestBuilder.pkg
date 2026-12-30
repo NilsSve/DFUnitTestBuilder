@@ -37,6 +37,11 @@ Use cRDCAsyncProcess.pkg     // cRDCAsyncProcess, RDCRunProgramBounded - RDCTool
 Register_Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sTime
 // ... and, while the tests run, which test runs and for how long (from DFUnit's progress file, RunShown)
 Register_Procedure ShowTestProgress String sTest String sTestTime String sStuck
+// ... and what it asks the panel: whether the user clicked its cross to stop the run
+Register_Function StopAsked Returns Boolean
+
+// RunShown's answer when the user stopped the run
+Define CI_BuilderRunStopped for -3
 
 // ---- A program the builder started ends with the builder ----------------------------------------------------------
 // A Windows job object that ends every program in it when its last handle closes. The builder keeps the only handle,
@@ -48,6 +53,7 @@ External_Function Builder_SetInformationJobObject "SetInformationJobObject" Kern
     Handle hJob Integer eInfoClass Pointer lpInfo DWord dwLength Returns Integer
 External_Function Builder_AssignProcessToJobObject "AssignProcessToJobObject" Kernel32.dll ;
     Handle hJob Handle hProcess Returns Integer
+External_Function Builder_TerminateJobObject "TerminateJobObject" Kernel32.dll Handle hJob Integer iExitCode Returns Integer
 
 Define CI_BuilderJobExtendedLimits for 9    // JobObjectExtendedLimitInformation
 
@@ -405,6 +411,8 @@ Class cTestBuilder is a cObject
         // line it read there ("" when none): "<number><tab><count><tab><full name>" of the test that runs
         Property String psRunProgressFile ""
         Property String psRunProgressLine ""
+        // The user stopped the last program RunShown ran, with the cross of the run panel
+        Property Boolean pbRunStopped False
         // The test groups that run only when asked for (pbTestGroupOnRequest) that '4. Run tests' runs too
         // (--include-group); empty = none of them. Lowercase.
         Property String[] pasAlsoRunGroups
@@ -8298,6 +8306,21 @@ Class cTestBuilder is a cObject
             ". That test may be waiting for an answer in a message box, or be stuck in a loop: run it in the Studio ('Open in Studio') to see what it does.")
     End_Function
 
+    // The report line of a test run the user stopped; sLine the last progress line (RunProgressFile), "" when there
+    // is none. Pure.
+    Function StoppedText String sLine Returns String
+        Integer iNumber
+        String sCount sName sText
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to sCount
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        Move "You stopped the tests" to sText
+        If (Trim(sLine) <> "" and iNumber >= 1 and sName <> "") Begin
+            Move (sText + " at test " + String(iNumber) + " of " + sCount + ": " + sName) to sText
+        End
+        Function_Return (sText + ". This run has no results. The stopped test could not clean up, so its test files or test data may still be there.")
+    End_Function
+
     // The progress file's line (sFile, RunProgressFile), "" when there is none yet. The test program writes the file
     // again before each test - empty first, then the new line - so it can be read half-written, or shorter than it
     // was a moment before: only the bytes read are looked at (rfReadToolOutputLines went past its array there - it
@@ -8333,13 +8356,16 @@ Class cTestBuilder is a cObject
     // such a test was skipped (DUF's DUFConsoleWriteLn test, 2026-12-26). Returns the child's exit code, or
     // CI_RDCRunToolFailedToStart / CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only
     // the panel is kept painted. When the builder ends first, the program ends with it (BuilderEndsWithUs).
+    // When the user clicks the panel's cross (StopAsked), the program is ended, pbRunStopped is True and
+    // CI_BuilderRunStopped comes back (Nils 2026-12-30).
     Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
         Handle hoProc hoPanel
-        Boolean bOk bRunning bVoid
-        Integer iWaitedMs iLimitMs iChildExit iVoid iLineSinceMs iTestSecs iPerMille
+        Boolean bOk bRunning bStopped bInJob
+        Integer iWaitedMs iLimitMs iEndMs iChildExit iVoid iLineSinceMs iTestSecs iPerMille
         String sProgressFile sProgressLine sLine
 
         Set piRunSeconds to 0
+        Set pbRunStopped to False
         Set psRunProgressLine to ""
         Get psRunProgressFile to sProgressFile
         Move "" to sProgressLine
@@ -8360,11 +8386,12 @@ Class cTestBuilder is a cObject
             Send Destroy of hoProc
             Function_Return CI_RDCRunToolFailedToStart
         End
-        Move (BuilderEndsWithUs(phProcess(hoProc))) to bVoid
+        Move (BuilderEndsWithUs(phProcess(hoProc))) to bInJob
 
         Move 0 to iWaitedMs
         Move True to bRunning
-        While (bRunning = True and iWaitedMs < iLimitMs)
+        Move False to bStopped
+        While (bRunning = True and bStopped = False and iWaitedMs < iLimitMs)
             Move (SleepEf(200)) to iVoid
             Move (iWaitedMs + 200) to iWaitedMs
             // Once a second: the test that runs, and since when - the line stays the same while one test runs
@@ -8386,15 +8413,34 @@ Class cTestBuilder is a cObject
                     Move (ProgressPerMille(Self, sProgressLine)) to iPerMille
                 End
                 Send ShowRunProgress of hoPanel iWaitedMs iPerMille (RunProgressText(Self, (iWaitedMs / 1000), iExpectedSecs))
+                Get StopAsked of hoPanel to bStopped
             End
             Get IsProcessRunning of hoProc to bRunning
         Loop
         Set piRunSeconds to ((iWaitedMs + 500) / 1000)
 
         If (bRunning = True) Begin
-            Send KillProcess of hoProc 1
+            // The job ends the program and all it started, at once: RunShown runs one program at a time, so no other is
+            // in it. KillProcess starts taskkill, which took five seconds (2026-12-30).
+            If (bInJob = True) Begin
+                Move (Builder_TerminateJobObject(ghBuilderJob, 1)) to iVoid
+            End
+            Else Begin
+                Send KillProcess of hoProc 1
+            End
+            // Neither waits for the end: the caller puts files back that the program may still hold open
+            Move 0 to iEndMs
+            While (bRunning = True and iEndMs < 5000)
+                Move (SleepEf(50)) to iVoid
+                Move (iEndMs + 50) to iEndMs
+                Get IsProcessRunning of hoProc to bRunning
+            Loop
             Send CleanUp of hoProc
             Send Destroy of hoProc
+            If (bStopped = True) Begin
+                Set pbRunStopped to True
+                Function_Return CI_BuilderRunStopped
+            End
             Function_Return CI_RDCRunToolTimedOut
         End
         Get ProcessExitCode of hoProc to iChildExit
@@ -8533,6 +8579,10 @@ Class cTestBuilder is a cObject
         Set pasCompileErrors to asShown
         If (iToolExit = 0) Begin
             Function_Return True
+        End
+        If (pbRunStopped(Self)) Begin
+            Move "You stopped the run while the test program was being compiled, so no tests ran." to asLog[SizeOfArray(asLog)]
+            Function_Return False
         End
 
         If (iToolExit = CI_RDCRunToolTimedOut) Begin
@@ -9088,6 +9138,12 @@ Class cTestBuilder is a cObject
         Get PutFilelistBack Analysis.WS.sFilelist sFilelistCopy to sPutBack
         If (sPutBack <> "") Begin
             Move sPutBack to asLog[SizeOfArray(asLog)]
+        End
+        If (pbRunStopped(Self)) Begin
+            // no results file: one the test program had begun to write is not whole
+            Move (rfDeleteFile(sResults)) to bVoid
+            Move (StoppedText(Self, psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
+            Function_Return ""
         End
         If (iExitCode = CI_RDCRunToolTimedOut) Begin
             Move (TimedOutText(Self, (CI_BuilderTestSeconds / 60), psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]

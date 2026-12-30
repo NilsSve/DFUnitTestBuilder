@@ -1672,7 +1672,10 @@ Object oTestBuilder is a cRDCView
         Set piExpectedBuildSeconds of oBuilder to (UserSettingNumber(oBuilderSettings, ("BuildSeconds " + sProgram), 0))
         Set piExpectedTestSeconds  of oBuilder to (UserSettingNumber(oBuilderSettings, ("TestSeconds " + sProgram), 0))
         Set phoRunPanel of oBuilder to oBuilderRunPanel
+        Set pbRunStopped of oBuilder to False
         Send ShowRunStep of oBuilderRunPanel "Run tests" ("Compiling the test program, " + sExe + " (df-cli)...") ""
+        // From here until the tests have run, the cross of the run panel stops the run
+        Send AllowStop of oBuilderRunPanel True
         Get BuildTestProgram of oBuilder Analysis sProgram (&asLog) to bOk
         Set psCompileMoved of oBuilder to ""
         Set psCompileTried of oBuilder to ""
@@ -1680,7 +1683,20 @@ Object oTestBuilder is a cRDCView
         // before it, and the test file it went into is Used earlier - or the Use lines tried do: all put back, and
         // compiled again without them
         Get paSavedFiles of oBuilder to aSaved
-        If (bOk = False and (iPromoted > 0 or iTried > 0) and SizeOfArray(aSaved) > 0) Begin
+        If (pbRunStopped(oBuilder)) Begin
+            // Stopped during the compile: nobody knows yet whether it compiles with the moved stubs and the Use lines
+            // tried, so the files go back as they were, and the next run moves and tries them again
+            If ((iPromoted > 0 or iTried > 0) and SizeOfArray(aSaved) > 0) Begin
+                Get RestoreSavedFiles of oBuilder to bRestored
+                If (bRestored) Begin
+                    Move "The changes to test files listed above are undone. The next '4. Run tests' makes them again." to asLog[SizeOfArray(asLog)]
+                End
+                Else Begin
+                    Move "    ! The changes to test files listed above could not all be undone. Look at the files named above." to asLog[SizeOfArray(asLog)]
+                End
+            End
+        End
+        Else If (bOk = False and (iPromoted > 0 or iTried > 0) and SizeOfArray(aSaved) > 0) Begin
             Get pasCompileErrors of oBuilder to asMoveErrors
             Get NewStubsFolder of oBuilder Analysis.WS.sHome to sStubs
             Move "" to sMoved
@@ -1830,10 +1846,15 @@ Object oTestBuilder is a cRDCView
             End
         End
         Set phoRunPanel of oBuilder to 0
+        Send AllowStop of oBuilderRunPanel False
         Send Cursor_Ready of Cursor_Control
 
         // For the Next line
-        If (sResults = "") Begin
+        If (pbRunStopped(oBuilder)) Begin
+            // as before a first run: 'click 4. Run tests'
+            Set piLastFailed to -1
+        End
+        Else If (sResults = "") Begin
             Set piLastFailed to -2
         End
         Else If (SizeOfArray(asResults) = 0) Begin
@@ -1849,6 +1870,13 @@ Object oTestBuilder is a cRDCView
         Move (AppendArray(asResults, asLog)) to asResults
         Move (InsertInArray(asResults, 0, ("---- Run tests, " + String(CurrentDateTime()) + " - " + sProgram))) to asResults
         Set pasTestResults to asResults
+        // Stopped by the user: the panel closes at once. The workspace is analyzed again only when test files changed.
+        If (pbRunStopped(oBuilder) and iPromoted = 0 and iAdded = 0 and iTried = 0) Begin
+            Send UpdateSteps
+            Send ShowReport
+            Send Stop_StatusPanel of oBuilderRunPanel
+            Procedure_Return
+        End
         // The panel stays up: AnalyzeWorkspace shows it for the analysis, and closes it once the results show
         Get AnalyzeWorkspace to bOk
     End_Procedure
