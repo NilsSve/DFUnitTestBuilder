@@ -694,6 +694,37 @@
         End_Procedure
 
         {Published = True}
+        Procedure TestBuilder_AProgramEndsWhenItsJobCloses
+            Handle hoProc hJob
+            Boolean bOk bRunning
+            Integer iVoid iWaitedMs
+            // cmd.exe and the ping it starts would run for a minute
+            Get Create (RefClass(cRDCAsyncProcess)) to hoProc
+            Get StartProcess of hoProc "cmd.exe" "/c ping -n 60 127.0.0.1 >nul" "." False to bOk
+            Send Assert bOk "the program started"
+            Move (BuilderNewJob()) to hJob
+            Send Assert (hJob <> 0) "Windows made the job"
+            Send Assert (Builder_AssignProcessToJobObject(hJob, phProcess(hoProc)) <> 0) "the program is in the job"
+            Move (SleepEf(300)) to iVoid
+            Send Assert (IsProcessRunning(hoProc)) "it runs on while the job is open"
+            // what Windows does when the builder ends
+            Move (CloseHandleEf(hJob)) to iVoid
+            Move True to bRunning
+            While (bRunning = True and iWaitedMs < 5000)
+                Move (SleepEf(50)) to iVoid
+                Move (iWaitedMs + 50) to iWaitedMs
+                Get IsProcessRunning of hoProc to bRunning
+            Loop
+            Send AssertFalse bRunning "it ended with the job"
+            If (bRunning = True) Begin
+                Send KillProcess of hoProc 1
+            End
+            Send CleanUp of hoProc
+            Send Destroy of hoProc
+            Send AssertFalse (BuilderEndsWithUs(0)) "no program: nothing to add"
+        End_Procedure
+
+        {Published = True}
         Procedure TestBuilder_RunProgressFileLine
             String sFile sTab sCrLf
             Boolean bVoid

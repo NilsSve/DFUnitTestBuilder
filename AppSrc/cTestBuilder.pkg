@@ -38,6 +38,58 @@ Register_Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sT
 // ... and, while the tests run, which test runs and for how long (from DFUnit's progress file, RunShown)
 Register_Procedure ShowTestProgress String sTest String sTestTime String sStuck
 
+// ---- A program the builder started ends with the builder ----------------------------------------------------------
+// A Windows job object that ends every program in it when its last handle closes. The builder keeps the only handle,
+// and Windows closes that when the builder ends - by its Exit button, from the Task Manager or by a crash - so a
+// compile or a test run never goes on without it (Nils 2026-12-30: the builder was closed during a long test run,
+// and UnitTests64.exe ran on). What those programs start themselves is in the job too.
+External_Function Builder_CreateJobObject "CreateJobObjectW" Kernel32.dll Pointer lpAttributes Pointer lpName Returns Handle
+External_Function Builder_SetInformationJobObject "SetInformationJobObject" Kernel32.dll ;
+    Handle hJob Integer eInfoClass Pointer lpInfo DWord dwLength Returns Integer
+External_Function Builder_AssignProcessToJobObject "AssignProcessToJobObject" Kernel32.dll ;
+    Handle hJob Handle hProcess Returns Integer
+
+Define CI_BuilderJobExtendedLimits for 9    // JobObjectExtendedLimitInformation
+
+Global_Variable Handle ghBuilderJob
+Move 0 to ghBuilderJob
+
+// A new job object that ends its programs when it is closed; 0 when Windows did not make one.
+Function BuilderNewJob Global Returns Handle
+    Handle hJob
+    UChar[] ucaLimits
+    Integer iSize iSet iVoid
+    Move (Builder_CreateJobObject(0, 0)) to hJob
+    If (hJob = 0) Begin
+        Function_Return 0
+    End
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, all zero but its LimitFlags, the DWord at byte 16:
+    // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, hex 2000
+    Move 112 to iSize
+    If (SizeOfType(Handle) = 8) Begin
+        Move 144 to iSize
+    End
+    Move (ResizeArray(ucaLimits, iSize, 0)) to ucaLimits
+    Move 32 to ucaLimits[17]
+    Move (Builder_SetInformationJobObject(hJob, CI_BuilderJobExtendedLimits, AddressOf(ucaLimits), iSize)) to iSet
+    If (iSet = 0) Begin
+        Move (CloseHandleEf(hJob)) to iVoid
+        Function_Return 0
+    End
+    Function_Return hJob
+End_Function
+
+// The running program hProcess ends when the builder does. False when Windows refused: it then runs as before.
+Function BuilderEndsWithUs Global Handle hProcess Returns Boolean
+    If (ghBuilderJob = 0) Begin
+        Move (BuilderNewJob()) to ghBuilderJob
+    End
+    If (ghBuilderJob = 0 or hProcess = 0) Begin
+        Function_Return False
+    End
+    Function_Return (Builder_AssignProcessToJobObject(ghBuilderJob, hProcess) <> 0)
+End_Function
+
 // The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
 // business processes, include files, web objects and report views.
 Define CS_BuilderSourceTypes for "src,pkg,vw,dg,sl,dd,bp,inc,wo,rv"
@@ -8280,10 +8332,10 @@ Class cTestBuilder is a cObject
     // console and reads it back needs one, and the builder has none for the test program to attach to - without it,
     // such a test was skipped (DUF's DUFConsoleWriteLn test, 2026-12-26). Returns the child's exit code, or
     // CI_RDCRunToolFailedToStart / CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only
-    // the panel is kept painted.
+    // the panel is kept painted. When the builder ends first, the program ends with it (BuilderEndsWithUs).
     Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
         Handle hoProc hoPanel
-        Boolean bOk bRunning
+        Boolean bOk bRunning bVoid
         Integer iWaitedMs iLimitMs iChildExit iVoid iLineSinceMs iTestSecs iPerMille
         String sProgressFile sProgressLine sLine
 
@@ -8308,6 +8360,7 @@ Class cTestBuilder is a cObject
             Send Destroy of hoProc
             Function_Return CI_RDCRunToolFailedToStart
         End
+        Move (BuilderEndsWithUs(phProcess(hoProc))) to bVoid
 
         Move 0 to iWaitedMs
         Move True to bRunning
