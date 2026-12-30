@@ -61,6 +61,9 @@ Object oTestBuilder is a cRDCView
     // Run tests' failed tests (-1 = none run yet, -2 = the tests did not run), and the folder Write test stubs wrote
     // into since the last analysis ("" = none)
     Property Integer piPendingStubs 0
+    // What the Next line says of the stubs with a TODO that piPendingStubs does not count: for methods the builder no
+    // longer lists (OffListStubsText); "" for none
+    Property String psOffListStubs ""
     // For buttons 2 and 3 (Step2HasWork, Step3HasWork): how many stubs '2. Write test stubs' would write now for the
     // choice under it (NewStubCount; -1 = not known: it asks first, or there is no analysis), how many it wrote by
     // that choice since the last analysis into the folder it replaces at each run, and the stub files that wait there
@@ -261,6 +264,7 @@ Object oTestBuilder is a cRDCView
         Set pbCanSetUp to True
         Set psTestWorkspace to ""
         Set piPendingStubs to 0
+        Set psOffListStubs to ""
         Set piNewStubs to -1
         Set pasNoStub to asNone
         Set pbNoStubKnown to False
@@ -304,7 +308,7 @@ Object oTestBuilder is a cRDCView
         tBuilderWorkspace WS
         tBuilderResult Analysis
         tBuilderTestFailure[] aNoBugs
-        tBuilderLeftStub[] aNoLeft
+        tBuilderLeftStub[] aNoLeft aStubs aAsked
         String[] asNone asDone
         String sSws sSettings
         Integer iSeconds iMoved
@@ -352,7 +356,10 @@ Object oTestBuilder is a cRDCView
         Set pbCanSetUp to (WS.sError = "" and CanSetUpTestProgram(oBuilder, Analysis.WS.sSwsFile))
         Set psTestWorkspace to (OtherTestWorkspace(oBuilder, Analysis))
         // the stubs the builder still asks to fill in: not those for a method it no longer lists (StubsOnRiskList, 2026-12-27)
-        Set piPendingStubs to (SizeOfArray(StubsOnRiskList(oBuilder, Analysis, PendingStubs(oBuilder, Analysis.asFiles))))
+        Get PendingStubs of oBuilder Analysis.asFiles to aStubs
+        Get StubsOnRiskList of oBuilder Analysis aStubs to aAsked
+        Set piPendingStubs to (SizeOfArray(aAsked))
+        Set psOffListStubs to (OffListStubsText(oBuilder, aStubs, aAsked))
         Set psStubsWritten to ""
         Set psAIStarted to ""
         Set psAIFinished to ""
@@ -2183,6 +2190,11 @@ Object oTestBuilder is a cRDCView
         End
         Else Begin
             Move "All tests passed." to sDone
+        End
+        // ...and the stubs no step asks to fill in: the Output Info counts them as failed or skipped, so "All tests
+        // passed" alone contradicted it (Nils 2026-12-30)
+        If (psOffListStubs(Self) <> "") Begin
+            Move (sDone + " " + psOffListStubs(Self)) to sDone
         End
         // A found bug before everything that writes or fills in tests: stubs still with a TODO, and new stubs, come
         // next, and the line says so (2026-12-25: 14 stubs held 6 found bugs back in RDCToolsLib)

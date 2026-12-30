@@ -1147,6 +1147,127 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // A stub with a number (2026-12-30): Test_Total_2 is for a second method of the name Total, and it is asked for
+        // also once a test calls Total. "All tests passed", beside 3 such stubs that failed, made no sense
+        {Published = True}
+        Procedure TestBuilder_NumberedStubs
+            tBuilderResult Analysis
+            tBuilderLeftStub[] aStubs aAsked aNone
+            String[] asLines asNames asSeen
+            String sRoot sAll
+            Boolean bOk
+
+            Send AssertSAreEqual "total" (WithoutStubNumber(oBuilder, "total_2")) "a stub file's second method"
+            Send AssertSAreEqual "total" (WithoutStubNumber(oBuilder, "total2")) "a merge's number"
+            Send AssertSAreEqual "total_" (WithoutStubNumber(oBuilder, "total_")) "no number: as it is"
+            Send AssertSAreEqual "" (WithoutStubNumber(oBuilder, "12")) "only a number"
+
+            Move (_Root(Self) + "Numbered\") to sRoot
+            Move "    Procedure Test_Total_2" to asLines[0]
+            Move "    End_Procedure" to asLines[1]
+            Send _WriteFile (sRoot + "oOrder-Tests.pkg") asLines
+            Move (sRoot + "oOrder-Tests.pkg") to asLines[0]
+            Move (ResizeArray(asLines, 1)) to asLines
+            Get TestProcedureNames of oBuilder asLines to asNames
+            Send Assert (SearchArray("total_2", asNames) >= 0) "the procedure's own name"
+            Send Assert (SearchArray("total", asNames) >= 0) "...and its method: that stub was not deleted"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+
+            // Total has a test, Recalc has none, Crc32 is a method, and Open is in NotUnitTested.txt
+            Move "Total" to Analysis.aMethods[0].sName
+            Move "Recalc" to Analysis.aMethods[1].sName
+            Move "Crc32" to Analysis.aMethods[2].sName
+            Move "Crc" to Analysis.aMethods[3].sName
+            Move "Open" to Analysis.aMethods[4].sName
+            Move CG_Logic to Analysis.aMethods[0].eGroup
+            Move CG_Logic to Analysis.aMethods[1].eGroup
+            Move CG_Logic to Analysis.aMethods[2].eGroup
+            Move CG_Logic to Analysis.aMethods[3].eGroup
+            Move CG_Logic to Analysis.aMethods[4].eGroup
+            Move Analysis.aMethods[1] to Analysis.aRisk[0]
+            Move Analysis.aMethods[4] to Analysis.aNotTested[0]
+            Move "total_2" to aStubs[0].sName
+            Move "Total_2" to aStubs[0].sMethod
+            Move "recalc" to aStubs[1].sName
+            Move "Recalc" to aStubs[1].sMethod
+            Move "total" to aStubs[2].sName
+            Move "crc32" to aStubs[3].sName
+            Move "open_2" to aStubs[4].sName
+            Move "gone_2" to aStubs[5].sName
+            Move "C:\WS\DFUnitTests\oOrder-Tests.pkg" to aStubs[0].sFile
+            Move aStubs[0].sFile to aStubs[1].sFile
+            Move aStubs[0].sFile to aStubs[2].sFile
+            Move aStubs[0].sFile to aStubs[3].sFile
+            Move aStubs[0].sFile to aStubs[4].sFile
+            Move "C:\WS\DFUnitTests\oShop-Tests.pkg" to aStubs[5].sFile
+            Get StubsOnRiskList of oBuilder Analysis aStubs to aAsked
+            Send AssertIAreEqual 2 (SizeOfArray(aAsked)) "Total_2 and Recalc"
+            If (SizeOfArray(aAsked) = 2) Begin
+                Send AssertSAreEqual "total_2" aAsked[0].sName "a second Total: asked for, though Total has a test"
+                Send AssertSAreEqual "recalc" aAsked[1].sName
+            End
+
+            Send AssertSAreEqual "4 test stubs are not filled in, but their methods need no test any more: delete these test stubs. They are in: oOrder-Tests.pkg, oShop-Tests.pkg." (OffListStubsText(oBuilder, aStubs, aAsked)) "the others, and where they are"
+            Send AssertSAreEqual "" (OffListStubsText(oBuilder, aAsked, aAsked)) "all asked for: nothing to say"
+            Send AssertSAreEqual "" (OffListStubsText(oBuilder, aNone, aNone)) "no stubs"
+            Move aStubs[5] to aNone[0]
+            Send AssertSAreEqual "1 test stub is not filled in, but its method needs no test any more: delete the test stub. It is in: oShop-Tests.pkg." (OffListStubsText(oBuilder, aNone, aAsked)) "one"
+            Move True to aNone[0].bMarked
+            Send AssertSAreEqual "" (OffListStubsText(oBuilder, aNone, aAsked)) "a // Left: line: 'Stubs left...' shows it"
+
+            // AGENTS.md lists Total_2 to fill in, not under "skip these"
+            Move (StrJoinFromArray(AgentStubLines(oBuilder, Analysis, aAsked, "C:\WS\"), Character(10))) to sAll
+            Send Assert (sAll contains "1. `Recalc`") "the riskiest first"
+            Send Assert (sAll contains "2. `Test_Total_2` - for a second method of the same name") "then the stub with a number"
+            Send AssertFalse (sAll contains "Not asked for any more") "none to skip"
+        End_Procedure
+
+        // A method declared twice in a file, once per DataFlex release, gets one stub; two objects' methods of one name
+        // get one each
+        {Published = True}
+        Procedure TestBuilder_MethodDeclaredPerRelease
+            tBuilderResult Analysis
+            String[] asLines asNone asLog
+            tBuilderWorkspace WS
+            String sRoot sAll
+            Integer iWritten
+            Boolean bOk
+            Move (_Root(Self) + "PerRelease\") to sRoot
+            Move '{ "df": 26.0, "workspaceName": "Shop", "paths": { "appSrc": [ "AppSrc" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop26.sws") asLines
+            Move "#IF (OldRelease)" to asLines[0]
+            Move "Class cOrder is a cObject" to asLines[1]
+            Move "    Function Total Integer iA Returns Integer" to asLines[2]
+            Move "        If (iA > 5) Move 5 to iA" to asLines[3]
+            Move "        Function_Return iA" to asLines[4]
+            Move "    End_Function" to asLines[5]
+            Move "End_Class" to asLines[6]
+            Move "#ELSE" to asLines[7]
+            Move "Class cOrder is a cObject" to asLines[8]
+            Move "    Function Total Integer iA Returns Integer" to asLines[9]
+            Move "        If (iA > 6) Move 6 to iA" to asLines[10]
+            Move "        Function_Return iA" to asLines[11]
+            Move "    End_Function" to asLines[12]
+            Move "End_Class" to asLines[13]
+            Move "#ENDIF" to asLines[14]
+            Send _WriteFile (sRoot + "AppSrc\cOrder.pkg") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop26.sws") to WS
+            Get Analyze of oBuilder WS to Analysis
+            Send AssertIAreEqual 2 (SizeOfArray(Analysis.aRisk)) "both are read"
+            Set psKeptTestsFolder of oBuilder to ""
+            Send AssertIAreEqual 1 (NewStubCountIn(oBuilder, Analysis, 20, asNone)) "one stub to write"
+            Get WriteStubs of oBuilder Analysis 20 (sRoot + "Stubs") (&asLog) to iWritten
+            Send AssertIAreEqual 1 iWritten "one written"
+            Move (StrJoinFromArray(rfReadEncodedFileAsStringArray(sRoot + "Stubs\oOrder-Tests.pkg"), Character(10))) to sAll
+            Send Assert (sAll contains "Procedure Test_Total") "its stub"
+            Send AssertFalse (sAll contains "Test_Total_2") "no second one"
+
+            Move "" to Analysis.aRisk[0].sClass
+            Move "" to Analysis.aRisk[1].sClass
+            Send AssertIAreEqual 2 (NewStubCountIn(oBuilder, Analysis, 20, asNone)) "in no class: two objects' methods, two stubs"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         // How far down the riskiest methods a choice of N new stubs goes: past the ones with a test or a stub, to N
         // without; every method when there are fewer
         {Published = True}

@@ -1322,9 +1322,25 @@ Class cTestBuilder is a cObject
         Function_Return (If(bOk, iAdded, -1))
     End_Function
 
+    // A test procedure's name (without its Test_) without the number at its end: total for Total2, the name a merge
+    // gives when Total is taken, and for Total_2, a stub file's second method of that name (FixtureFile). As it is when
+    // it has no number. Pure.
+    Function WithoutStubNumber String sName Returns String
+        Integer iLength
+        Move (Length(sName)) to iLength
+        While (sName <> "" and Pos(Right(sName, 1), "0123456789") > 0)
+            Move (Left(sName, (Length(sName) - 1))) to sName
+        Loop
+        If (Length(sName) < iLength and Right(sName, 1) = "_") Begin
+            Move (Left(sName, (Length(sName) - 1))) to sName
+        End
+        Function_Return sName
+    End_Function
+
     // The methods the test files of asFiles (IsTestFileName) have a test procedure for, filled in or not, lowercase:
     // X for each Procedure Test_X - and X without the number a merge gives a name taken (Test_Total2: total2 and
-    // total). Pure, but for reading the files.
+    // total), or a stub file's second method of a name (Test_Total_2: total_2 and total). Pure, but for reading the
+    // files.
     Function TestProcedureNames String[] asFiles Returns String[]
         String[] asCode asNames
         String sLow sName
@@ -1343,9 +1359,7 @@ Class cTestBuilder is a cObject
                         If (sName <> "" and SearchArray(sName, asNames) = -1) Begin
                             Move sName to asNames[SizeOfArray(asNames)]
                         End
-                        While (sName <> "" and Pos(Right(sName, 1), "0123456789") > 0)
-                            Move (Left(sName, (Length(sName) - 1))) to sName
-                        Loop
+                        Get WithoutStubNumber sName to sName
                         If (sName <> "" and SearchArray(sName, asNames) = -1) Begin
                             Move sName to asNames[SizeOfArray(asNames)]
                         End
@@ -3074,14 +3088,32 @@ Class cTestBuilder is a cObject
         Function_Return (AppendArray(AppendArray(asPending, asTested), asRecorded))
     End_Function
 
+    // False when MethodInfo is a method asSeen has already, declared a second time for another DataFlex release
+    // (MethodKey) - one stub is for both. Else True, and asSeen gets it. Pure.
+    Function IsNewMethod tCoverageMethod MethodInfo String[] ByRef asSeen Returns Boolean
+        String sKey
+        Get MethodKey of (phoCoverage(Self)) MethodInfo to sKey
+        If (sKey = "") Begin
+            Function_Return True
+        End
+        If (SearchArray(sKey, asSeen) >= 0) Begin
+            Function_Return False
+        End
+        Move sKey to asSeen[SizeOfArray(asSeen)]
+        Function_Return True
+    End_Function
+
     // How many of the iTop riskiest methods no test calls are not in asNoStub (NoStubNames, lowercase): the stubs
     // WriteStubs would write for that choice. Pure.
     Function NewStubCountIn tBuilderResult Analysis Integer iTop String[] asNoStub Returns Integer
+        String[] asSeen
         Integer iItem iCount
         Get TopCount Analysis iTop to iTop
         For iItem from 0 to (iTop - 1)
             If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asNoStub) = -1) Begin
-                Increment iCount
+                If (IsNewMethod(Self, Analysis.aRisk[iItem], &asSeen)) Begin
+                    Increment iCount
+                End
             End
         Loop
         Function_Return iCount
@@ -3093,15 +3125,18 @@ Class cTestBuilder is a cObject
     // methods that moved into a fixed riskiest 20 since the last round (2026-12-25, RDCToolsLib: one stub a round, with
     // 131 methods left). 0 for iWanted 0 or less. Pure.
     Function TopForNewStubs tBuilderResult Analysis Integer iWanted String[] asNoStub Returns Integer
+        String[] asSeen
         Integer iItem iNew
         If (iWanted <= 0) Begin
             Function_Return 0
         End
         For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
             If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asNoStub) = -1) Begin
-                Increment iNew
-                If (iNew = iWanted) Begin
-                    Function_Return (iItem + 1)
+                If (IsNewMethod(Self, Analysis.aRisk[iItem], &asSeen)) Begin
+                    Increment iNew
+                    If (iNew = iWanted) Begin
+                        Function_Return (iItem + 1)
+                    End
                 End
             End
         Loop
@@ -3125,7 +3160,7 @@ Class cTestBuilder is a cObject
     Function WriteStubs tBuilderResult Analysis Integer iTop String sFolder String[] ByRef asLog Returns Integer
         tCoverageMethod[] aFileMethods aNone
         tRFSearchResult[] aKept
-        String[] asDone asExisting asOut asUsed asPending asTested asRecorded asRecord
+        String[] asDone asExisting asOut asUsed asPending asTested asRecorded asRecord asSeen
         String sShown sFixture sStubFile sNote sWritten sRecord sLow
         Handle hoCoverage hoPanel
         Integer iItem iInner iWritten iSuffix iPos iTested iDeleted
@@ -3180,7 +3215,9 @@ Class cTestBuilder is a cObject
                     Move (Lowercase(Analysis.aRisk[iInner].sName)) to sLow
                     If (Analysis.aRisk[iInner].sFile = Analysis.aRisk[iItem].sFile and SearchArray(sLow, asPending) = -1 and ;
                         SearchArray(sLow, asTested) = -1 and SearchArray(sLow, asRecorded) = -1) Begin
-                        Move Analysis.aRisk[iInner] to aFileMethods[SizeOfArray(aFileMethods)]
+                        If (IsNewMethod(Self, Analysis.aRisk[iInner], &asSeen)) Begin
+                            Move Analysis.aRisk[iInner] to aFileMethods[SizeOfArray(aFileMethods)]
+                        End
                     End
                 Loop
                 If (SizeOfArray(aFileMethods) > 0) Begin
@@ -7276,21 +7313,75 @@ Class cTestBuilder is a cObject
     // The stubs of aStubs (PendingStubs) whose method is on the list of methods no test calls (Analysis.aRisk): the stubs
     // the builder still asks to fill in. A stub off that list is for a method of a file now left out - a generated COM
     // proxy file, say (2026-12-27: DUF's 166 stubs for the Chilkat XML wrapper) - or one renamed, deleted or named in
-    // NotUnitTested.txt. Pure.
+    // NotUnitTested.txt. A stub with a number, Test_X_2, is for a second method of the name X: it is asked for as long
+    // as X is a method worth a test, also once a test calls X - that is the first one's test (2026-12-30, DFAbout:
+    // "All tests passed", beside 3 such stubs that failed). Pure.
     Function StubsOnRiskList tBuilderResult Analysis tBuilderLeftStub[] aStubs Returns tBuilderLeftStub[]
         tBuilderLeftStub[] aOut
-        String[] asRisk
+        String[] asRisk asMethods asNotTested
+        String sBase
         Integer iItem
         For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
             Move (Lowercase(Analysis.aRisk[iItem].sName)) to asRisk[iItem]
         Loop
         Move (SortArray(asRisk)) to asRisk
+        For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+            If (Analysis.aMethods[iItem].eGroup = CG_Logic) Begin
+                Move (Lowercase(Analysis.aMethods[iItem].sName)) to asMethods[SizeOfArray(asMethods)]
+            End
+        Loop
+        Move (SortArray(asMethods)) to asMethods
+        For iItem from 0 to (SizeOfArray(Analysis.aNotTested) - 1)
+            Move (Lowercase(Analysis.aNotTested[iItem].sName)) to asNotTested[iItem]
+        Loop
         For iItem from 0 to (SizeOfArray(aStubs) - 1)
             If (BinarySearchArray(aStubs[iItem].sName, asRisk) >= 0) Begin
                 Move aStubs[iItem] to aOut[SizeOfArray(aOut)]
             End
+            Else If (BinarySearchArray(aStubs[iItem].sName, asMethods) < 0) Begin
+                Get WithoutStubNumber aStubs[iItem].sName to sBase
+                If (sBase <> aStubs[iItem].sName and SearchArray(sBase, asNotTested) = -1 and ;
+                    (BinarySearchArray(sBase, asRisk) >= 0 or BinarySearchArray(sBase, asMethods) >= 0)) Begin
+                    Move aStubs[iItem] to aOut[SizeOfArray(aOut)]
+                End
+            End
         Loop
         Function_Return aOut
+    End_Function
+
+    // What the Next line says of the stubs of aStubs (PendingStubs) that aAsked (StubsOnRiskList) leaves out: their
+    // methods need no test any more, so no step asks to fill them in, but each run counts them as failed or skipped. With
+    // their test files, at most 3 named. Not those with a CS_BuilderLeftMark line: 'Stubs left...' shows them. "" for
+    // none. Pure.
+    Function OffListStubsText tBuilderLeftStub[] aStubs tBuilderLeftStub[] aAsked Returns String
+        String[] asAsked asFiles
+        String sFile sFiles
+        Integer iItem iCount
+        For iItem from 0 to (SizeOfArray(aAsked) - 1)
+            Move aAsked[iItem].sName to asAsked[iItem]
+        Loop
+        For iItem from 0 to (SizeOfArray(aStubs) - 1)
+            If (aStubs[iItem].bMarked = False and SearchArray(aStubs[iItem].sName, asAsked) = -1) Begin
+                Increment iCount
+                Move (Mid(aStubs[iItem].sFile, Length(aStubs[iItem].sFile), (RightPos("\", aStubs[iItem].sFile) + 1))) to sFile
+                If (SearchArray(sFile, asFiles) = -1) Begin
+                    Move sFile to asFiles[SizeOfArray(asFiles)]
+                End
+            End
+        Loop
+        If (iCount = 0) Begin
+            Function_Return ""
+        End
+        For iItem from 0 to ((SizeOfArray(asFiles) min 3) - 1)
+            Move (sFiles + If((iItem = 0), "", ", ") + asFiles[iItem]) to sFiles
+        Loop
+        If (SizeOfArray(asFiles) > 3) Begin
+            Move (sFiles + " and " + String(SizeOfArray(asFiles) - 3) + If((SizeOfArray(asFiles) = 4), " more file", " more files")) to sFiles
+        End
+        If (iCount = 1) Begin
+            Function_Return ("1 test stub is not filled in, but its method needs no test any more: delete the test stub. It is in: " + sFiles + ".")
+        End
+        Function_Return (String(iCount) + " test stubs are not filled in, but their methods need no test any more: delete these test stubs. They are in: " + sFiles + ".")
     End_Function
 
     // The files AGENTS.md's list of stubs is read from: the workspace's files (Analysis.asFiles), and the .pkg files in
@@ -7328,6 +7419,7 @@ Class cTestBuilder is a cObject
     // it is risky; and the stubs whose method is not on that list (StubsOnRiskList), apart - not to fill in, at most
     // CI_BuilderOffListShown of them named. Pure.
     Function AgentStubLines tBuilderResult Analysis tBuilderLeftStub[] aPending String sHome Returns String[]
+        tBuilderLeftStub[] aAsked
         String[] asOut asListed
         String sShown sClass
         Handle hoCoverage
@@ -7342,7 +7434,8 @@ Class cTestBuilder is a cObject
         Loop
         Move "## The stubs to fill in, riskiest first" to asOut[SizeOfArray(asOut)]
         Move "" to asOut[SizeOfArray(asOut)]
-        If (SizeOfArray(StubsOnRiskList(Self, Analysis, aPending)) - iLeft <= 0) Begin
+        Get StubsOnRiskList Analysis aPending to aAsked
+        If (SizeOfArray(aAsked) - iLeft <= 0) Begin
             Move "There are no stubs to fill in now: no test file has a stub with a TODO in it for a method the builder lists." to asOut[SizeOfArray(asOut)]
         End
         Else Begin
@@ -7363,6 +7456,16 @@ Class cTestBuilder is a cObject
                         " - " + Reason(hoCoverage, Analysis.aRisk[iItem]) + " - its stub: `" + ShownPath(hoCoverage, aPending[iStub].sFile, sHome) + "`") to asOut[SizeOfArray(asOut)]
                 End
             Loop
+        Loop
+        // the stubs with a number: a second method of a name (StubsOnRiskList)
+        For iStub from 0 to (SizeOfArray(aAsked) - 1)
+            If (aAsked[iStub].bMarked = False and SearchArray(aAsked[iStub].sName, asListed) = -1) Begin
+                Increment iNumber
+                Move aAsked[iStub].sName to asListed[SizeOfArray(asListed)]
+                Move (String(iNumber) + ". `Test_" + aAsked[iStub].sMethod + "` - for a second method of the same name in that source file. Delete the stub when the two are" + ;
+                    " one method written once per DataFlex release (`#IF` ... `#ELSE` ... `#ENDIF`): only one of them is compiled - its stub: `" + ;
+                    ShownPath(hoCoverage, aAsked[iStub].sFile, sHome) + "`") to asOut[SizeOfArray(asOut)]
+            End
         Loop
         If (iNumber > 0) Begin
             Move "" to asOut[SizeOfArray(asOut)]

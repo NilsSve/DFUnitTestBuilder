@@ -1025,6 +1025,20 @@ Class cTestCoverage is a cObject
         Function_Return CI_CoverageTopCount
     End_Function
 
+    // What a method is declared as - its file, class and message - for one declared twice, once per DataFlex release
+    // (#IF (!@ < 200) ... #ELSE ... #ENDIF): both have the same key, and only one of them is compiled, so they get one
+    // stub (2026-12-30, DFAbout: a second stub, Test_X_2, that nothing asked to fill in). "" for a method of an
+    // object, which is no such copy: two buttons in a file each have their OnClick. Pure.
+    Function MethodKey tCoverageMethod MethodInfo Returns String
+        If (MethodInfo.sMessage = "") Begin
+            Function_Return ""
+        End
+        If (MethodInfo.sClass = "" and not((Lowercase(MethodInfo.sDecl) + " ") contains " global ")) Begin
+            Function_Return ""
+        End
+        Function_Return (Lowercase(MethodInfo.sFile + "|" + MethodInfo.sClass + "|" + MethodInfo.sMessage))
+    End_Function
+
     // A whole test fixture file of stubs for the methods of ONE source file: a header that says what it is, the Use
     // line for the source file, and an Object ... is a cTestFixture holding a TestStub for each of aMethods, in their
     // order. Two methods with the same name (a Function and a Procedure Set, or two classes in the file) would give
