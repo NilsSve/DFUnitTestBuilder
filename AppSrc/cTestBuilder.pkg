@@ -4834,6 +4834,43 @@ Class cTestBuilder is a cObject
         Function_Return ""
     End_Function
 
+    // Another workspace file in the folder of Analysis's own whose workspace has a test program (ExistingTestProgram), full
+    // path: a library's tests can be in a workspace file of their own, so that the one others install does not name them
+    // (DFAboutDev26.0.sws beside RDC-DFAbout-Library.sws, Nils 2026-12-30). A DataFlex 26 one before one of an earlier
+    // release. "" when there is none, and when Analysis's workspace has a test program itself.
+    Function OtherTestWorkspace tBuilderResult Analysis Returns String
+        tBuilderResult Other EmptyResult
+        tRFSearchResult[] aFound
+        String sFolder sFile sIni
+        Integer iItem
+
+        If (Analysis.WS.sSwsFile = "" or Analysis.WS.sError <> "" or ExistingTestProgram(Self, Analysis) <> "") Begin
+            Function_Return ""
+        End
+        Move "" to sIni
+        Move (Left(Analysis.WS.sSwsFile, RightPos("\", Analysis.WS.sSwsFile))) to sFolder
+        Move (rfFileSearch((sFolder + "*.sws"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move (sFolder + aFound[iItem].sFilename) to sFile
+            If (Lowercase(Right(sFile, 4)) = ".sws" and Lowercase(sFile) <> Lowercase(Analysis.WS.sSwsFile)) Begin
+                Move EmptyResult to Other
+                Get ReadWorkspace sFile to Other.WS
+                If (Other.WS.sError = "") Begin
+                    Move (SourceFiles(Self, Other.WS)) to Other.asFiles
+                    If (ExistingTestProgram(Self, Other) <> "") Begin
+                        If (Other.WS.bIni = False) Begin
+                            Function_Return sFile
+                        End
+                        If (sIni = "") Begin
+                            Move sFile to sIni
+                        End
+                    End
+                End
+            End
+        Loop
+        Function_Return sIni
+    End_Function
+
     // The files the iTop riskiest methods are in, as a Use line names them (the file name), each once, in the order
     // of their riskiest method. An include file (.inc) is left out: the file that includes it is the one to Use. Pure.
     Function FilesUnderTest tBuilderResult Analysis Integer iTop Returns String[]

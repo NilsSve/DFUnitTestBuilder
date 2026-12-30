@@ -3628,6 +3628,37 @@
             Move (rfRemoveFolderTree(sRoot)) to bOk
         End_Procedure
 
+        // The tests in a workspace file of their own, beside the library's (Nils 2026-12-30, DFAbout)
+        {Published = True}
+        Procedure TestBuilder_OtherTestWorkspace
+            tBuilderResult Analysis
+            String[] asLines
+            String sRoot
+            Boolean bOk
+            Move (_Root(Self) + "TwoFiles\") to sRoot
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+            Send _WriteFile (sRoot + "cOrder.pkg") (_SamplePackage(Self))
+            Move '{ "df": 26.0 }' to asLines[0]
+            Send _WriteFile (sRoot + "Shop.sws") asLines
+            Move "this is no workspace file" to asLines[0]
+            Send _WriteFile (sRoot + "Broken.sws") asLines
+            Get ReadWorkspace of oBuilder (sRoot + "Shop.sws") to Analysis.WS
+            Get Analyze of oBuilder Analysis.WS to Analysis
+            Send AssertSAreEqual "" (OtherTestWorkspace(oBuilder, Analysis)) "no other one has tests; a file that cannot be read is passed over"
+
+            Move '{ "df": 26.0, "paths": { "appSrc": [ ".", "DFUnitTests" ] } }' to asLines[0]
+            Send _WriteFile (sRoot + "ShopDev.sws") asLines
+            Send AssertSAreEqual "" (OtherTestWorkspace(oBuilder, Analysis)) "it has no test program yet"
+            Move "Object oTestApplication is a cDFUnitTestApplication" to asLines[0]
+            Send _WriteFile (sRoot + "DFUnitTests\UnitTests.src") asLines
+            Send AssertSAreEqual (sRoot + "ShopDev.sws") (OtherTestWorkspace(oBuilder, Analysis)) "the one with the tests"
+
+            Get ReadWorkspace of oBuilder (sRoot + "ShopDev.sws") to Analysis.WS
+            Get Analyze of oBuilder Analysis.WS to Analysis
+            Send AssertSAreEqual "" (OtherTestWorkspace(oBuilder, Analysis)) "it has the test program itself"
+            Move (rfRemoveFolderTree(sRoot)) to bOk
+        End_Procedure
+
         {Published = True}
         Procedure TestBuilder_HomeFromPrograms
             Send AssertSAreEqual "..\" (HomeFromPrograms(oBuilder, "C:\WS\Programs\", "C:\WS\"))

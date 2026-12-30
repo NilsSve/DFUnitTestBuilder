@@ -54,6 +54,9 @@ Object oTestBuilder is a cRDCView
     // False for one of an earlier release: step 2 writes test stubs there, even without a test program (2026-12-18:
     // a DataFlex 25 workspace was offered Set up test program, refused it, and was never offered anything else)
     Property Boolean pbCanSetUp True
+    // The other workspace file in the folder that has the test program, when this one has none (OtherTestWorkspace), full
+    // path; "" when there is none. Step 2 then offers to open that one (Nils 2026-12-30)
+    Property String psTestWorkspace ""
     // For the Next line: the stubs still with a TODO (-1 = not known: set up since the last analysis), the last
     // Run tests' failed tests (-1 = none run yet, -2 = the tests did not run), and the folder Write test stubs wrote
     // into since the last analysis ("" = none)
@@ -256,6 +259,7 @@ Object oTestBuilder is a cRDCView
         Set pasTestResults to asNone
         Set pbHasTestProgram to False
         Set pbCanSetUp to True
+        Set psTestWorkspace to ""
         Set piPendingStubs to 0
         Set piNewStubs to -1
         Set pasNoStub to asNone
@@ -346,6 +350,7 @@ Object oTestBuilder is a cRDCView
         // Run tests needs a test program to compile: Set up test program writes one
         Set pbHasTestProgram to (WS.sError = "" and ExistingTestProgram(oBuilder, Analysis) <> "")
         Set pbCanSetUp to (WS.sError = "" and CanSetUpTestProgram(oBuilder, Analysis.WS.sSwsFile))
+        Set psTestWorkspace to (OtherTestWorkspace(oBuilder, Analysis))
         // the stubs the builder still asks to fill in: not those for a method it no longer lists (StubsOnRiskList, 2026-12-27)
         Set piPendingStubs to (SizeOfArray(StubsOnRiskList(oBuilder, Analysis, PendingStubs(oBuilder, Analysis.asFiles))))
         Set psStubsWritten to ""
@@ -1926,13 +1931,46 @@ Object oTestBuilder is a cRDCView
         Send vShellExecute "open" sStudio ('"-x' + sSws + '"') (Left(sSws, RightPos("\", sSws)))
     End_Procedure
 
+    // sFile's name without its folder. Pure.
+    Function FileNameOf String sFile Returns String
+        Function_Return (Mid(sFile, Length(sFile), (RightPos("\", sFile) + 1)))
+    End_Function
+
+    // The workspace file with the test program (psTestWorkspace) opened in place of this one, after a Yes, and analyzed.
+    // False: step 2 goes on with this file, to '2. Set up test program', which asks first.
+    Function OpenTestWorkspace Returns Boolean
+        String sTests sCRLF sThis
+        Integer iAnswer
+        Boolean bOk
+        Move (Character(13) + Character(10)) to sCRLF
+        Get psTestWorkspace to sTests
+        Move (FileNameOf(Self, psAnalyzed(Self))) to sThis
+        Get FTYesNoBox (sThis + " has no test program, but another workspace file in the same folder has one: " + FileNameOf(Self, sTests) + "." + sCRLF + sCRLF + ;
+            "Open " + FileNameOf(Self, sTests) + " in the builder now?" + sCRLF + sCRLF + ;
+            "Yes: the builder opens that file and analyzes it." + sCRLF + sCRLF + ;
+            If(pbCanSetUp(Self), ("No: the builder asks whether to set up a test program for " + sThis + " too."), "No: nothing is changed.")) "Open test workspace" MB_DEFBUTTON1 to iAnswer
+        If (iAnswer <> MBR_Yes) Begin
+            Function_Return (pbCanSetUp(Self) = False)
+        End
+        Send ShowValue of (oWorkspace_fm(oWorkspaceHost(Self))) sTests
+        Get AnalyzeWorkspace to bOk
+        Function_Return True
+    End_Function
+
     // Step 2: a workspace without a test program gets one (Set up test program); one that has it gets stubs for its
-    // next riskiest methods (Write test stubs). Which one, the analysis tells - made first when there is none.
+    // next riskiest methods (Write test stubs). One whose tests are in another workspace file of the same folder:
+    // that file is opened (OpenTestWorkspace). Which one, the analysis tells - made first when there is none.
     Procedure Step2
         String sSws
         Get psShown of (oWorkspace_fm(oWorkspaceHost(Self))) to sSws
         If ((Trim(sSws) <> psAnalyzed(Self)) or (psAnalyzed(Self) = "")) Begin
             If (AnalyzeWorkspace(Self) = False) Begin
+                Procedure_Return
+            End
+        End
+        If (pbHasTestProgram(Self) = False and psTestWorkspace(Self) <> "") Begin
+            If (OpenTestWorkspace(Self)) Begin
+                Send UpdateSteps
                 Procedure_Return
             End
         End
@@ -2107,6 +2145,10 @@ Object oTestBuilder is a cRDCView
             End
             Function_Return (psAIStarted(Self) + " When it has finished, click 1. Analyze - then this line says what is next.")
         End
+        // the tests are in another workspace file of the same folder
+        If (pbHasTestProgram(Self) = False and psTestWorkspace(Self) <> "") Begin
+            Function_Return ("click 2. Open test workspace. This workspace file has no test program, but " + FileNameOf(Self, psTestWorkspace(Self)) + " in the same folder has one: the builder opens that file and analyzes it.")
+        End
         // a workspace of an earlier release than DataFlex 26: stubs, but no test program set up from here
         If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) = False) Begin
             If (psStubsWritten(Self) <> "") Begin
@@ -2237,7 +2279,10 @@ Object oTestBuilder is a cRDCView
         String sNext
         // Which one is known only after an analysis: until then the step both have. It names how many stubs it writes,
         // when that is known and it has some to write.
-        If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) and psAnalyzed(Self) <> "") Begin
+        If (pbHasTestProgram(Self) = False and psTestWorkspace(Self) <> "") Begin
+            Send UpdateCaption of (oStep2_btn(oViewHost(Self))) "2. Open test workspace..."
+        End
+        Else If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) and psAnalyzed(Self) <> "") Begin
             Send UpdateCaption of (oStep2_btn(oViewHost(Self))) "2. Set up test program..."
         End
         Else If (piNewStubs(Self) > 0 and Step2HasWork(Self)) Begin
@@ -2618,7 +2663,7 @@ Object oTestBuilder is a cRDCView
             Set piColumnSpan to 25
             Set piRowIndex to 2
             Set psCaption to "2. Write test stubs"
-            Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. A workspace with a test program: write stubs for its next riskiest methods into DFUnitTests\Stubs"
+            Set psToolTip to "A workspace without unit tests: write a DFUnit test program, with a stub for each of the riskiest methods, and name it in the workspace file. When another workspace file in the same folder has the test program: open that file. A workspace with a test program: write stubs for its next riskiest methods into DFUnitTests\Stubs"
 
             Procedure OnButtonClick
                 If (AIWorkingAllows(oTestBuilder, psCaption(Self))) Begin
