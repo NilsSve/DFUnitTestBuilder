@@ -1631,9 +1631,9 @@ Class cTestBuilder is a cObject
         End
         Else Begin
             Move "// The methods an Add more tests round of DFUnitTestBuilder added tests for, one a line - or that rounds added" to asOut[0]
-            Move "// none for, said after the name. The next round gets the next ones on the Need more tests list. Take a line" to asOut[1]
-            Move "// out to give that method another round, add one to leave a method out of the rounds; delete the file to" to asOut[2]
-            Move "// give them all one." to asOut[3]
+            Move "// none for, said after the name. The next round gets the next ones on the Need more tests list. Delete a" to asOut[1]
+            Move "// line to have 3. Add more tests go through that method once more, add one to have it skip a method, and" to asOut[2]
+            Move "// delete the file to have it go through all of them once more." to asOut[3]
         End
         Get StubsRecordNames sRecord to asDone
         Move 0 to iAdded
@@ -2632,7 +2632,7 @@ Class cTestBuilder is a cObject
             Move (String(SizeOfArray(Analysis.asMoreReleased)) + If((SizeOfArray(Analysis.asMoreReleased) = 1), " method leaves", " methods leave") + ;
                 " the Need more tests list: " + String(CI_BuilderMoreRounds) + " rounds of 3. Add more tests added no test for " + ;
                 If((SizeOfArray(Analysis.asMoreReleased) = 1), "it", "them") + " (" + StrJoinFromArray(Analysis.asMoreReleased, ", ") + "). " + ;
-                CS_BuilderMoreRecord + " says so; take a line out to give a method another round.") to asOut[SizeOfArray(asOut)]
+                CS_BuilderMoreRecord + " names them. To have 3. Add more tests go through a method once more, delete its line in that file.") to asOut[SizeOfArray(asOut)]
         End
         // a test switched off is easily forgotten
         If (SizeOfArray(Analysis.aSwitchedOff) = 1) Begin

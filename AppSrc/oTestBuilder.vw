@@ -2167,10 +2167,11 @@ Object oTestBuilder is a cRDCView
         If (sLeft <> "") Begin
             Function_Return (sDone + sLeft)
         End
-        // The Need more tests list used up: every method on it has had an Add more tests round
+        // The Need more tests list used up: every method on it has had an Add more tests round. "To give them another",
+        // as it said before, left the reader asking: give what, another what (Nils 2026-12-30)
         If (Analysis.iMoreDone > 0) Begin
-            Move (" Each method on the Need more tests list has had a round of 3. Add more tests. To give them another, delete " + ;
-                MoreRecordFile(oBuilder, Analysis.WS) + ".") to sMoreDone
+            Move (" 3. Add more tests has no methods left to add tests for. If you want the AI tool to go through the same methods once more, delete the file " + ;
+                MoreRecordFile(oBuilder, Analysis.WS) + " and run 1. Analyze again.") to sMoreDone
         End
         // the methods without a test whose stub was deleted: no step writes them a stub again, so "has a test or a stub"
         // was not true of them (2026-12-18)
