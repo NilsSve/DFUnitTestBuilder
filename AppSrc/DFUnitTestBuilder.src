@@ -54,6 +54,8 @@ Use cRDCTooltipController.pkg
 Object oToolTipController is a cRDCTooltipController
 End_Object
 
+// The help page, on F1 and in the Help menu
+Use BuilderHelp.pkg
 Use oEditContextMenu.pkg
 // The window that shows while Run tests compiles and runs the test program (oTestBuilder.vw)
 Use BuilderRunPanel.pkg
@@ -65,6 +67,12 @@ Object oMain is a Panel
     Set Location to 4 3
     Set Size to 380 620
     Set Icon to "UnitTestBuilder.ico"
+
+    // F1 anywhere in the window: the web controls pass it on. No psShortcut on the menu item: it would open the page twice.
+    On_Key Key_F1 Send ShowHelpPage
+    Procedure ShowHelpPage
+        Send BuilderShowHelp
+    End_Procedure
 
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject
@@ -93,6 +101,15 @@ Object oMain is a Panel
                 Set psCaption to "&Help"
                 Set psDescription to "About the program, and where to report a bug."
                 Set psToolTip to "Help"
+
+                Object oHelpPageMenuItem is a cCJMenuItem
+                    Set psCaption to "How to use the program (F1)"
+                    Set psDescription to "The help page, in your web browser"
+                    Set psImage to "ActionHelp.ico"
+                    Procedure OnExecute Variant vCommandBarControl
+                        Send BuilderShowHelp
+                    End_Procedure
+                End_Object
 
                 Object oAboutMenuItem is a cCJAboutMenuItem
                 End_Object

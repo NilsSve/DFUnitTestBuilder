@@ -8,6 +8,7 @@
 //
 //                   DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
 //                   DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
+//                   DFUnitTestBuilder64.exe /batch <workspace.sws> /run
 //
 //               With /program it sets up a DFUnit test program for the workspace instead, ready to build: in
 //               <workspace>\DFUnitTests\, with the stubs for the N riskiest methods (20 when /stubs does not say), and
@@ -29,9 +30,14 @@
 //               workspace keeps its tests there; in an /out folder files of the same name are replaced, and others are
 //               left alone.
 //
+//               With /run it compiles the workspace's test program and runs its tests, and changes no source file: the exit
+//               code says how they went.
+//
 //               The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written, 3 = the
 //               command line is wrong - also a word the program does not know, which it names -, 4 = the test program was
 //               not set up (/program), 5 = set up, but DFUnit could not be installed (/program).
+//               With /run: 0 = no test failed, 6 = a test failed, 7 = the test program does not compile, 8 = the tests gave
+//               no results - no test program, no tests, or it was ended before it had finished.
 //
 //               The program asks BuilderIsBatch before it builds any window, and BuilderRunBatch never returns: it ends
 //               the process with the exit code.
@@ -52,6 +58,7 @@ Define CI_BuilderDefaultTop  for 20     // the methods to test first in the repo
 Struct tBuilderBatchArguments
     String  sSws        // the workspace, as given
     Boolean bProgram    // /program
+    Boolean bRun        // /run
     Boolean bStubs      // /stubs
     String  sStubs      // ...its number, or All
     String  sOut        // /out's folder, as given; "" without /out
@@ -193,6 +200,9 @@ Function BuilderReadArguments Global String[] asArgs Returns tBuilderBatchArgume
         Else If (sWord = "/program") Begin
             Move True to Given.bProgram
         End
+        Else If (sWord = "/run") Begin
+            Move True to Given.bRun
+        End
         Else If (sWord = "/stubs") Begin
             Move True to Given.bStubs
             Move sWord to sWaits
@@ -220,7 +230,70 @@ Function BuilderReadArguments Global String[] asArgs Returns tBuilderBatchArgume
     If (Given.sError = "" and bOut and Given.bProgram) Begin
         Move "/out cannot be used with /program: the test program goes into the workspace." to Given.sError
     End
+    If (Given.sError = "" and Given.bRun and (Given.bProgram or Given.bStubs or bOut)) Begin
+        Move ("/run cannot be used with " + If(Given.bProgram, "/program", If(Given.bStubs, "/stubs", "/out")) + ": it only compiles the test program and runs its tests.") to Given.sError
+    End
     Function_Return Given
+End_Function
+
+// The exit code of a /run whose tests ran: 0 = no test failed, 6 = a test failed - a found bug and a stub not filled in
+// too, as the test program's own exit code has it -, 8 = there were no tests. Pure.
+Function BuilderRunExitCode Global Integer iTests tBuilderTestFailure[] aFailures Returns Integer
+    Integer iItem
+    If (iTests <= 0) Begin
+        Function_Return 8
+    End
+    For iItem from 0 to (SizeOfArray(aFailures) - 1)
+        If (aFailures[iItem].bSkipped = False) Begin
+            Function_Return 6
+        End
+    Loop
+    Function_Return 0
+End_Function
+
+// /run: the workspace's test program compiled and its tests run, as they are - no stub is moved, no test file changed. The
+// results on the console, as the window shows them. The exit code: 0, 6 or 8 (BuilderRunExitCode), 7 = it does not compile.
+Function BuilderBatchRun Global Handle hoBuilder tBuilderWorkspace WS tBuilderResult Analysis Returns Integer
+    tBuilderTestFailure[] aFailures
+    tBuilderResult After
+    String[] asLog asResults
+    String sProgram sResults
+    Integer iTests iItem iCode
+    Boolean bOk
+    Get ExistingTestProgram of hoBuilder Analysis to sProgram
+    If (sProgram = "") Begin
+        Send BuilderConsoleLine "The workspace has no DFUnit test program: /batch <workspace.sws> /program sets one up."
+        Function_Return 8
+    End
+    Send BuilderConsoleLine ("Compiling " + sProgram + " ...")
+    Get BuildTestProgram of hoBuilder Analysis sProgram (&asLog) to bOk
+    Move 7 to iCode
+    If (bOk) Begin
+        Send BuilderConsoleLine ("Running the tests of " + TestProgramExe(hoBuilder, sProgram) + " ...")
+        Get RunTestProgram of hoBuilder Analysis sProgram (&asLog) to sResults
+        Move 8 to iCode
+    End
+    If (sResults <> "") Begin
+        Get LastRunFailures of hoBuilder Analysis sProgram (&iTests) to aFailures
+        Get ResultLines of hoBuilder iTests aFailures WS.sHome to asResults
+        If (iTests <= 0) Begin
+            Move "The test program ran, but has no tests." to asResults[0]
+        End
+        Move (BuilderRunExitCode(iTests, aFailures)) to iCode
+    End
+    Move (AppendArray(asResults, asLog)) to asResults
+    For iItem from 0 to (SizeOfArray(asResults) - 1)
+        Send BuilderConsoleLine asResults[iItem]
+    Loop
+    If (sResults <> "") Begin
+        // How many methods have a test, from the coverage file this run wrote
+        Get Analyze of hoBuilder WS to After
+        If (After.iLogic > 0 and SizeOfArray(After.aCoverageFiles) > 0) Begin
+            Send BuilderConsoleLine (TestedLine(hoBuilder, After))
+        End
+        Send BuilderConsoleLine ("The results, as JUnit XML: " + sResults)
+    End
+    Function_Return iCode
 End_Function
 
 // A path as given, made full: a relative one is read from the current folder.
@@ -266,6 +339,7 @@ Procedure BuilderRunBatch Global
         Send BuilderConsoleLine "DFUnitTestBuilder - which methods to unit test first, and test stubs for them."
         Send BuilderConsoleLine "Use: DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]"
         Send BuilderConsoleLine " or: DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]   (a test program, ready to build)"
+        Send BuilderConsoleLine " or: DFUnitTestBuilder64.exe /batch <workspace.sws> /run                      (compile the test program and run its tests)"
         Send BuilderExit 3
     End
 
@@ -278,6 +352,10 @@ Procedure BuilderRunBatch Global
 
     Send BuilderConsoleLine ("Analyzing " + WS.sSwsFile + " ...")
     Get Analyze of hoBuilder WS to Analysis
+    If (Given.bRun) Begin
+        Move (BuilderBatchRun(hoBuilder, WS, Analysis)) to iCode
+        Send BuilderExit iCode
+    End
     Move CI_BuilderDefaultTop to iTop
     If (Given.bStubs) Begin
         If (Lowercase(Given.sStubs) = "all") Begin

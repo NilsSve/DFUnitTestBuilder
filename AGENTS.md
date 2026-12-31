@@ -59,7 +59,7 @@ below.
 | `cTestCoverage.pkg` | The pure core: finds the methods in source lines, measures them (lines, decisions, callers), ranks the untested ones, writes a test stub. No file I/O - the caller hands it the lines. |
 | `cTestBuilder.pkg` | The engine's outermost class, and the one the rest of the program uses: `SetUpTestProgram`. It is built on the chain of classes below - one job each, one file each. |
 | `BuilderConstants.h.pkg` | The engine's structs, constants and file names. |
-| `BuilderBatch.pkg` | `/batch` and `/batch /program`: the command line (`BuilderReadArguments`), the output, the exit codes. |
+| `BuilderBatch.pkg` | `/batch`, `/batch /program` and `/batch /run`: the command line (`BuilderReadArguments`), the output, the exit codes. |
 | `cBuilderSteps.pkg` | What is known of the workspace shown, and what follows from it: which step is next, the buttons' captions, the Instructions line, the choices, what the AI tool is asked for. No window, no question - so it has tests. |
 | `cBuilderAISession.pkg` | The AI tool step 3 started: while it works, when it ends, when another workspace shows by then, and when the builder was closed before it ended. No window, no question either. |
 | `cBuilderSettings.pkg` | The settings: the user's (`Data\Settings.json`) and each workspace's. |
@@ -67,6 +67,7 @@ below.
 | `Builder*Dialog.dg` | The windows Show methods, Found bugs, Stubs left and the result of Write test stubs. |
 | `BuilderRunPanel.pkg` | The small window that shows while the program compiles, runs tests or analyzes. |
 | `cBuilderDialog.pkg`, `cBuilderGrid.pkg`, `cBuilderWebControls.pkg` | The program's own dialog, list, field and combo classes. |
+| `BuilderHelp.pkg` | F1 and the Help menu: opens `Help\DFUnitTestBuilder.html` in the web browser. |
 | `BuilderTheme.pkg` | Light / Dark / Follow Windows (RDCFlexTron). |
 | `DFUnitTestBuilder.src` | The program: the menu, toolbar and theme, then the view. `/batch` runs before any window is built. |
 | `UnitTests.src` | This program's own DFUnit test program. Its tests are in `DFUnitTests\`: `oUnit_Tests.pkg` and the `o*-Tests.pkg` files. A new test file gets a `Use` line in `oUnit_Tests.pkg`. |
@@ -85,6 +86,7 @@ table, never one further down:
 | `cBuilderMoreTests` | Which tested methods need more tests, and the record of the rounds. |
 | `cBuilderAnalysis` | `Analyze`: reads the source files, and ranks the methods no test calls. |
 | `cBuilderTestResults` | Reads DFUnit's results file, finds each failed test in its file, and says it in plain words. |
+| `cBuilderHistory` | The record of test runs (`TestHistory.txt`), and the Progress lines made from it. |
 | `cBuilderReport` | The report, the overview, and the lists of methods. |
 | `cBuilderStubWriter` | `WriteStubs` and `SaveRun`: the stub files and the report file. |
 | `cBuilderKeptTests` | A workspace that keeps its tests in `DFUnitTests`: filled-in stubs moved up, the root fixture's `Use` lines. |
@@ -94,6 +96,7 @@ table, never one further down:
 | `cBuilderTestRunner` | `BuildTestProgram`, `RunTestProgram`, and `Filelist.cfg` copied before and put back after. |
 | `cTestBuilder` | `SetUpTestProgram`. |
 `Help\About.html` is compiled into the program as a resource (`res_AboutFile`): rebuild after editing it.
+`Help\DFUnitTestBuilder.html` is the help page (F1), a file beside the program: change it with what the window does.
 `Tools\Make-Release.ps1` makes the download zip.
 
 Libraries, all installed as packages into `DfPkg\` by the Studio (or `df-cli config`) from `DFUnitTestBuilder.sws`:
@@ -161,7 +164,8 @@ and run it with `-c`. Never on someone's own workspace without asking.
   `CS_BuilderAgentsMark` is ever replaced. Claude Code is started in a console window (`cmd /k`), never in the
   background: it asks before each change, and the user answers there.
 - **`/batch` exit codes are a contract** (build servers read them): 0 done, 1 workspace not read, 2 not written,
-  3 bad command line (also a word the program does not know), 4 `/program` not set up, 5 set up but DFUnit not installed. Add, don't renumber.
+  3 bad command line (also a word the program does not know), 4 `/program` not set up, 5 set up but DFUnit not installed,
+  and for `/run` 6 a test failed, 7 does not compile, 8 no results. Add, don't renumber.
   Its output goes to the console, or - as UTF-8 - to the file or program it is sent to (`> run.txt`).
 - **Icons**: `Set Icon` / `psImage` find an image at run time only on the workspace's `Bitmaps` path, never in
   `DfPkg\`. The program's own icon is `Bitmaps\UnitTesting.ico`.

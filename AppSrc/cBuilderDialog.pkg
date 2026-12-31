@@ -11,9 +11,19 @@
 // without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 //****************************************************************************
 Use cFTModalPanel.pkg           // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+Use BuilderHelp.pkg             // BuilderShowHelp
 Use BuilderTheme.pkg            // BuilderDarkView, BuilderDarkTitleBar
 
 Class cBuilderDialog is a cFTModalPanel
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        On_Key Key_F1 Send ShowHelpPage
+    End_Procedure
+
+    Procedure ShowHelpPage
+        Send BuilderShowHelp
+    End_Procedure
 
     // The title bar: once the window exists
     Procedure Page Integer iPageObject

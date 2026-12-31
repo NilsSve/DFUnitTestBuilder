@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<!-- DFUnitTestBuilder's help page: opened in the web browser with F1 (BuilderHelp.pkg). One file, no links to files. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DFUnit Test Builder - Help</title>
+<style>
+:root { color-scheme: light dark; --ground: #ffffff; --ink: #1f1f1f; --soft: #595959; --line: #c8c8c8; --code: #f1f1f1; --link: #0b5cad; }
+@media (prefers-color-scheme: dark) { :root { --ground: #262624; --ink: #ececec; --soft: #b5b5b5; --line: #555555; --code: #34342f; --link: #8cc4ff; } }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.55 "Segoe UI", sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 1.9rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.3rem; margin: 2.5rem 0 .5rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 1.5rem 0 .25rem; }
+p, ul, ol { margin: .5rem 0; }
+li { margin: .3rem 0; }
+a { color: var(--link); }
+.lead { color: var(--soft); }
+code, pre { font-family: Consolas, monospace; font-size: .92em; background: var(--code); }
+code { padding: .05em .3em; }
+pre { padding: .75rem 1rem; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin: .75rem 0; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .75rem .4rem 0; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+<h1>DFUnit Test Builder</h1>
+<p class="lead">Finds the methods of a DataFlex workspace that most need a unit test, writes a test stub for each one, and runs the tests.</p>
+
+<ul>
+<li><a href="#steps">The four steps</a></li>
+<li><a href="#workspace">Choosing a workspace</a></li>
+<li><a href="#fails">When a test fails</a></li>
+<li><a href="#left">Stubs that are left</a></li>
+<li><a href="#progress">Progress</a></li>
+<li><a href="#request">Tests that run only when asked for</a></li>
+<li><a href="#batch">Without a window</a></li>
+<li><a href="#files">Where the files go</a></li>
+</ul>
+
+<h2 id="steps">The four steps</h2>
+<p>The buttons are numbered in the order you use them. The <b>Instructions</b> line always says which one to click now, and that button has another colour.</p>
+<h3>1. Analyze</h3>
+<p>Reads the source files of the workspace and lists the methods that no test calls. The riskiest methods come first: those that decide the most, are the longest, and are called from the most places. No source file is changed.</p>
+<h3>2. Set up test program, or Write test stubs</h3>
+<p>A workspace without unit tests gets a test program first. The workspace file is changed to name the test program, and the old workspace file is kept beside it as a <code>.bak</code> file. If the workspace does not have DFUnit, the program asks whether to install DFUnit. Afterwards, close the workspace in the Studio and open it again.</p>
+<p>A workspace with a test program gets test stubs for its next riskiest methods. Choose how many under the button.</p>
+<p>A stub is a start, not a test. It calls the method and has a TODO where the values and the expected result go.</p>
+<h3>3. Fill in stubs</h3>
+<p>Starts the AI coding tool you choose under the button, in a window of its own, and tells the tool to fill in the stubs. Watch it work and answer its questions there. The tool must be installed and signed in. You can also fill in the stubs by hand.</p>
+<p>When the AI tool has finished, its summary shows at the top of the report.</p>
+<p>The same button changes with what the workspace needs:</p>
+<ul>
+<li><b>Fix compile errors</b>, when the test program does not compile.</li>
+<li><b>Check failing tests</b>, when a test fails.</li>
+<li><b>Fix found bugs</b>, when the only failing tests are those that found a bug. This is the one step where the AI tool changes the code under test, and only after you answer Yes.</li>
+<li><b>Add more tests</b>, when every test passes but some methods have many branches and few tests.</li>
+</ul>
+<h3>4. Run tests</h3>
+<p>Compiles the test program, runs the tests and shows the results. The workspace is then analyzed again, so the methods that the tests call are no longer on the list. To stop a run, click the cross of the small window that shows while the tests run.</p>
+<p>To step through a failing test in the debugger, click <b>Open in Studio</b>.</p>
+
+<h2 id="workspace">Choosing a workspace</h2>
+<p>The <b>Workspace</b> list has the ten workspaces you analyzed last, the latest first. To choose a workspace that is not in the list, click <b>Browse...</b> and select its <code>.sws</code> file. Then click <b>1. Analyze</b>.</p>
+<p>A workspace whose file is not there now, on a network drive that is not connected for example, is left out of the list until the file is there again.</p>
+
+<h2 id="fails">When a test fails</h2>
+<p>Either the test is wrong, or the test found a bug in the code. The report shows the file and line of each failing test. Step 3 has the AI tool fix a test that is wrong, and mark a test that shows a bug with a comment above it:</p>
+<pre>// Shows a bug: rounds down where the price list rounds up</pre>
+<p>Such a test goes on failing until the code is fixed. Click <b>Found bugs...</b> to see each bug with the code of its test.</p>
+
+<h2 id="left">Stubs that are left</h2>
+<p>Some stubs cannot be filled in without a change in the code under test. The AI tool leaves such a stub as it is, and writes why above it. Click <b>Stubs left...</b> to see them, and decide for each one:</p>
+<ul>
+<li><b>No test...</b> deletes the stub and lists its method in <code>NotUnitTested.txt</code> with the reason.</li>
+<li><b>Try with the AI tool again</b> is for after you have changed the code under test.</li>
+</ul>
+
+<h2 id="progress">Progress</h2>
+<p>After each <b>4. Run tests</b>, the program saves how many tests ran, how many failed, and how many methods have a test. From the second day on, the report shows the last five days, and <code>TestCoverageReport.txt</code> the last thirty:</p>
+<pre>Progress - the last test run of each day:
+  2026-12-30     172 tests,     0 failed,    359 of 410 methods have a test (87%)
+  2026-12-31     184 tests,     0 failed,    367 of 415 methods have a test (88%)</pre>
+<p>Only the last run of each day is kept. The numbers are in <code>DFUnitTests\TestHistory.txt</code> in the workspace. Delete that file to start again. Failed tests include found bugs and stubs that are not filled in. The methods are left out for a day when the tests recorded no coverage.</p>
+
+<h2 id="request">Tests that run only when asked for</h2>
+<p>Some tests should not run every time, such as tests that need a database. They can be in a test group that DFUnit leaves out of a usual run. Choose such a group in the <b>Tests to run</b> box under button 4 to run its tests too. The box is greyed out when the workspace has no such group.</p>
+<p>Database tests log in with the file in the <b>Connections file</b> field. Choose a file that names a test database: the tests save, change and delete records.</p>
+
+<h2 id="batch">Without a window</h2>
+<p>For a build server or a script:</p>
+<pre>DFUnitTestBuilder64.exe /batch MyApp.sws [/stubs N|All] [/out &lt;folder&gt;]
+DFUnitTestBuilder64.exe /batch MyApp.sws /program [/stubs N|All]
+DFUnitTestBuilder64.exe /batch MyApp.sws /run</pre>
+<ul>
+<li>The first one writes the report, and test stubs with <code>/stubs</code>.</li>
+<li><code>/program</code> sets up a test program.</li>
+<li><code>/run</code> compiles the test program and runs its tests. No source file is changed.</li>
+</ul>
+<table>
+<tr><th>Exit code</th><th>Means</th></tr>
+<tr><td>0</td><td>done; with <code>/run</code>, no test failed</td></tr>
+<tr><td>1</td><td>the workspace could not be read</td></tr>
+<tr><td>2</td><td>the files could not be written</td></tr>
+<tr><td>3</td><td>the command line is wrong</td></tr>
+<tr><td>4</td><td><code>/program</code>: no test program was set up</td></tr>
+<tr><td>5</td><td><code>/program</code>: set up, but DFUnit could not be installed</td></tr>
+<tr><td>6</td><td><code>/run</code>: a test failed</td></tr>
+<tr><td>7</td><td><code>/run</code>: the test program does not compile</td></tr>
+<tr><td>8</td><td><code>/run</code>: no results, because there is no test program or no test, or the run was ended before it had finished</td></tr>
+</table>
+
+<h2 id="files">Where the files go</h2>
+<p>Into the <code>DFUnitTests</code> folder of the workspace you choose:</p>
+<table>
+<tr><th>File</th><th>What it is</th></tr>
+<tr><td><code>TestCoverageReport.txt</code></td><td>the whole report</td></tr>
+<tr><td><code>Stubs\</code></td><td>the stubs that are not filled in yet</td></tr>
+<tr><td><code>AGENTS.md</code>, <code>CLAUDE.md</code></td><td>the instructions for the AI tool</td></tr>
+<tr><td><code>NotUnitTested.txt</code></td><td>the methods that no unit test can run, and why</td></tr>
+<tr><td><code>StubsWritten.txt</code>, <code>MoreTestsDone.txt</code>, <code>TestHistory.txt</code></td><td>the program's own records</td></tr>
+<tr><td><code>DFUnitTestBuilder.json</code></td><td>your choices for this workspace</td></tr>
+</table>
+
+<p class="lead">More, and the source code: <a href="https://github.com/NilsSve/DFUnitTestBuilder">github.com/NilsSve/DFUnitTestBuilder</a>. Suggestions and bugs: <a href="https://github.com/NilsSve/DFUnitTestBuilder/issues">the Issues page</a>.</p>
+</main>
+</body>
+</html>

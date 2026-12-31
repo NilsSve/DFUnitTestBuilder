@@ -67,6 +67,11 @@ Define CS_BuilderStubsFolder    for "Stubs"
 Define CS_BuilderStubsRecord    for "StubsWritten.txt"
 // The record of the methods an Add more tests round added tests for, beside it: the next round gets the next ones
 Define CS_BuilderMoreRecord     for "MoreTestsDone.txt"
+// The record of the test runs, in CS_BuilderFolder: a line per day, the day's last run (cBuilderHistory)
+Define CS_BuilderHistoryFile    for "TestHistory.txt"
+Define CI_BuilderHistoryDays    for 400     // the days it keeps
+Define CI_BuilderHistoryShown   for 5       // ...the window shows
+Define CI_BuilderHistoryReport  for 30      // ...the report shows
 Define CS_BuilderMoreRound      for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
 // The line put into MoreTestsRound.txt when the AI tool of the round said it had finished (MarkMoreRoundFinished): such a
 // round counts as one for its methods even when it added no test for any of them (MoreRoundSettled)
@@ -305,6 +310,17 @@ Struct tBuilderAITask
     Boolean bFix         // it changes the code under test (Fix found bugs)
     Boolean bMore        // an Add more tests round
     Boolean bFill        // it fills in stubs
+End_Struct
+
+// One day in the record of test runs (cBuilderHistory): its last run
+Struct tBuilderRunDay
+    String  sDate       // "2026-12-31"
+    String  sTime       // "14:05"
+    Integer iTests      // the tests that ran
+    Integer iFailed     // ...that failed - a found bug and a stub not filled in too
+    Integer iSkipped    // ...that were skipped
+    Integer iNeed       // the methods that need testing; 0 when the run recorded no coverage
+    Integer iCalled     // ...that have at least one test
 End_Struct
 
 // What '4. Run tests' did with a workspace's kept tests before it compiled them (MoveKeptTests, CompileKeptTests)

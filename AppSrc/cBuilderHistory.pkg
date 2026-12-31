@@ -1,0 +1,190 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderHistory.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Progress over time: the record of the test runs (TestHistory.txt in the workspace's DFUnitTests folder), a
+//               line per day with the day's last run - how many tests ran and failed, and how many methods have a test -
+//               and the lines the window and the report show of it.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderTestResults.pkg     // the class this one is built on
+
+Class cBuilderHistory is a cBuilderTestResults
+
+    // The workspace's record of test runs: <workspace>\DFUnitTests\TestHistory.txt
+    Function HistoryFile tBuilderWorkspace WS Returns String
+        Function_Return (StubFolder(Self, WS.sHome) + CS_BuilderHistoryFile)
+    End_Function
+
+    // A record line as a day: "2026-12-31 14:05 | 184 | 0 | 0 | 415 | 367". False when it is not one - a comment, an empty
+    // line, or one that a hand or a git merge broke. Pure.
+    Function HistoryDay String sLine tBuilderRunDay ByRef RunDay Returns Boolean
+        tBuilderRunDay Parsed
+        String[] asParts
+        Integer iItem
+        Move (StrSplitToArray(sLine, "|")) to asParts
+        If (SizeOfArray(asParts) <> 6) Begin
+            Function_Return False
+        End
+        For iItem from 0 to 5
+            Move (Trim(asParts[iItem])) to asParts[iItem]
+            If (iItem > 0 and IsWholeNumber(Self, asParts[iItem]) = False) Begin
+                Function_Return False
+            End
+        Loop
+        If (Length(asParts[0]) <> 16 or Mid(asParts[0], 1, 5) <> "-" or Mid(asParts[0], 1, 8) <> "-") Begin
+            Function_Return False
+        End
+        If (IsWholeNumber(Self, Replaces("-", Left(asParts[0], 10), "")) = False) Begin
+            Function_Return False
+        End
+        Move (Left(asParts[0], 10)) to Parsed.sDate
+        Move (Right(asParts[0], 5)) to Parsed.sTime
+        Move (Integer(asParts[1])) to Parsed.iTests
+        Move (Integer(asParts[2])) to Parsed.iFailed
+        Move (Integer(asParts[3])) to Parsed.iSkipped
+        Move (Integer(asParts[4])) to Parsed.iNeed
+        Move (Integer(asParts[5])) to Parsed.iCalled
+        Move Parsed to RunDay
+        Function_Return True
+    End_Function
+
+    // The days in the record's lines asLines, oldest first; of a day named twice - a git merge - the later run. Pure.
+    Function HistoryDays String[] asLines Returns tBuilderRunDay[]
+        tBuilderRunDay[] aDays
+        tBuilderRunDay RunDay
+        Integer iItem
+        Boolean bDay
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Get HistoryDay asLines[iItem] (&RunDay) to bDay
+            If (bDay) Begin
+                Get HistoryWith aDays RunDay to aDays
+            End
+        Loop
+        Function_Return aDays
+    End_Function
+
+    // aDays, oldest first, with the run RunDay in its place: the day's last run is the one kept. Pure.
+    Function HistoryWith tBuilderRunDay[] aDays tBuilderRunDay RunDay Returns tBuilderRunDay[]
+        Integer iItem
+        Move (SizeOfArray(aDays) - 1) to iItem
+        While (iItem >= 0 and aDays[iItem].sDate > RunDay.sDate)
+            Decrement iItem
+        Loop
+        If (iItem >= 0 and aDays[iItem].sDate = RunDay.sDate) Begin
+            If (RunDay.sTime >= aDays[iItem].sTime) Begin
+                Move RunDay to aDays[iItem]
+            End
+            Function_Return aDays
+        End
+        Function_Return (InsertInArray(aDays, (iItem + 1), RunDay))
+    End_Function
+
+    // The record as its file has it: what it is, and a line per day. Pure.
+    Function HistoryFileLines tBuilderRunDay[] aDays Returns String[]
+        String[] asOut
+        Integer iItem iFirst
+        Move "// DFUnitTestBuilder's record of the test runs: the last run of each day. The builder shows it as 'Progress'." to asOut[0]
+        Move "// date and time | tests run | failed | skipped | methods that need testing | methods that have a test" to asOut[1]
+        Move (SizeOfArray(aDays) - CI_BuilderHistoryDays) to iFirst
+        For iItem from (If((iFirst > 0), iFirst, 0)) to (SizeOfArray(aDays) - 1)
+            Move (aDays[iItem].sDate + " " + aDays[iItem].sTime + " | " + String(aDays[iItem].iTests) + " | " + String(aDays[iItem].iFailed) + " | " + ;
+                String(aDays[iItem].iSkipped) + " | " + String(aDays[iItem].iNeed) + " | " + String(aDays[iItem].iCalled)) to asOut[SizeOfArray(asOut)]
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // The workspace's days, oldest first; none when it has no record yet
+    Function TestHistory tBuilderWorkspace WS Returns tBuilderRunDay[]
+        tBuilderRunDay[] aNone
+        String sFile
+        Get HistoryFile WS to sFile
+        If (vFilePathExists(sFile) = 0) Begin
+            Function_Return aNone
+        End
+        Function_Return (HistoryDays(Self, rfReadEncodedFileAsStringArray(sFile)))
+    End_Function
+
+    // The test run that has just ended, for the record: iTests tests with the failures aFailures (LastRunFailures) at dtRun.
+    // The methods come with the analysis after it (SaveRunDay). Pure.
+    Function RunDayOf Integer iTests tBuilderTestFailure[] aFailures DateTime dtRun Returns tBuilderRunDay
+        tBuilderRunDay RunDay
+        Integer iItem
+        Move iTests to RunDay.iTests
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].bSkipped) Begin
+                Increment RunDay.iSkipped
+            End
+            Else Begin
+                Increment RunDay.iFailed
+            End
+        Loop
+        Move (String(DateGetYear(dtRun)) + "-" + Right(("0" + String(DateGetMonth(dtRun))), 2) + "-" + Right(("0" + String(DateGetDay(dtRun))), 2)) to RunDay.sDate
+        Move (Right(("0" + String(DateGetHour(dtRun))), 2) + ":" + Right(("0" + String(DateGetMinute(dtRun))), 2)) to RunDay.sTime
+        Function_Return RunDay
+    End_Function
+
+    // The run RunDay into the workspace's record, with the methods the analysis after it found tested. False when the record
+    // could not be written - progress is not worth stopping for.
+    Function SaveRunDay tBuilderResult Analysis tBuilderRunDay RunDay Returns Boolean
+        String sFile
+        Boolean bOk
+        If (RunDay.iTests <= 0 or Analysis.WS.sError <> "") Begin
+            Function_Return False
+        End
+        If (SizeOfArray(Analysis.aCoverageFiles) > 0) Begin
+            Move (Analysis.iLogic - Analysis.iDeleted) to RunDay.iNeed
+            Move Analysis.iLogicCalled to RunDay.iCalled
+        End
+        Get HistoryFile Analysis.WS to sFile
+        Move (rfDirectoryCreateEx(StubFolder(Self, Analysis.WS.sHome), False)) to bOk
+        If (bOk = False) Begin
+            Function_Return False
+        End
+        Get WriteRecordLines sFile (HistoryFileLines(Self, HistoryWith(Self, TestHistory(Self, Analysis.WS), RunDay))) to bOk
+        Function_Return bOk
+    End_Function
+
+    // The number iValue right-aligned over iWidth characters. Pure.
+    Function InColumn Integer iValue Integer iWidth Returns String
+        String sValue
+        Move (String(iValue)) to sValue
+        If (Length(sValue) >= iWidth) Begin
+            Function_Return sValue
+        End
+        Function_Return (Repeat(" ", (iWidth - Length(sValue))) + sValue)
+    End_Function
+
+    // The last iMost of aDays, a line each under a heading, its numbers in columns; nothing before there are two days to
+    // compare. Pure.
+    Function ProgressLines tBuilderRunDay[] aDays Integer iMost Returns String[]
+        String[] asOut
+        String sLine
+        Integer iItem iFirst
+        If (SizeOfArray(aDays) < 2) Begin
+            Function_Return asOut
+        End
+        Move (SizeOfArray(aDays) - iMost) to iFirst
+        If (iFirst < 0) Begin
+            Move 0 to iFirst
+        End
+        Move "Progress - the last test run of each day:" to asOut[0]
+        For iItem from iFirst to (SizeOfArray(aDays) - 1)
+            Move ("  " + aDays[iItem].sDate + "  " + InColumn(Self, (aDays[iItem].iTests), 6) + If((aDays[iItem].iTests = 1), " test,  ", " tests, ") + ;
+                InColumn(Self, (aDays[iItem].iFailed), 5) + " failed") to sLine
+            If (aDays[iItem].iNeed > 0) Begin
+                Move (sLine + ", " + InColumn(Self, (aDays[iItem].iCalled), 6) + " of " + String(aDays[iItem].iNeed) + " methods have a test (" + ;
+                    String((aDays[iItem].iCalled * 100) / aDays[iItem].iNeed) + "%)") to sLine
+            End
+            Move sLine to asOut[SizeOfArray(asOut)]
+        Loop
+        Function_Return asOut
+    End_Function
+
+End_Class

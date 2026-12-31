@@ -18,6 +18,7 @@
 //                 cBuilderMoreTests     the Add more tests rounds
 //                 cBuilderAnalysis      the analysis of a workspace
 //                 cBuilderTestResults   the results of a test run
+//                 cBuilderHistory       the record of the test runs, and Progress
 //                 cBuilderReport        the report
 //                 cBuilderStubWriter    the test stubs and the report, written
 //                 cBuilderKeptTests     the tests kept in DFUnitTests

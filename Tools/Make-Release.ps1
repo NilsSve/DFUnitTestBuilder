@@ -10,6 +10,7 @@
 #     DFUnitTestBuilder\Bitmaps\    RDCFlexTron - the theme's glyphs; UnitTestBuilder.ico - the window's and the view's
 #                                   icon (Set Icon finds it only on the Bitmaps path at run time, not in DfPkg\)
 #     DFUnitTestBuilder\Data\       Filelist.cfg - the program opens no table, but the runtime wants a filelist
+#     DFUnitTestBuilder\Help\       DFUnitTestBuilder.html - the help page (F1)
 #     DFUnitTestBuilder\            README.md, LICENSE
 #
 # The AppHtml and Bitmaps folders are installed by the Studio (or df-cli config) from the packages, and the .ocx
@@ -28,7 +29,7 @@ $pkg    = Join-Path $work 'DFUnitTestBuilder'
 $zip    = Join-Path $OutFolder "DFUnitTestBuilder-$Version.zip"
 
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
-New-Item -ItemType Directory -Force $build, "$pkg\Programs", "$pkg\AppHtml", "$pkg\Bitmaps", "$pkg\Data" | Out-Null
+New-Item -ItemType Directory -Force $build, "$pkg\Programs", "$pkg\AppHtml", "$pkg\Bitmaps", "$pkg\Data", "$pkg\Help" | Out-Null
 
 # The build: from the TEMP folder, as df-cli writes a scratch file into the current folder. df-cli also rewrites
 # the compiler's listing and dependency files in AppSrc\ (DFUnitTestBuilder.x64.prn/.dep) - left new, the Studio
@@ -62,6 +63,7 @@ foreach ($d in 'WebUI', 'CssThemes', 'RDCFlexTron') {
 Copy-Item "$ws\Bitmaps\RDCFlexTron" "$pkg\Bitmaps" -Recurse
 Copy-Item "$ws\Bitmaps\UnitTestBuilder.ico" "$pkg\Bitmaps"
 Copy-Item "$ws\Data\Filelist.cfg" "$pkg\Data"
+Copy-Item "$ws\Help\DFUnitTestBuilder.html" "$pkg\Help"     # F1
 Copy-Item "$ws\README.md", "$ws\LICENSE" $pkg
 
 if (Test-Path $zip) { Remove-Item $zip -Force }

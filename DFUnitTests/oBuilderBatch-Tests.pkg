@@ -33,6 +33,27 @@
             Send Assert Given.bProgram "...is asked for"
         End_Procedure
 
+        {Published = True}
+        Procedure Batch_Run
+            tBuilderBatchArguments Given
+            tBuilderTestFailure[] aFailures
+            Get _Read "/batch|C:\Shop\Shop.sws|/run" to Given
+            Send AssertSAreEqual "" Given.sError "/run"
+            Send Assert Given.bRun "...is asked for"
+            Get _Read "/batch|C:\Shop\Shop.sws|/run|/program" to Given
+            Send Assert (Given.sError contains "/run cannot be used with /program") "with /program"
+            Get _Read "/batch|C:\Shop\Shop.sws|/run|/stubs|5" to Given
+            Send Assert (Given.sError contains "/run cannot be used with /stubs") "with /stubs"
+            Get _Read "/batch|C:\Shop\Shop.sws|/out|C:\Out|/run" to Given
+            Send Assert (Given.sError contains "/run cannot be used with /out") "with /out"
+            Send AssertIAreEqual 8 (BuilderRunExitCode(0, aFailures)) "no tests"
+            Send AssertIAreEqual 0 (BuilderRunExitCode(5, aFailures)) "all passed"
+            Move True to aFailures[0].bSkipped
+            Send AssertIAreEqual 0 (BuilderRunExitCode(5, aFailures)) "a skipped test did not fail"
+            Move "rounds down" to aFailures[1].sBug
+            Send AssertIAreEqual 6 (BuilderRunExitCode(5, aFailures)) "a found bug fails"
+        End_Procedure
+
         // Until 2026-12-31 these were passed over without a word
         {Published = True}
         Procedure Batch_UnknownWords

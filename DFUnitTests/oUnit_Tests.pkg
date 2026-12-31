@@ -25,5 +25,6 @@ Object oWorkspace_Tests is a cTestFixture
     Use oBuilderSteps-Tests.pkg
     Use oBuilderAISession-Tests.pkg
     Use oBuilderBatch-Tests.pkg
+    Use oBuilderHistory-Tests.pkg
 
 End_Object

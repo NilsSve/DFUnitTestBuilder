@@ -314,4 +314,31 @@
             Send AssertFalse (vFilePathExists(psUserFile(oSettings))) "no file"
         End_Procedure
 
+        // The list under Workspace:
+        {Published = True}
+        Procedure Settings_RecentWith
+            String[] asRecent asNone
+            Get RecentWith of oSettings asNone "C:\A\A.sws" 3 to asRecent
+            Get RecentWith of oSettings asRecent "C:\B\B.sws" 3 to asRecent
+            Send AssertSAreEqual "C:\B\B.sws|C:\A\A.sws" (StrJoinFromArray(asRecent, "|")) "the latest first"
+            Get RecentWith of oSettings asRecent " c:\a\a.sws " 3 to asRecent
+            Send AssertSAreEqual "c:\a\a.sws|C:\B\B.sws" (StrJoinFromArray(asRecent, "|")) "one that is there already moves up"
+            Get RecentWith of oSettings asRecent "" 3 to asRecent
+            Send AssertIAreEqual 2 (SizeOfArray(asRecent)) "no workspace: the list as it is"
+            Get RecentWith of oSettings asRecent "C:\C\C.sws" 2 to asRecent
+            Send AssertSAreEqual "C:\C\C.sws|c:\a\a.sws" (StrJoinFromArray(asRecent, "|")) "at most so many: the oldest goes"
+        End_Procedure
+
+        {Published = True}
+        Procedure Settings_RecentWorkspaces
+            String sKept
+            Get psUserFile of oSettings to sKept
+            Set psUserFile of oSettings to (_SettingsRoot(Self) + "Recent.json")
+            Send AssertIAreEqual 0 (SizeOfArray(RecentWorkspaces(oSettings))) "none yet"
+            Send SaveRecentWorkspace of oSettings "C:\A\A.sws"
+            Send SaveRecentWorkspace of oSettings "C:\B\B.sws"
+            Send AssertSAreEqual "C:\B\B.sws|C:\A\A.sws" (StrJoinFromArray(RecentWorkspaces(oSettings), "|")) "saved, and read back"
+            Set psUserFile of oSettings to sKept
+        End_Procedure
+
     End_Object

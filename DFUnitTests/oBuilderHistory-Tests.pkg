@@ -1,0 +1,127 @@
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oBuilderHistory-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : cBuilderHistory: the record of test runs - its lines read, a run put in its place, the file written and read
+//               back in a scratch workspace under the temp folder, and the Progress lines.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+
+    Object oBuilderHistory_Tests is a cTestFixture
+        Set psTestFixtureName to "Builder history"
+
+        Object oHistory is a cTestBuilder
+            Set pbRecycle to False
+        End_Object
+
+        Function _Home Returns String
+            String sTemp
+            Get_Environment "TEMP" to sTemp
+            Function_Return (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilderTests_History\")
+        End_Function
+
+        Function _RunDay String sDate String sTime Integer iTests Returns tBuilderRunDay
+            tBuilderRunDay RunDay
+            Move sDate to RunDay.sDate
+            Move sTime to RunDay.sTime
+            Move iTests to RunDay.iTests
+            Function_Return RunDay
+        End_Function
+
+        Procedure TearDown
+            Boolean bOk
+            Move (rfRemoveFolderTree(_Home(Self))) to bOk
+        End_Procedure
+
+        {Published = True}
+        Procedure History_Day
+            tBuilderRunDay RunDay
+            Boolean bDay
+            Get HistoryDay of oHistory "2026-12-31 14:05 | 184 | 2 | 1 | 415 | 367" (&RunDay) to bDay
+            Send Assert bDay "a line of the record"
+            Send AssertSAreEqual "2026-12-31" RunDay.sDate "the date"
+            Send AssertSAreEqual "14:05" RunDay.sTime "the time"
+            Send AssertIAreEqual 184 RunDay.iTests "the tests"
+            Send AssertIAreEqual 2 RunDay.iFailed "failed"
+            Send AssertIAreEqual 1 RunDay.iSkipped "skipped"
+            Send AssertIAreEqual 415 RunDay.iNeed "the methods"
+            Send AssertIAreEqual 367 RunDay.iCalled "...with a test"
+            Send AssertFalse (HistoryDay(oHistory, "// date and time | tests | failed | skipped | methods | tested", &RunDay)) "a comment"
+            Send AssertFalse (HistoryDay(oHistory, "<<<<<<< HEAD", &RunDay)) "a git merge's mark"
+            Send AssertFalse (HistoryDay(oHistory, "2026-12-31 14:05 | 184 | x | 1 | 415 | 367", &RunDay)) "a word for a number"
+            Send AssertFalse (HistoryDay(oHistory, "yesterday, 14:05 | 184 | 2 | 1 | 415 | 367", &RunDay)) "no date"
+            Send AssertFalse (HistoryDay(oHistory, "", &RunDay)) "an empty line"
+        End_Procedure
+
+        {Published = True}
+        Procedure History_With
+            tBuilderRunDay[] aDays
+            Get HistoryWith of oHistory aDays (_RunDay(Self, "2026-12-30", "10:00", 5)) to aDays
+            Get HistoryWith of oHistory aDays (_RunDay(Self, "2026-12-31", "10:00", 7)) to aDays
+            Get HistoryWith of oHistory aDays (_RunDay(Self, "2026-12-29", "10:00", 3)) to aDays
+            Send AssertIAreEqual 3 (SizeOfArray(aDays)) "three days"
+            Send AssertIAreEqual 3 aDays[0].iTests "the oldest first"
+            Send AssertIAreEqual 7 aDays[2].iTests "the latest last"
+            Get HistoryWith of oHistory aDays (_RunDay(Self, "2026-12-30", "11:00", 6)) to aDays
+            Send AssertIAreEqual 3 (SizeOfArray(aDays)) "a second run that day: no new line"
+            Send AssertIAreEqual 6 aDays[1].iTests "...the later run is kept"
+            Get HistoryWith of oHistory aDays (_RunDay(Self, "2026-12-30", "09:00", 1)) to aDays
+            Send AssertIAreEqual 6 aDays[1].iTests "an earlier one is not"
+        End_Procedure
+
+        {Published = True}
+        Procedure History_RunDayOf
+            tBuilderTestFailure[] aFailures
+            tBuilderRunDay RunDay
+            DateTime dtRun
+            Move (DateSetYear(dtRun, 2026)) to dtRun
+            Move (DateSetMonth(dtRun, 3)) to dtRun
+            Move (DateSetDay(dtRun, 4)) to dtRun
+            Move (DateSetHour(dtRun, 9)) to dtRun
+            Move (DateSetMinute(dtRun, 5)) to dtRun
+            Move True to aFailures[0].bSkipped
+            Move "Test Tax" to aFailures[1].sTest
+            Get RunDayOf of oHistory 12 aFailures dtRun to RunDay
+            Send AssertSAreEqual "2026-03-04" RunDay.sDate "the date, with its zeros"
+            Send AssertSAreEqual "09:05" RunDay.sTime "the time too"
+            Send AssertIAreEqual 12 RunDay.iTests "the tests"
+            Send AssertIAreEqual 1 RunDay.iFailed "failed"
+            Send AssertIAreEqual 1 RunDay.iSkipped "skipped"
+        End_Procedure
+
+        {Published = True}
+        Procedure History_SavedAndShown
+            tBuilderResult Analysis
+            tBuilderRunDay[] aDays
+            String[] asLines
+            Boolean bOk
+            Move (_Home(Self)) to Analysis.WS.sHome
+            Send AssertIAreEqual 0 (SizeOfArray(TestHistory(oHistory, Analysis.WS))) "no record yet"
+            Send AssertFalse (SaveRunDay(oHistory, Analysis, _RunDay(Self, "2026-12-30", "10:00", 0))) "a run without tests is not saved"
+            Get SaveRunDay of oHistory Analysis (_RunDay(Self, "2026-12-30", "10:00", 5)) to bOk
+            Send Assert bOk "saved, in a folder it makes"
+            Send AssertIAreEqual 0 (SizeOfArray(ProgressLines(oHistory, TestHistory(oHistory, Analysis.WS), 5))) "one day: nothing to compare"
+
+            Move "UnitTests.coverage.txt" to Analysis.aCoverageFiles[0].sFilename
+            Move 42 to Analysis.iLogic
+            Move 2 to Analysis.iDeleted
+            Move 30 to Analysis.iLogicCalled
+            Get SaveRunDay of oHistory Analysis (_RunDay(Self, "2026-12-31", "10:00", 50)) to bOk
+            Get TestHistory of oHistory Analysis.WS to aDays
+            Send AssertIAreEqual 2 (SizeOfArray(aDays)) "two days, read back"
+            Send AssertIAreEqual 40 aDays[1].iNeed "the methods, without the ones not worth a test"
+            Get ProgressLines of oHistory aDays 5 to asLines
+            Send AssertIAreEqual 3 (SizeOfArray(asLines)) "a heading, and a line each"
+            Send AssertFalse (asLines[1] contains "methods") "no coverage that day: tests only"
+            Send Assert (asLines[2] contains "50 tests,") "the tests"
+            Send Assert (asLines[2] contains "30 of 40 methods have a test (75%)") "the methods"
+            Get ProgressLines of oHistory aDays 1 to asLines
+            Send AssertIAreEqual 2 (SizeOfArray(asLines)) "at most so many days"
+            Send Assert (asLines[1] contains "2026-12-31") "...the last ones"
+        End_Procedure
+
+    End_Object

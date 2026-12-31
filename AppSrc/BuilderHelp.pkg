@@ -1,0 +1,30 @@
+﻿//****************************************************************************
+// $Module type: Package
+// $Module name: BuilderHelp.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : The help page, Help\DFUnitTestBuilder.html, opened in the web browser: F1 anywhere in the program, and
+//               Help in the Help menu.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use Windows.pkg
+Use vWin32fh.pkg                // vShellExecute, vFilePathExists
+Use FTMessageBox.dg             // FTInfoBox (RDCFlexTron)
+
+Define CS_BuilderHelpFile for "Help\DFUnitTestBuilder.html"
+Define CS_BuilderHelpWeb  for "https://github.com/NilsSve/DFUnitTestBuilder#readme"
+
+// The page is beside the program's own workspace; when it is not there, the README on GitHub is named.
+Procedure BuilderShowHelp Global
+    String sFile
+    Move (vFolderFormat(psHome(phoWorkspace(ghoApplication))) + CS_BuilderHelpFile) to sFile
+    If (vFilePathExists(sFile) = 0) Begin
+        Send FTInfoBox ("The help page is not there: " + sFile + Character(13) + Character(10) + Character(13) + Character(10) + ;
+            "The same help is on the web: " + CS_BuilderHelpWeb) "Help"
+        Procedure_Return
+    End
+    Send vShellExecute "open" sFile "" (vFolderFormat(psHome(phoWorkspace(ghoApplication))) + "Help")
+End_Procedure

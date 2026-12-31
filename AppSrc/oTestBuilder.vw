@@ -149,14 +149,33 @@ Object oTestBuilder is a cRDCView
         Send UpdateSteps
     End_Procedure
 
+    // The workspace sSws in the field, first in its list; under it the ones analyzed before (RecentWorkspaces). One whose
+    // file is not there now is left out of the list, not forgotten: its drive may be back tomorrow.
+    Procedure ShowWorkspace String sSws
+        String[] asRecent
+        Integer iItem
+        Handle hoField
+        Move (oWorkspace_fm(oWorkspaceHost(Self))) to hoField
+        Get RecentWith of oBuilderSettings (RecentWorkspaces(oBuilderSettings)) sSws CI_BuilderRecentMost to asRecent
+        Send Combo_Delete_Data of hoField
+        For iItem from 0 to (SizeOfArray(asRecent) - 1)
+            If (Lowercase(asRecent[iItem]) = Lowercase(Trim(sSws)) or vFilePathExists(asRecent[iItem]) <> 0) Begin
+                Send Combo_Add_Item of hoField asRecent[iItem]
+            End
+        Loop
+        Send ShowValue of hoField (Trim(sSws))
+    End_Procedure
+
     // The workspace in the field, analyzed; False when there is none or it could not be read (the report says why).
     Function AnalyzeWorkspace Returns Boolean
         tBuilderWorkspace WS
         tBuilderResult Analysis
         tBuilderLeftStub[] aNoLeft
+        tBuilderRunDay RunDay NoRunDay
         String[] asNone asDone
         String sSws sSettings
         Integer iSeconds iMoved
+        Boolean bSaved
         DateTime dtStart
 
         Get psShown of (oWorkspace_fm(oWorkspaceHost(Self))) to sSws
@@ -186,6 +205,12 @@ Object oTestBuilder is a cRDCView
             Send ForgetLastRun of oSteps
         End
         Send TakeAnalysis of oSteps sSws Analysis
+        // The test run this analysis follows goes into the workspace's record: ShowReport shows it as Progress
+        Get pRunDay of oSteps to RunDay
+        If (RunDay.iTests > 0) Begin
+            Set pRunDay of oSteps to NoRunDay
+            Get SaveRunDay of oBuilder Analysis RunDay to bSaved
+        End
         // Up to 1.3.0 the workspace's choices were in the registry: they move into its settings file, the first time
         If (WS.sError = "") Begin
             Get WorkspaceSettingsFile to sSettings
@@ -246,6 +271,8 @@ Object oTestBuilder is a cRDCView
             Function_Return False
         End
         Send SaveUserSettingText of oBuilderSettings CS_BuilderWorkspace sSws
+        Send SaveRecentWorkspace of oBuilderSettings sSws
+        Send ShowWorkspace sSws
         Send OfferOldFolderRemoval
         Function_Return True
     End_Function
@@ -1404,6 +1431,8 @@ Object oTestBuilder is a cRDCView
             Send Stop_StatusPanel of oBuilderRunPanel
             Procedure_Return
         End
+        // For the record of test runs: the analysis adds how many methods have a test now, and saves it
+        Set pRunDay of oSteps to (RunDayOf(oBuilder, iTests, aFailures, CurrentDateTime()))
         // The panel stays up: AnalyzeWorkspace shows it for the analysis, and closes it once the results show
         Get AnalyzeWorkspace to bOk
     End_Procedure
@@ -1469,7 +1498,7 @@ Object oTestBuilder is a cRDCView
         If (iAnswer <> MBR_Yes) Begin
             Function_Return (pbCanSetUp(oSteps) = False)
         End
-        Send ShowValue of (oWorkspace_fm(oWorkspaceHost(Self))) sTests
+        Send ShowWorkspace sTests
         Get AnalyzeWorkspace to bOk
         Function_Return True
     End_Function
@@ -1732,13 +1761,13 @@ Object oTestBuilder is a cRDCView
         Set piColumnCount to 88         // the field's 60, column 60, Browse's 11 and Open in Studio's 16
         Set psColumnWidths to "60/minmax(0,1fr)"
 
-        Object oWorkspace_fm is a cBuilderWebForm
+        Object oWorkspace_fm is a cBuilderWebCombo
             Set piColumnIndex to 0
             Set piColumnSpan to 61
             Set piRowIndex to 0
             Set psLabel to "Workspace:"
             Set piLabelOffset to 104
-            Set psToolTip to "The .sws file of the workspace to analyze"
+            Set psToolTip to "The .sws file of the workspace to analyze. The list has the workspaces analyzed last; Browse... finds another one."
 
             // Another workspace: the last one's analysis no longer applies - the window goes back to how it starts
             Procedure OnValueChanged
@@ -1768,7 +1797,7 @@ Object oTestBuilder is a cRDCView
                 End
                 Move (vSelect_File("Workspace files (*.sws)|*.sws", "Choose a workspace", sFolder)) to sFile
                 If (sFile <> "") Begin
-                    Send ShowValue of oWorkspace_fm sFile
+                    Send ShowWorkspace of oTestBuilder sFile
                 End
             End_Procedure
         End_Object
@@ -2226,7 +2255,7 @@ Object oTestBuilder is a cRDCView
         String sSws
         Forward Send End_Construct_Object
         Get UserSettingText of oBuilderSettings CS_BuilderWorkspace "" to sSws
-        Send ShowValue of (oWorkspace_fm(oWorkspaceHost(Self))) sSws
+        Send ShowWorkspace sSws
         Send SetReportText (HowItWorksText(oSteps))
         // Before the first analysis only the workspace and the four steps show
         Send UpdateOptions

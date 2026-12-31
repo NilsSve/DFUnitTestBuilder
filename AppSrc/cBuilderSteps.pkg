@@ -53,6 +53,8 @@ Class cBuilderSteps is a cObject
         Property Boolean pbNoStubKnown False
         Property Integer piWrittenTop 0
         Property Integer piWaitingStubs 0
+        // The test run that has just ended, for the record of runs (SaveRunDay) - saved by the analysis after it; no tests: none
+        Property tBuilderRunDay pRunDay
         Property Integer piLastFailed -1
         // The last Run tests' known bugs: failing tests marked // Shows a bug: - not counted in piLastFailed - and those
         // tests, for 'Found bugs...' (FoundBugs)

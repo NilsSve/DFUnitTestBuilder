@@ -12,9 +12,9 @@
 // This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
 // without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 //****************************************************************************
-Use cBuilderTestResults.pkg     // the class this one is built on
+Use cBuilderHistory.pkg         // the class this one is built on
 
-Class cBuilderReport is a cBuilderTestResults
+Class cBuilderReport is a cBuilderHistory
 
     { Visibility=Private }
     Function MethodLine tBuilderResult Analysis Integer iItem Integer iWidth Returns String
@@ -61,7 +61,7 @@ Class cBuilderReport is a cBuilderTestResults
     // iTop riskiest, the views' counts per file, then the iTop riskiest with their reasons, and the SUMMARY last.
     // Pure.
     Function ReportLines tBuilderResult Analysis Integer iTop Returns String[]
-        String[] asOut
+        String[] asOut asProgress
         String sPath sFile sShown sRunExe sRunBase sNote
         Handle hoCoverage
         Integer iItem iLast iFileMethods iFileCalled iUIFiles iKind
@@ -78,6 +78,11 @@ Class cBuilderReport is a cBuilderTestResults
         // In short, first - the long lists below begin with the methods no test calls
         If (Analysis.iLogic > 0) Begin
             Move (TestedLine(Self, Analysis) + " The SUMMARY is at the end.") to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+        Get ProgressLines (TestHistory(Self, Analysis.WS)) CI_BuilderHistoryReport to asProgress
+        If (SizeOfArray(asProgress) > 0) Begin
+            Move (AppendArray(asOut, asProgress)) to asOut
             Move "" to asOut[SizeOfArray(asOut)]
         End
 
@@ -313,7 +318,7 @@ Class cBuilderReport is a cBuilderTestResults
     // methods are - the lists and their counts are in 'Show methods...' (ListRows, ListCountLines), and every line of
     // them is in the report file. iTop methods get a stub. Pure.
     Function OverviewLines tBuilderResult Analysis Integer iTop Returns String[]
-        String[] asOut
+        String[] asOut asProgress
         String sRecord
 
         Get TopCount Analysis iTop to iTop
@@ -355,6 +360,11 @@ Class cBuilderReport is a cBuilderTestResults
         // a folder of version 1.2 and earlier that is not offered for removal: why not (one that is offered, is asked about)
         If (Analysis.sOldFolder <> "" and Analysis.sOldFolderKept <> "") Begin
             Move (Trim(OldFolderLine(Self, Analysis))) to asOut[SizeOfArray(asOut)]
+        End
+        Get ProgressLines (TestHistory(Self, Analysis.WS)) CI_BuilderHistoryShown to asProgress
+        If (SizeOfArray(asProgress) > 0) Begin
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move (AppendArray(asOut, asProgress)) to asOut
         End
         Move "" to asOut[SizeOfArray(asOut)]
         // Nils's words (2026-12-13): three paragraphs on the lists, step 2 and what 4 runs were more than anyone read
