@@ -1,0 +1,329 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderAISession.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : The AI coding tool that step 3 started: for which workspace, whether it still works, and what is to be
+//               done when it ends - the stubs it was given compared with those left, an Add more tests round marked
+//               as finished, and the workspace's Filelist.cfg put back when a test the tool ran changed it.
+//
+//               The tool works in a window of its own, for minutes or hours. Meanwhile the user can open another
+//               workspace in the builder, or close the builder. So what the end needs is kept per workspace, in the
+//               user's settings and in files, and the next analysis of that workspace takes it from there.
+//
+//               No window and no question here, so the unit tests can try every case (oBuilderAISession-Tests.pkg):
+//               the window's view (oTestBuilder.vw) starts the tool, looks every 2 seconds, asks and shows.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use VDFBase.pkg
+Use cTestBuilder.pkg            // cTestBuilder - phoBuilder
+Use cBuilderSettings.pkg        // cBuilderSettings - phoSettings
+
+Class cBuilderAISession is a cObject
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // The engine (cTestBuilder), and the settings files (cBuilderSettings)
+        Property Handle phoBuilder 0
+        Property Handle phoSettings 0
+        // The workspace (.sws) the tool was started for, and the tool as a sentence starts with it: "Claude Code".
+        // "" = none since this program started
+        Property String psSws ""
+        Property String psTool ""
+        // True from its start until it says it has finished (AIDone.txt) or its window is closed. Meanwhile the steps ask
+        // before they start (QuestionBefore), and a line above the Instructions says so (LineAbove). (2026-12-26)
+        Property Boolean pbWorking False
+        Property DateTime pdtSince
+        // Whether the builder can tell when the tool's window is closed: it was started with its handle kept
+        Property Boolean pbWindowWatched False
+        // The file it writes when it is done
+        Property String psDoneFile ""
+        // The workspace whose stubs it was last given to fill in ("" = none). Which stubs, and whether it has finished, are
+        // in the user's settings (AIGivenStubs): a builder closed and started again still knows them (2026-12-24).
+        Property String psGivenSws ""
+        // The record of the Add more tests round it works on (MoreRecordFile); "" for another step
+        Property String psMoreRecord ""
+        // The workspace's Filelist.cfg and its copy from before the tool started; "" = no copy, or put back already
+        Property String psFilelist ""
+        Property String psFilelistCopy ""
+        // The report as it was before the last done file's summary went on top, and when: a second summary within a minute
+        // replaces that one (DoneReport)
+        Property String psReportBeforeDone ""
+        Property DateTime pdtDoneAt
+        // It ended while another workspace showed: the line that says so, until its own workspace is analyzed
+        Property String psNotice ""
+        // The minutes the line above the Instructions last showed (LineAbove, WorkingLineIsOld)
+        Property Integer piMinutesShown -1
+    End_Procedure
+
+    // ---- the workspace ----------------------------------------------------------------------------------------------
+
+    // Whether sSws is the workspace the tool was started for. Letter case and spaces around it do not count.
+    Function IsWorkspace String sSws Returns Boolean
+        Function_Return (psSws(Self) <> "" and Lowercase(Trim(sSws)) = Lowercase(Trim(psSws(Self))))
+    End_Function
+
+    // The workspace's file name without its folder: "Shop.sws"
+    Function SwsName Returns String
+        String sSws
+        Get psSws to sSws
+        Function_Return (Right(sSws, (Length(sSws) - RightPos("\", sSws))))
+    End_Function
+
+    // ---- its start --------------------------------------------------------------------------------------------------
+
+    // The tool sTool is about to be started for the workspace sSws. It writes sDoneFile when it is done; sFilelist is the
+    // workspace's Filelist.cfg, copied now, as the tool runs the tests too; sMoreRecord is the record of the Add more
+    // tests round it gets, "" for another step.
+    Procedure StartSession String sSws String sTool String sDoneFile String sFilelist String sMoreRecord
+        Handle hoBuilder
+        Get phoBuilder to hoBuilder
+        Set psSws to sSws
+        Set psTool to sTool
+        Set psDoneFile to sDoneFile
+        Set psMoreRecord to sMoreRecord
+        Set psReportBeforeDone to ""
+        Set psNotice to ""
+        Set piMinutesShown to -1
+        Set pdtSince to (CurrentDateTime())
+        Set pbWorking to True
+        Set psFilelist to sFilelist
+        Set psFilelistCopy to (SaveFilelistCopyAs(hoBuilder, sFilelist, AIFilelistCopyFile(hoBuilder, sFilelist)))
+        Send SaveUserSettingNumber of (phoSettings(Self)) (CS_BuilderAIMoreRound + " " + sSws) (If((sMoreRecord <> ""), 1, 0))
+    End_Procedure
+
+    // The stubs (PendingStubNames) it is given to fill in, saved for its workspace. When it is done, those the next
+    // analysis finds not filled in it left (LeftStubsOf).
+    Procedure SaveGivenStubs String[] asStubs
+        Handle hoSettings
+        Get phoSettings to hoSettings
+        Set psGivenSws to (psSws(Self))
+        Send SaveUserSettingText of hoSettings (CS_BuilderAIGivenStubs + " " + psSws(Self)) (StrJoinFromArray(asStubs, ","))
+        Send SaveUserSettingNumber of hoSettings (CS_BuilderAIGivenEnded + " " + psSws(Self)) 0
+    End_Procedure
+
+    // The stubs the last AI tool that was to fill in stubs for the workspace sSws was given
+    Function AIGivenStubs String sSws Returns String[]
+        String[] asNone
+        String sSaved
+        Get UserSettingText of (phoSettings(Self)) (CS_BuilderAIGivenStubs + " " + sSws) "" to sSaved
+        If (Trim(sSaved) = "") Begin
+            Function_Return asNone
+        End
+        Function_Return (StrSplitToArray(sSaved, ","))
+    End_Function
+
+    // ---- while it works ---------------------------------------------------------------------------------------------
+
+    // How long ago it was started, in seconds
+    Function WorkingSeconds Returns Integer
+        Function_Return (SpanTotalSeconds(CurrentDateTime() - pdtSince(Self)))
+    End_Function
+
+    // The line above the Instructions, when the workspace sShownSws shows: that the tool still works - with the workspace's
+    // name when it is another one - or that it ended while another one showed. "" when there is nothing to say.
+    Function LineAbove String sShownSws Returns String
+        String sText
+        If (pbWorking(Self) = False) Begin
+            Function_Return (psNotice(Self))
+        End
+        Set piMinutesShown to (WorkingSeconds(Self) / 60)
+        If (IsWorkspace(Self, sShownSws) or Trim(sShownSws) = "") Begin
+            Get AIWorkingText of (phoBuilder(Self)) (psTool(Self)) (WorkingSeconds(Self)) to sText
+            Function_Return sText
+        End
+        Function_Return (psTool(Self) + " is still working on " + SwsName(Self) + ", in its own window - it was started " + ;
+            AIStartedAgoText(phoBuilder(Self), WorkingSeconds(Self)) + ".")
+    End_Function
+
+    // Whether the line above the Instructions shows an old number of minutes
+    Function WorkingLineIsOld Returns Boolean
+        Function_Return (pbWorking(Self) and (WorkingSeconds(Self) / 60) <> piMinutesShown(Self))
+    End_Function
+
+    // The question to ask before the step sStep ("4. Run tests") starts for the workspace sForSws; "" when it can start at
+    // once. While the tool works on another workspace only step 3 asks: the builder watches one AI tool at a time.
+    Function QuestionBefore String sStep String sForSws Returns String
+        String sCRLF
+        If (pbWorking(Self) = False) Begin
+            Function_Return ""
+        End
+        If (IsWorkspace(Self, sForSws)) Begin
+            Function_Return (AIStillWorkingQuestion(phoBuilder(Self), psTool(Self), sStep, WorkingSeconds(Self), pbWindowWatched(Self)))
+        End
+        If (not(sStep contains "3.")) Begin
+            Function_Return ""
+        End
+        Move (Character(13) + Character(10)) to sCRLF
+        Function_Return (psTool(Self) + " is still working on another workspace, " + SwsName(Self) + ". It was started " + ;
+            AIStartedAgoText(phoBuilder(Self), WorkingSeconds(Self)) + ", and it has not said yet that it has finished." + sCRLF + sCRLF + ;
+            "The builder can watch only one AI tool at a time. If you start " + sStep + " now, the first AI tool goes on working, but the builder does not say when it has finished. To see what it did, open " + ;
+            SwsName(Self) + " in the builder later, and click 1. Analyze." + sCRLF + sCRLF + ;
+            "Start " + sStep + " anyway?")
+    End_Function
+
+    // The question to ask before the builder closes; "" when no AI tool still works.
+    Function CloseQuestion Returns String
+        String sCRLF
+        If (pbWorking(Self) = False) Begin
+            Function_Return ""
+        End
+        Move (Character(13) + Character(10)) to sCRLF
+        Function_Return (psTool(Self) + " is still working on " + SwsName(Self) + ", in its own window. It was started " + ;
+            AIStartedAgoText(phoBuilder(Self), WorkingSeconds(Self)) + "." + sCRLF + sCRLF + ;
+            "Close the builder anyway?" + sCRLF + sCRLF + ;
+            "Yes: the builder closes, and the AI tool goes on working. When it has finished, start the builder and click 1. Analyze: the report then shows what the AI tool did." + sCRLF + sCRLF + ;
+            "No: the builder stays open.")
+    End_Function
+
+    // ---- its end ----------------------------------------------------------------------------------------------------
+
+    // Whether the tool has written its done file (AIDone.txt)
+    Function HasDoneFile Returns Boolean
+        Function_Return (psDoneFile(Self) <> "" and vFilePathExists(psDoneFile(Self)) <> 0)
+    End_Function
+
+    // The report sReport with the summary in the done file on top, and the done file deleted. sReport as it is when the
+    // file is empty. The same stop said twice within a minute - by Codex and by its notify script - shows once: the
+    // second summary replaces the first.
+    Function DoneReport String sReport Returns String
+        String[] asDone
+        String sCRLF
+        Boolean bVoid
+        Get AIDoneLines of (phoBuilder(Self)) (psDoneFile(Self)) (psTool(Self)) to asDone
+        Move (rfDeleteFile(psDoneFile(Self))) to bVoid
+        If (SizeOfArray(asDone) = 0) Begin
+            Function_Return sReport
+        End
+        If (psReportBeforeDone(Self) <> "" and SpanTotalSeconds(CurrentDateTime() - pdtDoneAt(Self)) < 60) Begin
+            Get psReportBeforeDone to sReport
+        End
+        Set psReportBeforeDone to sReport
+        Set pdtDoneAt to (CurrentDateTime())
+        Move (Character(13) + Character(10)) to sCRLF
+        Function_Return (StrJoinFromArray(asDone, sCRLF) + sCRLF + sReport)
+    End_Function
+
+    // The tool has ended: bFinished when it said so, else its window was closed. Saved for its workspace, so the next
+    // analysis compares the stubs left with those it was given; an Add more tests round that it finished counts, even with
+    // no test added (MoreRoundSettled). Filelist.cfg is put back: the line about it, "" when no test changed it.
+    Function EndSession Boolean bFinished Returns String
+        Handle hoSettings
+        String sLine
+        Boolean bVoid
+        Get phoSettings to hoSettings
+        Set pbWorking to False
+        If (psGivenSws(Self) <> "") Begin
+            Send SaveUserSettingNumber of hoSettings (CS_BuilderAIGivenEnded + " " + psGivenSws(Self)) 1
+        End
+        If (bFinished and psMoreRecord(Self) <> "") Begin
+            Get MarkMoreRoundFinished of (phoBuilder(Self)) (psMoreRecord(Self)) to bVoid
+            Set psMoreRecord to ""
+        End
+        Send SaveUserSettingNumber of hoSettings (CS_BuilderAIMoreRound + " " + psSws(Self)) 0
+        Get FilelistPutBack to sLine
+        Function_Return sLine
+    End_Function
+
+    // The tool has ended (EndSession) while another workspace shows: a line for the user (psNotice, LineAbove). Its summary
+    // stays in the done file, for the next analysis of its own workspace.
+    Procedure EndElsewhere Boolean bFinished
+        String sLine
+        Get EndSession bFinished to sLine
+        Set psNotice to (psTool(Self) + If(bFinished, " has finished its work on ", " was closed, without saying it had finished its work on ") + SwsName(Self) + ;
+            ". To see what it did, open that workspace and click 1. Analyze." + If((sLine <> ""), (" " + Replace("! ", Trim(sLine), "")), ""))
+    End_Procedure
+
+    // The workspace sSws is analyzed: the line that its AI tool has ended has done its work
+    Procedure ForgetNotice String sSws
+        If (IsWorkspace(Self, sSws)) Begin
+            Set psNotice to ""
+        End
+    End_Procedure
+
+    // ---- after the builder was closed while it worked ---------------------------------------------------------------
+
+    // Before the workspace WS, sSws, is analyzed: an Add more tests round whose AI tool wrote its done file while no builder
+    // watched is marked as finished, so this analysis counts the round.
+    Procedure MarkLeftRound tBuilderWorkspace WS String sSws
+        Handle hoBuilder hoSettings
+        Boolean bVoid
+        If (WS.sError <> "") Begin
+            Procedure_Return
+        End
+        Get phoBuilder to hoBuilder
+        Get phoSettings to hoSettings
+        If (UserSettingNumber(hoSettings, (CS_BuilderAIMoreRound + " " + sSws), 0) = 1 and LeftAIDoneFile(hoBuilder, StubFolder(hoBuilder, WS.sHome)) <> "") Begin
+            Get MarkMoreRoundFinished of hoBuilder (MoreRecordFile(hoBuilder, WS)) to bVoid
+            Send SaveUserSettingNumber of hoSettings (CS_BuilderAIMoreRound + " " + sSws) 0
+        End
+    End_Procedure
+
+    // The analysis of sSws found the summary of a tool that has finished (LeftAIDoneLines): it no longer works, and the
+    // stubs left are those it left.
+    Procedure TakeLeftDone String sSws
+        Send SaveUserSettingNumber of (phoSettings(Self)) (CS_BuilderAIGivenEnded + " " + sSws) 1
+        If (IsWorkspace(Self, sSws)) Begin
+            Set pbWorking to False
+        End
+    End_Procedure
+
+    // ---- Filelist.cfg -----------------------------------------------------------------------------------------------
+
+    // The workspace's Filelist.cfg put back as it was before the tool started, when a test changed it. The line the report
+    // shows then; "" when there is nothing to say. Once only: the copy is gone after it.
+    Function FilelistPutBack Returns String
+        String sLine
+        If (psFilelistCopy(Self) = "") Begin
+            Function_Return ""
+        End
+        Get PutFilelistBack of (phoBuilder(Self)) (psFilelist(Self)) (psFilelistCopy(Self)) to sLine
+        Set psFilelistCopy to ""
+        Function_Return sLine
+    End_Function
+
+    // The question about the workspace's Filelist.cfg sFilelist, when the builder was closed while an AI tool worked: a copy
+    // from before the tool started is still there, and the file is not as it was. "" when there is nothing to ask - no
+    // copy, the file unchanged (the copy is removed then), or the tool was started by this program (FilelistPutBack).
+    Function FilelistLeftQuestion String sFilelist Returns String
+        Handle hoBuilder
+        String sCopy sCRLF
+        Boolean bVoid
+        Get phoBuilder to hoBuilder
+        If (sFilelist = "") Begin
+            Function_Return ""
+        End
+        Get AIFilelistCopyFile of hoBuilder sFilelist to sCopy
+        If (vFilePathExists(sCopy) = 0 or Lowercase(sCopy) = Lowercase(psFilelistCopy(Self))) Begin
+            Function_Return ""
+        End
+        If (FilesDiffer(hoBuilder, sFilelist, sCopy) = False) Begin
+            Move (rfDeleteFile(sCopy)) to bVoid
+            Function_Return ""
+        End
+        Move (Character(13) + Character(10)) to sCRLF
+        Function_Return (sFilelist + " has changed since an AI tool was started for this workspace. The builder was closed before the AI tool had finished, so the builder has not checked the file until now." + sCRLF + sCRLF + ;
+            "A test that the AI tool ran may have changed it - for example, added a table to it. Or you changed it yourself." + sCRLF + sCRLF + ;
+            "Put Filelist.cfg back as it was before the AI tool was started?" + sCRLF + sCRLF + ;
+            "Yes: Filelist.cfg is put back. The changed file is kept in your temp folder, and the report says where." + sCRLF + sCRLF + ;
+            "No: Filelist.cfg stays as it is now.")
+    End_Function
+
+    // The answer to that question: put back when bPutBack, else left as it is and the copy removed. The line for the report.
+    Function SettleFilelistLeft String sFilelist Boolean bPutBack Returns String
+        Handle hoBuilder
+        String sCopy
+        Boolean bVoid
+        Get phoBuilder to hoBuilder
+        Get AIFilelistCopyFile of hoBuilder sFilelist to sCopy
+        If (bPutBack) Begin
+            Function_Return (PutFilelistBack(hoBuilder, sFilelist, sCopy))
+        End
+        Move (rfDeleteFile(sCopy)) to bVoid
+        Function_Return ""
+    End_Function
+
+End_Class

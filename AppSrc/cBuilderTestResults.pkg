@@ -1,0 +1,600 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderTestResults.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Reads the results file DFUnit writes, finds each failed test in its file, and says in plain words
+//               what passed, what failed, and what a known bug is. The compile errors too.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderAnalysis.pkg        // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists
+Use RefactorFileIO.pkg          // rfFileSearch, tRFSearchResult - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsString, rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderTestResults is a cBuilderAnalysis
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // The last compile's error lines, each "While compiling <file>:" line kept above its errors (BuildTestProgram);
+        // empty when it compiled. psCompileMoved: the stub files put back in the Stubs folder after their move up stopped
+        // the compile - the test program compiles without them - else "".
+        Property String[] pasCompileErrors
+        Property String psCompileMoved ""
+        // The test files whose Use line '4. Run tests' tried in the root fixture (TryKeptUses), and the test program did
+        // not compile with it, so it went again: their names, "" when none. pasUseTriedFailed: each one's lowercase
+        // name and what it was tried against ("name|" + UseTrySignature) - not tried again until one of those changes.
+        Property String psCompileTried ""
+    End_Procedure
+
+    // sText with the XML escapes a DFUnit results file uses turned back into characters; a line break or tab
+    // becomes a space. Pure.
+    Function XmlUnescaped String sText Returns String
+        Move (Replaces("&#13;", sText, " ")) to sText
+        Move (Replaces("&#10;", sText, " ")) to sText
+        Move (Replaces("&#9;", sText, " ")) to sText
+        Move (Replaces("&quot;", sText, '"')) to sText
+        Move (Replaces("&apos;", sText, "'")) to sText
+        Move (Replaces("&lt;", sText, "<")) to sText
+        Move (Replaces("&gt;", sText, ">")) to sText
+        Move (Replaces("&amp;", sText, "&")) to sText
+        Function_Return sText
+    End_Function
+
+    // The value of the attribute sName in the XML tag sTag (from "<" to ">"), unescaped; "" when it has none. Pure.
+    Function XmlAttribute String sTag String sName Returns String
+        Integer iPos
+        Move (Pos((" " + sName + '="'), sTag)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Move (Right(sTag, (Length(sTag) - iPos - Length(sName) - 2))) to sTag
+        Move (Pos('"', sTag)) to iPos
+        If (iPos = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (XmlUnescaped(Self, Left(sTag, (iPos - 1))))
+    End_Function
+
+    // The failed tests of a DFUnit results file's text sXml (JUnit XML) - a <failure> or an <error> - in the order
+    // they ran; iTests gets how many tests ran. Not yet located: LocateFailures finds their procedures. Pure.
+    Function TestFailures String sXml Integer ByRef iTests Returns tBuilderTestFailure[]
+        tBuilderTestFailure[] aFailures
+        tBuilderTestFailure Failure
+        String[] asCases
+        String sTag sBody sFail sCase
+        Integer iEnd iCase
+
+        Move 0 to iTests
+        // Split once, at each <testcase: cutting the front off the whole text after each test copied it each time -
+        // seconds for a run of a few thousand tests. The XML has no control characters (DFUnit leaves them out).
+        Move (StrSplitToArray(Replaces("<testcase ", sXml, (Character(1) + "<testcase ")), Character(1))) to asCases
+        For iCase from 0 to (SizeOfArray(asCases) - 1)
+            Move asCases[iCase] to sCase
+            Move (Pos(">", sCase)) to iEnd
+            If (iEnd > 0 and Left(sCase, 10) = "<testcase ") Begin
+                Move (Left(sCase, iEnd)) to sTag
+                Move (Right(sCase, (Length(sCase) - iEnd))) to sCase
+                Move "" to sBody
+                If (Right(sTag, 2) <> "/>") Begin
+                    Move (Pos("</testcase>", sCase)) to iEnd
+                    If (iEnd > 0) Begin
+                        Move (Left(sCase, (iEnd - 1))) to sBody
+                    End
+                End
+                Increment iTests
+                Move "" to sFail
+                If (Pos("<failure ", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<failure ", sBody) + 1))) to sFail
+                End
+                Else If (Pos("<error ", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<error ", sBody) + 1))) to sFail
+                End
+                Move False to Failure.bSkipped
+                // skipped (DFUnit 0.1.4 Skip): a stub not filled in yet - kept apart, it did not fail
+                If (sFail = "" and Pos("<skipped", sBody) > 0) Begin
+                    Move (Right(sBody, (Length(sBody) - Pos("<skipped", sBody) + 1))) to sFail
+                    Move True to Failure.bSkipped
+                End
+                If (sFail <> "") Begin
+                    Move (Left(sFail, Pos(">", sFail))) to sFail
+                    Move (XmlAttribute(Self, sTag, "classname")) to Failure.sFixture
+                    Move (XmlAttribute(Self, sTag, "name")) to Failure.sTest
+                    Move (XmlAttribute(Self, sFail, "message")) to Failure.sMessage
+                    Move "" to Failure.sFile
+                    Move "" to Failure.sProcedure
+                    Move 0 to Failure.iLine
+                    Move "" to Failure.sBug
+                    // only the builder's own stubs skip with its TODO mark: any other Skip is on purpose, with a reason
+                    Move (Failure.bSkipped and Failure.sMessage contains CS_BuilderStubTodo) to Failure.bStub
+                    Move Failure to aFailures[SizeOfArray(aFailures)]
+                End
+            End
+        Loop
+        Function_Return aFailures
+    End_Function
+
+    // The fixture object a results file's fixture path ends with ("oShop_Tests / oOrder_Tests"), lowercase. Pure.
+    Function FixtureOfPath String sFixturePath Returns String
+        Function_Return (Lowercase(Trim(Right(sFixturePath, (Length(sFixturePath) - RightPos("/", sFixturePath))))))
+    End_Function
+
+    // How many tests of a DFUnit results file's text sXml (JUnit XML) ran in one of the fixtures asFixtures (lowercase
+    // object names, FixtureOfPath). Pure.
+    Function TestCountOfFixtures String sXml String[] asFixtures Returns Integer
+        String[] asCases
+        String sCase
+        Integer iCase iEnd iCount
+        Move (StrSplitToArray(Replaces("<testcase ", sXml, (Character(1) + "<testcase ")), Character(1))) to asCases
+        For iCase from 0 to (SizeOfArray(asCases) - 1)
+            Move asCases[iCase] to sCase
+            Move (Pos(">", sCase)) to iEnd
+            If (iEnd > 0 and Left(sCase, 10) = "<testcase ") Begin
+                If (SearchArray(FixtureOfPath(Self, XmlAttribute(Self, Left(sCase, iEnd), "classname")), asFixtures) <> -1) Begin
+                    Increment iCount
+                End
+            End
+        Loop
+        Function_Return iCount
+    End_Function
+
+    // The failed tests' procedures found in the test files of asFiles - a file with "test" in its path - by the
+    // test's name (DFUnit shows Test_Tax as "Test Tax") in the object its fixture path ends with - the object's name,
+    // or the psTestFixtureName it sets (DFUnit shows that instead: 2026-12-18 a marked test of a fixture named
+    // "cManifestFunctionLibrary" was counted as a failure to check) - any object when that is a description, with a
+    // space in it: their file, line and declared name. A "// Shows a bug: <why>"
+    // comment among the comments and meta-tags right above one marks it as a known bug (sBug).
+    Procedure LocateFailures String[] asFiles tBuilderTestFailure[] ByRef aFailures
+        String[] asCode asObjects asNames
+        String sLow sObject sName sWanted sFixture sAbove
+        Integer iFile iItem iInner iBack iLeft iPos
+
+        Move (SizeOfArray(aFailures)) to iLeft
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (iLeft > 0 and (Lowercase(asFiles[iFile]) contains "test")) Begin
+                Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
+                // the objects the line is in, innermost last: a test's object is the one it is in, not the last
+                // one declared above it (an object inside a fixture - a fake - ends before the tests after it)
+                Move "" to sObject
+                Move "" to sName
+                Move (ResizeArray(asObjects, 0)) to asObjects
+                Move (ResizeArray(asNames, 0)) to asNames
+                For iItem from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Lowercase(Trim(asCode[iItem]))) to sLow
+                    If (Left(sLow, 7) = "object ") Begin
+                        Move (Trim(Mid(sLow, (Length(sLow) - 7), 8))) to sObject
+                        If (Pos(" ", sObject) > 0) Begin
+                            Move (Left(sObject, (Pos(" ", sObject) - 1))) to sObject
+                        End
+                        Move sObject to asObjects[SizeOfArray(asObjects)]
+                        Move "" to sName
+                        Move sName to asNames[SizeOfArray(asNames)]
+                    End
+                    Else If (Left(sLow, 10) = "end_object") Begin
+                        If (SizeOfArray(asObjects) > 0) Begin
+                            Move (RemoveFromArray(asObjects, (SizeOfArray(asObjects) - 1))) to asObjects
+                            Move (RemoveFromArray(asNames, (SizeOfArray(asNames) - 1))) to asNames
+                        End
+                        Move (If((SizeOfArray(asObjects) > 0), asObjects[SizeOfArray(asObjects) - 1], "")) to sObject
+                        Move (If((SizeOfArray(asNames) > 0), asNames[SizeOfArray(asNames) - 1], "")) to sName
+                    End
+                    // Set psTestFixtureName to "<name>": the name DFUnit shows for the object, in place of its own
+                    Else If (Left(sLow, 26) = "set pstestfixturename to '" or Left(sLow, 26) = 'set pstestfixturename to "') Begin
+                        // the text between the quotes - a comment may follow the closing one
+                        Move (Mid(sLow, (Length(sLow) - 26), 27)) to sName
+                        Move (Left(sName, (Pos(Mid(sLow, 1, 26), sName) - 1))) to sName
+                        If (SizeOfArray(asNames) > 0) Begin
+                            Move sName to asNames[SizeOfArray(asNames) - 1]
+                        End
+                    End
+                    Else If (Left(sLow, 10) = "procedure ") Begin
+                        For iInner from 0 to (SizeOfArray(aFailures) - 1)
+                            If (aFailures[iInner].iLine = 0) Begin
+                                Move ("procedure " + Lowercase(Replaces(" ", Trim(aFailures[iInner].sTest), "_"))) to sWanted
+                                Move (Lowercase(Trim(aFailures[iInner].sFixture))) to sFixture
+                                If (RightPos("/", sFixture) > 0) Begin
+                                    Move (Trim(Mid(sFixture, Length(sFixture), (RightPos("/", sFixture) + 1)))) to sFixture
+                                End
+                                If ((sLow = sWanted or Left(sLow, (Length(sWanted) + 1)) = (sWanted + " ")) and (sFixture = "" or sFixture = sObject or (sName <> "" and sFixture = sName) or Pos(" ", sFixture) > 0)) Begin
+                                    Move asFiles[iFile] to aFailures[iInner].sFile
+                                    Move (iItem + 1) to aFailures[iInner].iLine
+                                    Move (Trim(Mid(Trim(asCode[iItem]), (Length(sWanted) - 10), 11))) to aFailures[iInner].sProcedure
+                                    // the comments and meta-tags right above it
+                                    Move (iItem - 1) to iBack
+                                    While (iBack >= 0)
+                                        Move (Trim(asCode[iBack])) to sAbove
+                                        If (Left(sAbove, 2) <> "//" and Left(sAbove, 1) <> "{") Begin
+                                            Move -1 to iBack
+                                        End
+                                        Else Begin
+                                            Move (Pos("shows a bug:", Lowercase(sAbove))) to iPos
+                                            If (iPos > 0 and aFailures[iInner].sBug = "") Begin
+                                                Move (Trim(Right(sAbove, (Length(sAbove) - iPos - 11)))) to aFailures[iInner].sBug
+                                                If (aFailures[iInner].sBug = "") Begin
+                                                    Move "(no reason given)" to aFailures[iInner].sBug
+                                                End
+                                            End
+                                            Decrement iBack
+                                        End
+                                    Loop
+                                    // a stub not filled in yet: a TODO before its End_Procedure
+                                    Move (iItem + 1) to iBack
+                                    While (iBack < SizeOfArray(asCode))
+                                        If (Left(Lowercase(Trim(asCode[iBack])), 13) = "end_procedure") Begin
+                                            Move (SizeOfArray(asCode)) to iBack
+                                        End
+                                        Else Begin
+                                            If (asCode[iBack] contains "TODO") Begin
+                                                Move True to aFailures[iInner].bStub
+                                            End
+                                            Increment iBack
+                                        End
+                                    Loop
+                                    Decrement iLeft
+                                End
+                            End
+                        Loop
+                    End
+                Loop
+            End
+        Loop
+    End_Procedure
+
+    // How many of aFailures are stubs not filled in yet (bStub) - but for a known bug. Pure.
+    Function UnfilledStubCount tBuilderTestFailure[] aFailures Returns Integer
+        Integer iItem iStubs
+        Move 0 to iStubs
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].bStub and aFailures[iItem].sBug = "") Begin
+                Increment iStubs
+            End
+        Loop
+        Function_Return iStubs
+    End_Function
+
+    // True when the failed test aFailures[iItem] is one to check: neither a known bug nor a stub. Pure.
+    Function IsToCheck tBuilderTestFailure[] aFailures Integer iItem Returns Boolean
+        Function_Return (aFailures[iItem].sBug = "" and aFailures[iItem].bStub = False and aFailures[iItem].bSkipped = False)
+    End_Function
+
+    // How many of aFailures are ones to check (IsToCheck): not a known bug, not a stub, not a test skipped on purpose.
+    // What '3. Check failing tests' and AGENTS.md's Failing tests are for. Pure.
+    Function ToCheckCount tBuilderTestFailure[] aFailures Returns Integer
+        Integer iItem iCount
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (IsToCheck(Self, aFailures, iItem)) Begin
+                Increment iCount
+            End
+        Loop
+        Function_Return iCount
+    End_Function
+
+    // How many of aFailures are known bugs (sBug). Pure.
+    Function KnownBugCount tBuilderTestFailure[] aFailures Returns Integer
+        Integer iItem iKnown
+        Move 0 to iKnown
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].sBug <> "") Begin
+                Increment iKnown
+            End
+        Loop
+        Function_Return iKnown
+    End_Function
+
+    // The failures of aFailures that found a bug in the code under test - marked "// Shows a bug:" (sBug), and not
+    // skipped - in their order: what 'Found bugs...' shows. Pure.
+    Function FoundBugs tBuilderTestFailure[] aFailures Returns tBuilderTestFailure[]
+        tBuilderTestFailure[] aBugs
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].sBug <> "" and aFailures[iItem].bSkipped = False) Begin
+                Move aFailures[iItem] to aBugs[SizeOfArray(aBugs)]
+            End
+        Loop
+        Function_Return aBugs
+    End_Function
+
+    // A test's code, to read: the comments and meta-tags right above its procedure - a "// Shows a bug:" line among
+    // them, and a /* */ block whole - then the procedure to its End_Procedure, each line after its line number. iLine
+    // is the procedure's line in asCode, from 1 (LocateFailures). Empty when iLine is not a line of asCode. Pure.
+    Function TestCodeLines String[] asCode Integer iLine Returns String[]
+        String[] asOut
+        String sAbove
+        Integer iFirst iLast iItem iWidth
+        Boolean bMore
+
+        If (iLine < 1 or iLine > SizeOfArray(asCode)) Begin
+            Function_Return asOut
+        End
+        // up: the comments and meta-tags right above it
+        Move (iLine - 1) to iFirst
+        Move True to bMore
+        While (bMore and iFirst > 0)
+            Move (Trim(asCode[iFirst - 1])) to sAbove
+            If (Left(sAbove, 2) = "//" or Left(sAbove, 1) = "{") Begin
+                Decrement iFirst
+            End
+            Else If (Right(sAbove, 2) = "*/") Begin
+                Decrement iFirst
+                While (iFirst > 0 and Pos("/*", asCode[iFirst]) = 0)
+                    Decrement iFirst
+                Loop
+            End
+            Else Begin
+                Move False to bMore
+            End
+        Loop
+        // down: to its End_Procedure - or the file's end, when it has none
+        Move (iLine - 1) to iLast
+        While (iLast < (SizeOfArray(asCode) - 1) and Left(Lowercase(Trim(asCode[iLast])), 13) <> "end_procedure")
+            Increment iLast
+        Loop
+        Move (Length(String(iLast + 1))) to iWidth
+        For iItem from iFirst to iLast
+            Move (Right((Repeat(" ", iWidth) + String(iItem + 1)), iWidth) + "  " + Replaces(Character(9), asCode[iItem], "    ")) to asOut[SizeOfArray(asOut)]
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // What 'Found bugs...' shows of one found bug Bug: its test, where it is (its file shown from sHome), the bug and
+    // how it fails - then, after a blank line, its test's code (TestCodeLines). Pure, but for reading the file.
+    Function FoundBugLines tBuilderTestFailure Bug String sHome Returns String[]
+        String[] asOut asCode
+        String sName
+
+        Move Bug.sTest to sName
+        If (Bug.sFixture <> "") Begin
+            Move (Bug.sFixture + " / " + sName) to sName
+        End
+        Move (AppendArray(asOut, LabelledLines(Self, "Test:       ", sName))) to asOut
+        If (Bug.sFile <> "") Begin
+            Move ("File:       " + ShownPath(phoCoverage(Self), Bug.sFile, sHome) + ", line " + String(Bug.iLine)) to asOut[SizeOfArray(asOut)]
+        End
+        Move (AppendArray(asOut, LabelledLines(Self, "Bug:        ", Bug.sBug))) to asOut
+        Move (AppendArray(asOut, LabelledLines(Self, "Fails with: ", Bug.sMessage))) to asOut
+        Move "" to asOut[SizeOfArray(asOut)]
+        If (Bug.sFile = "" or Bug.iLine < 1) Begin
+            Move "Its test was not found in the test files, so its code cannot be shown." to asOut[SizeOfArray(asOut)]
+            Function_Return asOut
+        End
+        Move (rfReadEncodedFileAsStringArray(Bug.sFile)) to asCode
+        Get TestCodeLines asCode Bug.iLine to asCode
+        If (SizeOfArray(asCode) = 0) Begin
+            Move ("Line " + String(Bug.iLine) + " is not in " + Bug.sFile + " any more: the file changed since the tests ran.") to asOut[SizeOfArray(asOut)]
+            Function_Return asOut
+        End
+        Function_Return (AppendArray(asOut, asCode))
+    End_Function
+
+    // The report of a run: how many tests ran, passed and failed - and how many of those are found bugs, and stubs
+    // not filled in yet - then one line per failed test - its fixture and name, its message, and where it is (its file
+    // shown from sHome, and line) - the stubs together in one line, the tests that skip themselves with their reasons,
+    // and the found bugs last, apart. Empty when no test ran. Pure.
+    Function ResultLines Integer iTests tBuilderTestFailure[] aFailures String sHome Returns String[]
+        String[] asOut asApart asBugs
+        String sWhere sName sFile
+        Integer iItem iFailed iKnown iStubs iSkipped iSkippedStubs iOnPurpose iShown iBugs
+
+        If (iTests <= 0) Begin
+            Function_Return asOut
+        End
+        // a skipped test (bSkipped) did not fail: a stub not filled in yet (bStub), or a test skipped on purpose
+        Move 0 to iSkipped
+        Move 0 to iBugs
+        Move 0 to iSkippedStubs
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].bSkipped) Begin
+                Increment iSkipped
+                If (aFailures[iItem].bStub) Begin
+                    Increment iSkippedStubs
+                End
+            End
+        Loop
+        Move (iSkipped - iSkippedStubs) to iOnPurpose
+        Move (SizeOfArray(aFailures) - iSkipped) to iFailed
+        Get KnownBugCount aFailures to iKnown
+        Get UnfilledStubCount aFailures to iStubs
+        Move (iStubs - iSkippedStubs) to iStubs
+        Move ("Tests run: " + String(iTests) + ", passed: " + String(iTests - iFailed - iSkipped) + ", failed: " + String(iFailed)) to asOut[0]
+        If (iSkipped > 0) Begin
+            Move (asOut[0] + ", skipped: " + String(iSkipped)) to asOut[0]
+        End
+        If (iKnown > 0) Begin
+            Move (String(iKnown) + If((iKnown = 1), " bug found", " bugs found")) to asApart[SizeOfArray(asApart)]
+        End
+        If (iStubs > 0) Begin
+            Move (String(iStubs) + If((iStubs = 1), " stub", " stubs") + " not filled in yet") to asApart[SizeOfArray(asApart)]
+        End
+        If (SizeOfArray(asApart) > 0) Begin
+            Move (asOut[0] + " (" + StrJoinFromArray(asApart, ", ") + ")") to asOut[0]
+        End
+        Move (asOut[0] + If((iFailed = 0), If((iSkipped = 0), " - every test passed.", " - no test failed."), ".")) to asOut[0]
+        For iItem from 0 to (SizeOfArray(aFailures) - 1)
+            If (aFailures[iItem].bSkipped = False and (aFailures[iItem].bStub = False or aFailures[iItem].sBug <> "")) Begin
+                Move aFailures[iItem].sTest to sName
+                If (aFailures[iItem].sFixture <> "") Begin
+                    Move (aFailures[iItem].sFixture + " / " + sName) to sName
+                End
+                Move "" to sWhere
+                Move "" to sFile
+                If (aFailures[iItem].sFile <> "") Begin
+                    Move (ShownPath(phoCoverage(Self), aFailures[iItem].sFile, sHome) + ", line " + String(aFailures[iItem].iLine)) to sFile
+                    Move ("  (" + sFile + ")") to sWhere
+                End
+                // a found bug: apart, at the end, under a line that says what one is - over a few short lines, its
+                // test, file, bug and how it fails, with a blank line between bugs: one long line each was hard to
+                // read (2026-12-13)
+                If (aFailures[iItem].sBug <> "") Begin
+                    If (iBugs > 0) Begin
+                        Move "" to asBugs[SizeOfArray(asBugs)]
+                    End
+                    Increment iBugs
+                    Move ("      " + sName) to asBugs[SizeOfArray(asBugs)]
+                    If (sFile <> "") Begin
+                        Move ("        File:       " + sFile) to asBugs[SizeOfArray(asBugs)]
+                    End
+                    Move (AppendArray(asBugs, LabelledLines(Self, "        Bug:        ", aFailures[iItem].sBug))) to asBugs
+                    Move (AppendArray(asBugs, LabelledLines(Self, "        Fails with: ", aFailures[iItem].sMessage))) to asBugs
+                End
+                Else Begin
+                    Move ("    FAILED  " + sName + If((aFailures[iItem].sMessage <> ""), (": " + aFailures[iItem].sMessage), "") + sWhere) to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        // The stubs, in one line: they fail until they are filled in
+        If (iStubs > 0) Begin
+            Move ("    + " + String(iStubs) + If((iStubs = 1), " stub not filled in yet: it fails", " stubs not filled in yet: they fail") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
+        End
+        If (iSkippedStubs > 0) Begin
+            Move ("    + " + String(iSkippedStubs) + If((iSkippedStubs = 1), " stub not filled in yet: it is skipped", " stubs not filled in yet: they are skipped") + " until the TODOs are filled in - step 3.") to asOut[SizeOfArray(asOut)]
+        End
+        // The tests that skip themselves, each with its reason: "skipped on purpose - the reason for each is in the
+        // results file" said neither what that meant nor why (2026-12-13). At most CI_BuilderSkipsShown of them.
+        If (iOnPurpose > 0) Begin
+            Move ("    + " + String(iOnPurpose) + If((iOnPurpose = 1), " test was skipped, because:", " tests were skipped - the reason for each:")) to asOut[SizeOfArray(asOut)]
+            Move 0 to iShown
+            For iItem from 0 to (SizeOfArray(aFailures) - 1)
+                If (aFailures[iItem].bSkipped and aFailures[iItem].bStub = False) Begin
+                    If (iShown < CI_BuilderSkipsShown) Begin
+                        Move ("      " + If((Trim(aFailures[iItem].sMessage) <> ""), Trim(aFailures[iItem].sMessage), (aFailures[iItem].sTest + " - no reason given"))) to asOut[SizeOfArray(asOut)]
+                    End
+                    Increment iShown
+                End
+            Loop
+            If (iShown > CI_BuilderSkipsShown) Begin
+                Move ("      ... and " + String(iShown - CI_BuilderSkipsShown) + " more - each with its reason in the results file.") to asOut[SizeOfArray(asOut)]
+            End
+        End
+        If (SizeOfArray(asBugs) > 0) Begin
+            // a blank line above: the found bugs are apart from the run's other lines (2026-12-13)
+            Move "" to asOut[SizeOfArray(asOut)]
+            // "it needs to be changed": the code - not the test, which is right (2026-12-13)
+            Move (AppendArray(asOut, LabelledLines(Self, "    ", ("Found bugs - " + If((iBugs = 1), ;
+                "a test that found a bug in the code under test, marked // Shows a bug: in its test file. It fails", ;
+                "tests that found a bug in the code under test, each marked // Shows a bug: in its test file. They fail") + ;
+                " until the code is fixed - in the Studio, or by step 3, Fix found bugs:")))) to asOut
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move (AppendArray(asOut, asBugs)) to asOut
+        End
+        Function_Return asOut
+    End_Function
+
+    // The report of a DFUnit results file's text sXml (ResultLines), without where the tests are. Pure.
+    Function TestResultLines String sXml Returns String[]
+        tBuilderTestFailure[] aFailures
+        Integer iTests
+        Get TestFailures sXml (&iTests) to aFailures
+        Function_Return (ResultLines(Self, iTests, aFailures, ""))
+    End_Function
+
+    // How many tests the test program sProgram's last run ran, from its results file (TestResultsName): -1 when
+    // there is none. Quick: the failures are not located in the test files (LastRunFailures does that).
+    Function LastRunTestCount tBuilderResult Analysis String sProgram Returns Integer
+        tBuilderTestFailure[] aFailures
+        String sResults
+        Integer iTests
+
+        Move -1 to iTests
+        If (sProgram = "") Begin
+            Function_Return iTests
+        End
+        Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
+        If (vFilePathExists(sResults) = 0) Begin
+            Function_Return iTests
+        End
+        Get TestFailures (rfReadEncodedFileAsString(sResults)) (&iTests) to aFailures
+        Function_Return iTests
+    End_Function
+
+    // The failed tests of the test program sProgram's last run, located in the workspace's files (LocateFailures),
+    // from its results file in the Programs folder (TestResultsName). iTests gets how many tests ran: -1 when there
+    // is no results file - the tests have not run yet. The kept tests' folders (KeptTestsFolder, NewStubsFolder) are
+    // read as they are now: files written or moved there after the analysis are not among its files.
+    Function LastRunFailures tBuilderResult Analysis String sProgram Integer ByRef iTests Returns tBuilderTestFailure[]
+        tBuilderTestFailure[] aFailures
+        tRFSearchResult[] aFound
+        String[] asFiles asLow asFolders
+        String sResults sKept
+        Integer iItem iFolder
+
+        Move -1 to iTests
+        If (sProgram = "") Begin
+            Function_Return aFailures
+        End
+        Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
+        If (vFilePathExists(sResults) = 0) Begin
+            Function_Return aFailures
+        End
+        Get TestFailures (rfReadEncodedFileAsString(sResults)) (&iTests) to aFailures
+        Move Analysis.asFiles to asFiles
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            Move (Lowercase(asFiles[iItem])) to asLow[iItem]
+        Loop
+        Move (KeptTestsFolder(Self, Analysis.WS.sHome)) to asFolders[0]
+        Move (NewStubsFolder(Self, Analysis.WS.sHome)) to asFolders[1]
+        For iFolder from 0 to 1
+            Move asFolders[iFolder] to sKept
+            Move (rfFileSearch((sKept + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+            For iItem from 0 to (SizeOfArray(aFound) - 1)
+                If (SearchArray(Lowercase(sKept + aFound[iItem].sFilename), asLow) = -1) Begin
+                    Move (sKept + aFound[iItem].sFilename) to asFiles[SizeOfArray(asFiles)]
+                End
+            Loop
+        Loop
+        Send LocateFailures asFiles (&aFailures)
+        Function_Return aFailures
+    End_Function
+
+    // AGENTS.md's section on the last compile's errors (pasCompileErrors), first: the test program does not compile -
+    // or, with psCompileMoved, it did not once the filled-in stubs named there moved up, and they were put back; with
+    // psCompileTried, once the test files named there got a Use line, which went again. Empty when the last compile
+    // had no errors.
+    Function CompileErrorLines Returns String[]
+        String[] asOut asErrors
+        Integer iItem
+        Get pasCompileErrors to asErrors
+        If (SizeOfArray(asErrors) = 0) Begin
+            Function_Return asOut
+        End
+        If (psCompileMoved(Self) = "" and psCompileTried(Self) <> "") Begin
+            Move "## Test files that stop the test program compiling once Used - fix this first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("'4. Run tests' gave these test files a Use line in the root fixture - their code under test was not in the test program yet - and then the test program did not compile, so the lines are out again: " + psCompileTried(Self) + ".") to asOut[SizeOfArray(asOut)]
+            Move "The test program compiles without them; the next '4. Run tests' tries them again once a test file, the root fixture or the test program changed. When the code under test needs what only the real program has, note its methods in NotUnitTested.txt and delete the test instead. The errors, with them - each `While compiling` line names the file:" to asOut[SizeOfArray(asOut)]
+        End
+        Else If (psCompileMoved(Self) = "") Begin
+            Move "## The test program does not compile - fix this first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move "No test runs until it compiles. The last compile gave these errors - each `While compiling` line names the" to asOut[SizeOfArray(asOut)]
+            Move "file of the errors under it, and each error its line there:" to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            Move "## Filled-in stubs that stop the test program compiling once moved up - fix this first" to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            Move ("'4. Run tests' moved these filled-in stub files up into the test files of their names, and then the test program did not compile, so they are back in the Stubs folder: " + psCompileMoved(Self) + ".") to asOut[SizeOfArray(asOut)]
+            If (psCompileTried(Self) <> "") Begin
+                Move ("These test files got a Use line in the root fixture at the same time, out again now too: " + psCompileTried(Self) + ".") to asOut[SizeOfArray(asOut)]
+            End
+            Move "The test program compiles without the move. The errors, once moved - each `While compiling` line names the file:" to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "```" to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (SizeOfArray(asErrors) - 1)
+            Move (Trim(asErrors[iItem])) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "```" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Fix the test file, never the code under test. A symbol or class `MUST BE DEFINED`, or undefined: the test file" to asOut[SizeOfArray(asOut)]
+        Move "lacks a `Use` line for the package that declares it - add it at the top of that test file. One error can bring" to asOut[SizeOfArray(asOut)]
+        Move "many after it: fix the first one, and compile again (the command under Compile and run) until it compiles. Then" to asOut[SizeOfArray(asOut)]
+        Move "run the tests." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+End_Class

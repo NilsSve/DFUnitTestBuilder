@@ -1,0 +1,318 @@
+﻿//****************************************************************************
+// $Module type: Header package
+// $Module name: BuilderConstants.h.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : DFUnitTestBuilder's shared constants, lists and structs: the names of the files and folders it
+//               writes, its limits, its answers, and what the parts of the engine (cBuilderFiles.pkg to
+//               cTestBuilder.pkg) and the window hand each other.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use VDFBase.pkg
+Use cTestCoverage.pkg            // tCoverageMethod
+Use RefactorFileIO.pkg           // tRFSearchResult - DFSourceReader
+
+// The source files read: programs, packages, views, dialogs, selection lists, data dictionaries,
+// business processes, include files, web objects and report views.
+Define CS_BuilderSourceTypes for "src,pkg,vw,dg,sl,dd,bp,inc,wo,rv"
+Define CS_BuilderReportFile  for "TestCoverageReport.txt"
+Define CS_BuilderFolder      for "DFUnitTests"
+Define CS_BuilderOldFolder   for "DFUnitTestBuilder"  // the builder's folder up to version 1.2 (renamed 2026-12-10): the
+                                                      // stubs and the report, from 2026-12-09 kept tests in its Tests\
+
+// The instructions for an AI coding tool, beside the stubs (WriteAgentFiles); the first line of each marks it as
+// this program's, so only such a file is ever replaced.
+Define CS_BuilderAgentsFile for "AGENTS.md"
+// What an AI tool writes beside AGENTS.md when it is done - its summary; the window watches for it (AIDoneFile)
+Define CS_BuilderAIDoneFile for "AIDone.txt"
+// The script Codex runs at the end of each of its turns (its notify setting), in TEMP: it writes the done file
+// (AIDoneScriptLines, WithCodexNotify)
+Define CS_BuilderAIDoneScript for "DFUnitTestBuilderAIDone.ps1"
+// 'New stubs go:' (for '2. Write test stubs'): the answers to whether a workspace keeps its tests in the builder's folder (KeepTestsWanted)
+Define CS_BuilderKeepAsk      for "Ask at the next Write test stubs"
+Define CS_BuilderKeepYes      for "Into DFUnitTests\Stubs, kept with the tests"
+Define CS_BuilderKeepNo       for "Into DFUnitTests\Stubs, copied by hand"
+// The choices in the box under '4. Run tests': test groups that run only when asked for, run too or not
+Define CS_BuilderAlsoRunNothing for "Standard tests"     // until 2026-12-29 "Usual tests only": a choice saved so shows as this one, the first
+Define CS_BuilderAlsoRunGroup   for "Plus - "            // + the group's name: "Plus - SQL Server" (until 2026-12-29 "Plus group: ", too long for the box)
+Define CS_BuilderAlsoRunAll     for "Plus - all groups"
+// What the greyed-out box under '4. Run tests' shows when it has no group to offer - why it is greyed out
+Define CS_BuilderAlsoRunNoGroup   for "All tests - no test group to choose"
+Define CS_BuilderAlsoRunNoProgram for "No test program yet"
+// The AI coding tools step 3 can start (AIToolNames), and the one whose command line the user types
+Define CS_BuilderAIToolClaude  for "Claude Code"
+Define CS_BuilderAIToolCodex   for "Codex CLI"
+// Google's agy. Gemini CLI, on the list until 2026-12-20, is retired for personal accounts (2026-06-18, Google's
+// developer blog): its sign-in pointed to Antigravity. With a company licence or a paid API key it still runs - as
+// Other..., gemini -i "{prompt}".
+Define CS_BuilderAIToolAntigravity for "Antigravity CLI"
+Define CS_BuilderAIToolCopilot for "Copilot CLI"
+Define CS_BuilderAIToolOther   for "Other..."
+// Where an AI tool's command line takes the first instruction
+Define CS_BuilderPromptMark    for "{prompt}"
+// Codex CLI's arguments before the instruction. On Windows, Codex can write in the workspace only through its Windows
+// sandbox; switched off (as it is until set), it runs read-only whatever --sandbox asks for - 2026-12-17, nothing got
+// written. The unelevated sandbox hung every command; the elevated one works, after a one-time setup from an
+// administrator shell: codex sandbox setup --elevated --current-user. Not `codex exec`: it asks nothing, and has no
+// --ask-for-approval. tui.notifications=false: in a cmd window Codex's notice that a turn is done is the BEL
+// character, the computer's beep (2026-12-17).
+Define CS_BuilderCodexArguments for "-c windows.sandbox=elevated -c tui.notifications=false --sandbox workspace-write --ask-for-approval on-request"
+
+// The subfolder of CS_BuilderFolder new stubs are written to (NewStubsFolder)
+Define CS_BuilderStubsFolder    for "Stubs"
+// Kept tests: the methods Write test stubs has written a stub for, one a line - a stub deleted is not written again
+Define CS_BuilderStubsRecord    for "StubsWritten.txt"
+// The record of the methods an Add more tests round added tests for, beside it: the next round gets the next ones
+Define CS_BuilderMoreRecord     for "MoreTestsDone.txt"
+Define CS_BuilderMoreRound      for "MoreTestsRound.txt"   // an Add more tests round's methods, until more tests call them
+// The line put into MoreTestsRound.txt when the AI tool of the round said it had finished (MarkMoreRoundFinished): such a
+// round counts as one for its methods even when it added no test for any of them (MoreRoundSettled)
+Define CS_BuilderMoreRoundFinished for "// The AI tool said it had finished this round."
+// The methods no unit test can run, each with why, beside them - written by the AI tool, by hand, or by the window of
+// the stubs the AI tool left ('No test', AddNotTested): left off the lists
+Define CS_BuilderNotTestedRecord for "NotUnitTested.txt"
+Define CS_BuilderClaudeFile     for "CLAUDE.md"
+Define CS_BuilderAgentsMark     for "<!-- Written by DFUnitTestBuilder"
+
+// The test program SetUpTestProgram writes, and the DFUnit library it adds to the workspace: the release this
+// program is built with. The folder is the builder's own, DFUnitTests (StubFolder): until 2026-12-18 it was a
+// UnitTests folder of its own, beside DFUnitTests, which no other workspace has.
+Define CS_BuilderTestFolder    for "DFUnitTests"
+Define CS_BuilderTestProgram   for "UnitTests.src"
+Define CS_BuilderDatabaseInc   for "DFUnitTestDatabase.inc"   // the tests' database login (AddDatabaseLogin)
+Define CS_BuilderConnectionsIni for "DFConnId.ini"            // DataFlex's connections file
+Define CI_BuilderLoginSeconds  for 120                         // Test connection: the most the login check may take
+Define CS_BuilderTestConfig    for "UnitTests.cfg"
+Define CS_BuilderTestManifest  for "UnitTests64.exe.manifest"
+Define CS_BuilderTestRoot      for "oUnit_Tests.pkg"
+Define CS_BuilderDFUnitSource  for "https://github.com/NilsSve/Library-DFUnit.git"
+Define CS_BuilderDFUnitSws     for "RDC-DFUnit-Library.sws"
+Define CS_BuilderDFUnitVersion for "0.1.7"
+
+// A workspace of an earlier release than DataFlex 26 (an INI .sws) gets DFUnit as a library: cloned from GitHub at
+// CS_BuilderDFUnitVersion (its release tag) into this folder under its home, named by the DFUnit-<release>.sws there.
+// The releases DFUnit has such a file for (2026-12-26, DFUnit 0.1.7).
+Define CS_BuilderDFUnitIniFolder   for "Libraries\DFUnit"
+Define CS_BuilderDFUnitIniVersions for "19.1,20.1,23.0,24.0,25.0"
+Define CS_BuilderDFUnitGitUrl      for "https://github.com/NilsSve/Library-DFUnit.git"
+
+// What SetUpTestProgram did
+Define CI_BuilderSetUpDone          for 0
+Define CI_BuilderSetUpRefused       for 1       // nothing written: the log says why (a test program there already, ...)
+Define CI_BuilderSetUpFailed        for 2       // a file could not be written
+Define CI_BuilderSetUpNotInstalled  for 3       // set up, but DFUnit could not be installed: the log says why
+Define CI_BuilderSetUpHasProgram    for 4       // nothing set up: the workspace has a test program already
+Define CI_BuilderInstallSeconds     for 300     // df-cli config, installing DFUnit from GitHub, is ended after this
+Define CI_BuilderBuildSeconds       for 300     // df-cli build-file, compiling the test program, is ended after this
+Define CI_BuilderTestSeconds        for 1800    // the test program, running the tests, is ended after this (30 minutes: a library with many table tests needs over 10)
+
+// Add more tests: the tested methods listed for more tests, at most - the change one run makes stays reviewable
+Define CI_BuilderMoreTop            for 10
+// Step 3 suggests Add more tests only for a method with more decisions than this many per test that calls it by name
+// (IsMoreWorthARound): below it, its tests are close to one for each branch already. A method no test calls by name is
+// left out too: the tests run it through other methods (2026-12-29: of DUF's 225 left, 142 had no test of their own;
+// with 2 here 32 were worth a round, with 3 11 - and its last rounds added tests for few of theirs, so 3)
+Define CI_BuilderMoreWorthPerTest   for 3
+// Add more tests: a method this many rounds added no test for - while they added tests for others - leaves the rounds
+Define CI_BuilderMoreRounds         for 2
+// A run's results: the tests that skip themselves listed with their reasons, at most - the rest are counted
+Define CI_BuilderSkipsShown         for 10
+// A run's results: the found bugs' lines are broken at spaces to fit this width, their indent included
+Define CI_BuilderWrapWidth          for 100
+// How many lines below a psAppSrcPath read into a variable are searched for that variable taken apart, at most - up
+// to the method's end (FolderListUseLines)
+Define CI_BuilderNearbyLines        for 40
+// The places a warning about the source folders names; the rest are counted (FolderListWarningLines)
+Define CI_BuilderFolderListShown    for 10
+
+// Where DFUnit is in a workspace (DFUnitState)
+Enum_List
+    Define CI_DFUnitNone
+    Define CI_DFUnitNotInstalled
+    Define CI_DFUnitThere
+End_Enum_List
+
+// Which DFUnit a workspace has (DFUnitKind): what its test program can do
+Enum_List
+    Define CI_DFUnitKindUnknown    // no DFUnit found in the workspace
+    Define CI_DFUnitKindRDC        // RDC DFUnit 0.1.3 or later: records the methods the tests call (--coverage), runs one fixture (-f)
+    Define CI_DFUnitKindNoCoverage // a test program of its own (cDFUnitTestApplication), no coverage: Data Access's DFUnit, or RDC DFUnit before 0.1.3
+    Define CI_DFUnitKindOriginal   // no test program of its own: the tests run from a view of the program
+End_Enum_List
+
+Define CS_BuilderDFUnitPage    for "https://github.com/NilsSve/Library-DFUnit"
+// The mark in a stub's TODO line (cTestCoverage writes it): a skipped test with it is a stub not filled in yet
+Define CS_BuilderStubTodo      for "TODO - not filled in yet"
+// The line the AI tool puts above a stub it leaves, with why (AGENTS.md, How to fill in a stub, rule 14), and the note
+// at the top of a test file it left stubs in - its way before that rule: a stub's reason, else its file's (PendingStubs)
+Define CS_BuilderLeftMark      for "// Left:"
+Define CS_BuilderLeftFileNote  for "// LEFT AS STUBS"
+Define CI_BuilderOffListShown  for 10   // AGENTS.md names at most this many stubs the builder no longer asks for
+// The user's settings, each followed by a space and the workspace's .sws: the stubs the last AI tool step 3 started to
+// fill in stubs was given (comma-separated, PendingStubNames), and 1 once it has finished (AIGivenStubs, AIGivenEnded).
+// The window of the stubs the AI tool left (BuilderLeftStubsDialog.dg) takes a stub out of the first, so that the AI tool tries it again.
+Define CS_BuilderAIGivenStubs  for "AIGivenStubs"
+Define CS_BuilderAIGivenEnded  for "AIGivenEnded"
+// ...and 1 while the AI tool of an Add more tests round has not said it has finished (cBuilderAISession): a builder closed
+// and started again then still marks the round finished (MarkLeftRound)
+Define CS_BuilderAIMoreRound   for "AIMoreRound"
+#IFNDEF vFOF_NOERRORUI
+Define vFOF_NOERRORUI for |CI$0400
+#ENDIF
+
+// A workspace, as far as the builder needs one.
+Struct tBuilderWorkspace
+    String   sSwsFile         // full path of the .sws
+    String   sName            // the .sws file's name without ".sws"
+    String   sHome            // the workspace's home folder, ending in "\"
+    String[] asSourceFolders  // AppSrc and DDSrc folders, full paths ending in "\", each once
+    String   sPrograms        // the Programs folder, ending in "\"
+    String   sFilelist        // the full path of its Filelist.cfg (FileList= / "fileList"; Data\Filelist.cfg when it names none)
+    String   sDfVersion       // the DataFlex it is for, as its .sws says: "26.0"; [Properties] Version= of an INI one;
+                              // "" when it does not say (SourceBom)
+    Boolean  bIni             // True for a workspace of an earlier release: an INI .sws, its paths in a .ws file
+    String   sWsFile          // ...that .ws file (Programs\Config.ws), full path; "" for a DataFlex 26 workspace
+    String   sError           // "" when the workspace was read; else why not, in plain words
+End_Struct
+
+// A method a test calls that decides more than its tests try (MoreTests): its iDecisions + 1 ways through it,
+// against iTests published tests that name it.
+Struct tBuilderMoreTests
+    tCoverageMethod Tested
+    Integer iTests       // published tests (not stubs with a TODO) that name it, or call a helper of their file that does;
+                         // 0 = reached only through other methods
+    String  sTestFile    // the first test file that names it, full path; "" when none does
+End_Struct
+
+// A place in a workspace's code that takes its list of source folders as one folder (FolderListUseLines)
+Struct tBuilderFolderListUse
+    String  sFile        // full path
+    Integer iLine        // from 1
+End_Struct
+
+// A test procedure DFUnit does not run, as it has no { Published = True } (SwitchedOffTests)
+Struct tBuilderSwitchedOff
+    String  sFile        // full path
+    Integer iLine        // its Procedure line, from 1
+    String  sName        // Test_X, as written
+    String  sNote        // the comment right above it, its lines joined; "" when there is none
+End_Struct
+
+// One analysis of a workspace.
+Struct tBuilderResult
+    tBuilderWorkspace WS
+    String[]          asFiles          // the source files read, full paths, sorted
+    tRFSearchResult[] aCoverageFiles   // the *.coverage.txt files read in the Programs folder
+    tCoverageMethod[] aMethods         // every method of every file read (cTestCoverage.ScanFile)
+    tCoverageMethod[] aRisk            // the methods worth a test that no test calls, riskiest first
+    tBuilderMoreTests[] aMore          // the methods a test calls that decide more than their tests try, most untried first -
+                                       // but for those an Add more tests round has had (CS_BuilderMoreRecord)
+    Integer           iMoreDone        // ...those left out: an Add more tests round has had them
+    tBuilderMoreTests[] aMoreRounds    // ...those of aMore worth a round (MoreWorthTheRounds), in its order: what step 3
+                                       // suggests Add more tests for, and what a round gets
+    String[]          asMoreReleased   // ...those this analysis put into the record: CI_BuilderMoreRounds rounds added no
+                                       // test for them (MoreRoundSettled), lowercase
+    tCoverageMethod[] aNotTested       // the methods NotUnitTested.txt names that no test calls: off the other lists
+    String[]          asNotTestedWhy   // ...each one's reason, as the file gives it; "" when it gives none
+    Integer           iTestFiles       // test files skipped
+    Integer           iGenerated       // generated files skipped: COM proxy classes, DUF database updates (IsGeneratedFile)
+    Integer           iIgnored         // files git ignores skipped: not part of the code - TestBench output, scratch (GitIgnoredFiles)
+    Integer           iLogic           // methods worth a test
+    Integer           iLogicCalled     // ...that a test calls
+    Integer           iDeleted         // methods worth a test that no test calls whose test stub was deleted, as not worth
+                                       // a test (DeletedStubNames): counted as not needing a test - in iLogic, in aRisk
+    String[]          asDeleted        // ...their names, as aRisk has them: off Test first, on a list of their own
+    Integer           iUI              // methods in views, dialogs and programs, and of window classes (ApplyWindowClasses)
+    Integer           iUICalled        // ...that a test calls
+    Integer           iTrivial         // methods not worth a test on their own
+    tBuilderFolderListUse[] aFolderListUses // where the code takes the workspace's list of source folders (psAppSrcPath)
+                                       // as one folder: a folder the builder adds breaks it (FolderListUseLines), in the
+                                       // order of asFiles
+    tBuilderSwitchedOff[] aSwitchedOff // the test procedures DFUnit does not run - no { Published = True }
+                                       // (SwitchedOffTests), in the order of asFiles
+    String sOldFolder                  // the builder's folder of version 1.2 and earlier (OldBuilderFolder), when it
+                                       // is there, ending in "\"; "" when not
+    String sOldFolderKept              // why sOldFolder is not offered for removal (OldFolderWhyKept); "" when nothing
+                                       // in it is needed
+End_Struct
+
+// The window's lists of methods (ListRows), one at a time
+Enum_List
+    Define CB_ListTestFirst  // worth a test, and no test calls them: riskiest first
+    Define CB_ListMoreTests  // a test calls them, but they decide more than their tests try
+    Define CB_ListHardToTest // in views, dialogs and programs, or of a window class
+    Define CB_ListNotTested  // no unit test can run them, as NotUnitTested.txt says, with why
+    Define CB_ListDeleted    // no test calls them, and their test stub was deleted (Analysis.asDeleted)
+End_Enum_List
+
+// One row of a list in the window (ListRows)
+Struct tBuilderListRow
+    Integer iRank        // its place in the list, from 1
+    String  sFile        // full path
+    String  sShown       // the path as the report shows it: from the workspace's home folder
+    Integer iLine        // 1-based, the declaration
+    String  sDecl        // the declaration's code, trimmed
+    String  sClass       // "" outside a class
+    Integer iDecisions
+    Integer iLines
+    Integer iCallers
+    String  sNote        // a word on it: "gets a stub", "2 tests call it", "called by a test"
+End_Struct
+
+// One failed test of a run (TestFailures), and where its procedure is (LocateFailures).
+Struct tBuilderTestFailure
+    String  sFixture     // the testcase's classname: the fixture's path ("Shop / oOrder_Tests")
+    String  sTest        // the testcase's name, as DFUnit shows it ("Test Tax")
+    String  sMessage     // the failure's message
+    String  sFile        // the test file its procedure is in, full path; "" when not found
+    String  sProcedure   // the procedure's name as declared ("Test_Tax")
+    Integer iLine        // its line, from 1; 0 when not found
+    String  sBug         // why it shows a bug in the code under test: the "// Shows a bug:" comment above it; "" = none
+    Boolean bStub        // its procedure still has a TODO: a stub not filled in yet, failing on purpose
+    Boolean bSkipped     // skipped (DFUnit 0.1.4 Skip), not failed: a stub not filled in yet (bStub True too, its message has
+                         // CS_BuilderStubTodo), or a test skipped on purpose, with its reason as the message (bStub False)
+End_Struct
+
+// A stub not filled in yet (PendingStubs) - for the window of the stubs the AI tool left (BuilderLeftStubsDialog.dg)
+Struct tBuilderLeftStub
+    String sName         // its method, lowercase, as PendingStubNames gives it
+    String sMethod       // ...as its procedure names it: Test_<sMethod>
+    String sFile         // the test file it is in, full path
+    String sReason       // why it was left: the CS_BuilderLeftMark line above it, else its file's CS_BuilderLeftFileNote;
+                         // "" = neither
+    Boolean bMarked      // it has a CS_BuilderLeftMark line of its own: the AI tool said it left it (LeftStubsOf)
+End_Struct
+
+// A file as it was before PromoteFilledStubs changed it (SaveFileForUndo), to put back when the moved stubs stop the
+// test program compiling (RestoreSavedFiles): its lines in their form, or bExisted False - a file it made.
+Struct tBuilderSavedFile
+    String   sPath
+    Boolean  bExisted
+    String[] asLines
+    Boolean  bBom
+    String   sBreak
+End_Struct
+
+// What step 3 asks an AI coding tool for (cBuilderSteps' AITask)
+Struct tBuilderAITask
+    String  sPrompt      // the tool's first instruction
+    String  sTitle       // the step's name: "Fill in the stubs", "Fix found bugs"
+    String  sAsk         // what the question says the tool can do
+    String  sReads       // ...and does with AGENTS.md
+    Boolean bFix         // it changes the code under test (Fix found bugs)
+    Boolean bMore        // an Add more tests round
+    Boolean bFill        // it fills in stubs
+End_Struct
+
+// What '4. Run tests' did with a workspace's kept tests before it compiled them (MoveKeptTests, CompileKeptTests)
+Struct tBuilderKeptRun
+    String   sRoot       // the root fixture; "" when the workspace does not keep its tests in the builder's folder
+    String   sKept       // the folder they are in, ending in "\"
+    String[] asTry       // the test files whose Use line is tried in the root fixture
+    Integer  iPromoted   // the filled-in stub files moved up
+    Integer  iAdded      // the Use lines added
+    Integer  iTried      // the Use lines tried
+End_Struct

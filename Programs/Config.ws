@@ -1,7 +1,7 @@
 [Workspace]
 Home=..\
 AppHTMLPath=AppHtml
-AppSrcPath=AppSrc
+AppSrcPath=AppSrc;DFUnitTests
 DataPath=Data
 DDSrcPath=DDSrc
 BitmapPath=Bitmaps

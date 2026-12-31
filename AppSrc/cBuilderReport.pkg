@@ -1,0 +1,435 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderReport.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : The analysis in plain words: the report file, the overview in the window, and the rows of the lists
+//               of methods.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderTestResults.pkg     // the class this one is built on
+
+Class cBuilderReport is a cBuilderTestResults
+
+    { Visibility=Private }
+    Function MethodLine tBuilderResult Analysis Integer iItem Integer iWidth Returns String
+        String sShown
+        Get ShownPath of (phoCoverage(Self)) Analysis.aRisk[iItem].sFile Analysis.WS.sHome to sShown
+        Function_Return (Right((Repeat(" ", iWidth) + String(iItem + 1)), iWidth) + ". " + sShown + "  Ln " + String(Analysis.aRisk[iItem].iLine) + "  " + Analysis.aRisk[iItem].sDecl + If((Analysis.aRisk[iItem].sClass = ""), "", ("   [class " + Analysis.aRisk[iItem].sClass + "]")))
+    End_Function
+
+    // How many of the methods worth a test have a test, in plain sentences: "Of the 153 methods that need testing, 99
+    // have at least one test (64%). The other 54 have no test yet. ..." The group is named first, so "test" is only
+    // said of a test: "99 of the 153 methods worth a test have at least one test" mixed the methods and tests up. - or that there is no coverage file yet. "" with no logic code. Pure.
+    // It counts methods, and "Tests run:" just above it counts tests - 183 tests beside 99 methods read as two counts
+    // that disagree (2026-12-17 and again 2026-12-18), the more so as a round that adds tests to a method that has one
+    // raises the first and leaves the second. So the line says which it counts and why the two differ, in whole
+    // sentences: "Methods with a test: 99 of the 153 worth a test (64%) - 54 have none yet" was no easier to read.
+    Function TestedLine tBuilderResult Analysis Returns String
+        DateTime dtWritten
+        Integer iNone iNeed
+        String sNone
+        If (Analysis.iLogic = 0) Begin
+            Function_Return ""
+        End
+        If (SizeOfArray(Analysis.aCoverageFiles) = 0) Begin
+            Function_Return ("No coverage file yet, so no method counts as tested: " + String(Analysis.iLogic) + " methods worth a test.")
+        End
+        Move Analysis.aCoverageFiles[0].dtLastWriteDateTime to dtWritten
+        // the methods whose test stub was deleted do not need a test: not in the count (Analysis.iDeleted)
+        Move (Analysis.iLogic - Analysis.iDeleted) to iNeed
+        Move (iNeed - Analysis.iLogicCalled) to iNone
+        If (iNeed <= 0) Begin
+            Move "No method needs testing now." to sNone
+        End
+        Else If (iNone <= 0) Begin
+            Move (If((iNeed = 1), "The one method that needs testing has at least one test.", ("All " + String(iNeed) + " methods that need testing have at least one test."))) to sNone
+        End
+        Else Begin
+            Move ("Of the " + String(iNeed) + " methods that need testing, " + String(Analysis.iLogicCalled) + If((Analysis.iLogicCalled = 1), " has", " have") + ;
+                " at least one test (" + String((Analysis.iLogicCalled * 100) / iNeed) + "%)." + If((iNone = 1), " The other one has no test yet.", (" The other " + String(iNone) + " have no test yet."))) to sNone
+        End
+        Function_Return (sNone + " This counts methods, not tests. A method can have several tests, so Tests run is the larger number. The coverage file was written " + String(DateGetYear(dtWritten)) + "-" + Right(("0" + String(DateGetMonth(dtWritten))), 2) + "-" + Right(("0" + String(DateGetDay(dtWritten))), 2) + ".")
+    End_Function
+
+    // The report, in plain words, as lines: the coverage files read, every untested method worth a test beyond the
+    // iTop riskiest, the views' counts per file, then the iTop riskiest with their reasons, and the SUMMARY last.
+    // Pure.
+    Function ReportLines tBuilderResult Analysis Integer iTop Returns String[]
+        String[] asOut
+        String sPath sFile sShown sRunExe sRunBase sNote
+        Handle hoCoverage
+        Integer iItem iLast iFileMethods iFileCalled iUIFiles iKind
+
+        Get phoCoverage to hoCoverage
+        Get TopCount Analysis iTop to iTop
+        Move ("Test coverage of " + Analysis.WS.sName + " - which methods to unit test first.") to asOut[0]
+        Move ("Workspace: " + Analysis.WS.sSwsFile) to asOut[1]
+        Move "" to asOut[2]
+        If (Analysis.WS.sError <> "") Begin
+            Move Analysis.WS.sError to asOut[3]
+            Function_Return asOut
+        End
+        // In short, first - the long lists below begin with the methods no test calls
+        If (Analysis.iLogic > 0) Begin
+            Move (TestedLine(Self, Analysis) + " The SUMMARY is at the end.") to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        If (SizeOfArray(Analysis.aCoverageFiles) > 0) Begin
+            Move "Coverage files read (the methods the tests called):" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (SizeOfArray(Analysis.aCoverageFiles) - 1)
+                Move ("  " + Analysis.WS.sPrograms + Analysis.aCoverageFiles[iItem].sFilename + "   (written " + String(Analysis.aCoverageFiles[iItem].dtLastWriteDateTime) + ")") to asOut[SizeOfArray(asOut)]
+            Loop
+        End
+        Else Begin
+            Move ("No coverage file (*.coverage.txt) was found in " + Analysis.WS.sPrograms + ", so every method counts as not tested.") to asOut[SizeOfArray(asOut)]
+            Get TestProgramWithoutCoverage Analysis to sPath
+            Get DFUnitKind Analysis to iKind
+            // 2026-12-17: a workspace on RDC DFUnit 0.1.2 was told to add the Define and run with --coverage - which
+            // that DFUnit cannot do: say which DFUnit records it instead
+            If (iKind = CI_DFUnitKindNoCoverage) Begin
+                Get DFUnitKindNote iKind to sNote
+                Move sNote to asOut[SizeOfArray(asOut)]
+                Move "Move the workspace to it (the DFUnit library's version in the .sws file), then the test program records it with" to asOut[SizeOfArray(asOut)]
+                Move "'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg' - '4. Run tests' offers to add that line." to asOut[SizeOfArray(asOut)]
+            End
+            Else If (sPath <> "") Begin
+                Move ("The test program records none: " + sPath + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'.") to asOut[SizeOfArray(asOut)]
+                Move "'4. Run tests' offers to add it, and its run then writes the coverage file. Or add it yourself, and:" to asOut[SizeOfArray(asOut)]
+                Get TestProgramExe sPath to sRunExe
+                Get TestProgramBase sPath to sRunBase
+                Move ("  1. Compile the test program, and run it from the Programs folder:  " + sRunExe + " -c --coverage " + sRunBase + ".coverage.txt") to asOut[SizeOfArray(asOut)]
+                Move "  2. Click '1. Analyze' again." to asOut[SizeOfArray(asOut)]
+            End
+            Else Begin
+                Move "To write one, when the workspace has a DFUnit test program:" to asOut[SizeOfArray(asOut)]
+                Move "  1. In the test program, before Use DFUnit.pkg:  Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
+                Move "  2. Compile it, and run it from the Programs folder:  UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+                Move "  3. Click '1. Analyze' again." to asOut[SizeOfArray(asOut)]
+            End
+        End
+        Move "A method is matched by its name, so two classes with a method of the same name count as one. A method that only" to asOut[SizeOfArray(asOut)]
+        Move 'runs while the program starts is not counted as called. "Called from" counts the code lines in the workspace that' to asOut[SizeOfArray(asOut)]
+        Move "name the method: an event the runtime sends has none. The SUMMARY is at the end." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+
+        // The rest of the untested logic methods, riskiest first
+        If (SizeOfArray(Analysis.aRisk) > iTop) Begin
+            Move "ALL OTHER METHODS WORTH A TEST THAT NO TEST CALLS - riskiest first" to asOut[SizeOfArray(asOut)]
+            For iItem from iTop to (SizeOfArray(Analysis.aRisk) - 1)
+                Move (MethodLine(Self, Analysis, iItem, 4) + "  - " + Reason(hoCoverage, Analysis.aRisk[iItem])) to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        // Views, dialogs and programs, and window classes: a count per file (aMethods is in file order)
+        If (Analysis.iUI > 0) Begin
+            Move "HARD TO TEST WITH DFUNIT - methods called by a test, of all, per file" to asOut[SizeOfArray(asOut)]
+            Move "" to sPath
+            Move 0 to iFileMethods
+            Move 0 to iFileCalled
+            Move 0 to iUIFiles
+            Move (SizeOfArray(Analysis.aMethods) - 1) to iLast
+            For iItem from 0 to (iLast + 1)
+                If (iItem > iLast) Begin
+                    Move "" to sFile
+                End
+                Else If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                    Move Analysis.aMethods[iItem].sFile to sFile
+                End
+                Else Begin
+                    Move sPath to sFile
+                End
+                If (sFile <> sPath) Begin
+                    If (iFileMethods > 0) Begin
+                        Get ShownPath of hoCoverage sPath Analysis.WS.sHome to sShown
+                        Move ("  " + Right(("     " + String(iFileCalled)), 5) + " of " + Pad(String(iFileMethods), 5) + sShown) to asOut[SizeOfArray(asOut)]
+                        Increment iUIFiles
+                    End
+                    Move sFile to sPath
+                    Move 0 to iFileMethods
+                    Move 0 to iFileCalled
+                End
+                If (iItem <= iLast) Begin
+                    If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                        Increment iFileMethods
+                        If (Analysis.aMethods[iItem].bCalled) Begin
+                            Increment iFileCalled
+                        End
+                    End
+                End
+            Loop
+            Move ("  " + String(Analysis.iUI) + " methods in " + String(iUIFiles) + " files.") to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        // The tested methods that decide more than their tests try - step 3, Add more tests
+        If (SizeOfArray(Analysis.aMore) > 0) Begin
+            Move (SizeOfArray(Analysis.aMore)) to iLast
+            If (iLast > CI_BuilderMoreTop) Begin
+                Move CI_BuilderMoreTop to iLast
+            End
+            Move ("NEED MORE TESTS - many branches, few tests: the " + String(iLast) + " with the most branches per test") to asOut[SizeOfArray(asOut)]
+            Move "  A test calls each of them, but it has more If, Case and loop branches than tests that call it by name -" to asOut[SizeOfArray(asOut)]
+            Move "  themselves or through a helper in their test file. Counted, not measured: which branches a test takes is" to asOut[SizeOfArray(asOut)]
+            Move "  not known. 3. Add more tests asks an AI coding tool for them." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (iLast - 1)
+                Get ShownPath of hoCoverage Analysis.aMore[iItem].Tested.sFile Analysis.WS.sHome to sShown
+                Move (Right(("   " + String(iItem + 1)), 3) + ". " + sShown + "  Ln " + String(Analysis.aMore[iItem].Tested.iLine) + "  " + Analysis.aMore[iItem].Tested.sDecl + If((Analysis.aMore[iItem].Tested.sClass = ""), "", ("   [class " + Analysis.aMore[iItem].Tested.sClass + "]"))) to asOut[SizeOfArray(asOut)]
+                Move ("       " + MoreReason(Self, Analysis.aMore[iItem]) + ".") to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        // The methods to test first, then the SUMMARY - last and short
+        If (iTop > 0) Begin
+            Move ("THE " + String(iTop) + " METHODS TO TEST FIRST - the most risk without a test") to asOut[SizeOfArray(asOut)]
+            Move "  Risk: the more a method decides (If, Case, loops) - and the longer such a method is - times the places that call it." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (iTop - 1)
+                Move (MethodLine(Self, Analysis, iItem, 3)) to asOut[SizeOfArray(asOut)]
+                Move ("       " + Reason(hoCoverage, Analysis.aRisk[iItem]) + ".") to asOut[SizeOfArray(asOut)]
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        // Tests DFUnit does not run: switched off, perhaps for good reason - named, so they are not forgotten
+        If (SizeOfArray(Analysis.aSwitchedOff) > 0) Begin
+            Move "TESTS SWITCHED OFF - no { Published = True }, so DFUnit does not run them" to asOut[SizeOfArray(asOut)]
+            Move "  The method such a test is for can still count as tested: a test of another method of the same name calls it." to asOut[SizeOfArray(asOut)]
+            Move "" to asOut[SizeOfArray(asOut)]
+            For iItem from 0 to (SizeOfArray(Analysis.aSwitchedOff) - 1)
+                Get ShownPath of hoCoverage Analysis.aSwitchedOff[iItem].sFile Analysis.WS.sHome to sShown
+                Move ("  " + sShown + "  Ln " + String(Analysis.aSwitchedOff[iItem].iLine) + "  " + Analysis.aSwitchedOff[iItem].sName) to asOut[SizeOfArray(asOut)]
+                If (Analysis.aSwitchedOff[iItem].sNote <> "") Begin
+                    Move ("       " + Analysis.aSwitchedOff[iItem].sNote) to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+            Move "" to asOut[SizeOfArray(asOut)]
+        End
+
+        Move "SUMMARY" to asOut[SizeOfArray(asOut)]
+        If (Analysis.iLogic = 0) Begin
+            Move "  The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[SizeOfArray(asOut)]
+        End
+        Else Begin
+            If ((Analysis.iLogic - Analysis.iDeleted) > 0) Begin
+                Move ("  Of the " + String(Analysis.iLogic - Analysis.iDeleted) + " methods that need testing, " + String(Analysis.iLogicCalled) + If((Analysis.iLogicCalled = 1), " has", " have") + " at least one test (" + String((Analysis.iLogicCalled * 100) / (Analysis.iLogic - Analysis.iDeleted)) + "%).") to asOut[SizeOfArray(asOut)]
+            End
+            If (Analysis.iDeleted > 0) Begin
+                Get DeletedStubsText Analysis.iDeleted CS_BuilderStubsRecord to sShown
+                Move ("  " + sShown) to asOut[SizeOfArray(asOut)]
+            End
+            If (iTop = 0) Begin
+                Move "  Every method worth a test is called by a test." to asOut[SizeOfArray(asOut)]
+            End
+            Else Begin
+                Move ("  Start with the " + String(iTop) + " methods just above.") to asOut[SizeOfArray(asOut)]
+            End
+        End
+        Move ("  Worth a test, not called by a test: " + String(Analysis.iLogic - Analysis.iDeleted - Analysis.iLogicCalled) + If(((Analysis.iLogic - Analysis.iLogicCalled) > iTop), " - all listed above, riskiest first", "")) to asOut[SizeOfArray(asOut)]
+        If (SizeOfArray(Analysis.aMore) > 0) Begin
+            Move ("  Need more tests - many branches, few tests: " + String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) > CI_BuilderMoreTop), (" - the " + String(CI_BuilderMoreTop) + " with the most branches per test listed above"), "")) to asOut[SizeOfArray(asOut)]
+            Move ("    worth a round of 3. Add more tests - more than " + String(CI_BuilderMoreWorthPerTest) + " decisions for each test that calls them by name: " + String(SizeOfArray(Analysis.aMoreRounds)) + If((SizeOfArray(Analysis.aMoreRounds) = 0), " - step 3 no longer suggests it", "")) to asOut[SizeOfArray(asOut)]
+        End
+        Move ("  Hard to test with DFUnit (views, dialogs, programs, window classes): " + String(Analysis.iUI) + ", " + String(Analysis.iUICalled) + " called by a test") to asOut[SizeOfArray(asOut)]
+        Move ("  Not worth a test on their own (no decision and at most two lines, only shows, returns at once, or a constructor with no decision): " + String(Analysis.iTrivial)) to asOut[SizeOfArray(asOut)]
+        If (SizeOfArray(Analysis.aSwitchedOff) > 0) Begin
+            Move ("  Tests switched off (no { Published = True }), so not run: " + String(SizeOfArray(Analysis.aSwitchedOff)) + " - listed above") to asOut[SizeOfArray(asOut)]
+        End
+        If (Analysis.sOldFolder <> "") Begin
+            Get OldFolderLine Analysis to sShown
+            Move sShown to asOut[SizeOfArray(asOut)]
+        End
+        Move ("  Source files read: " + String(SizeOfArray(Analysis.asFiles)) + ", test files among them skipped: " + String(Analysis.iTestFiles)) to asOut[SizeOfArray(asOut)]
+        If (Analysis.iGenerated > 0) Begin
+            Move ("  Generated files skipped (the Studio's COM proxy classes, DUF's database updates - nothing to unit test): " + String(Analysis.iGenerated)) to asOut[SizeOfArray(asOut)]
+        End
+        Function_Return asOut
+    End_Function
+
+    // What the report says of the builder's folder of version 1.2 and earlier, left behind (OldBuilderFolder): that
+    // Analyze in the window offers to remove it, or why it does not. Pure.
+    Function OldFolderLine tBuilderResult Analysis Returns String
+        String sShown
+        Get ShownPath of (phoCoverage(Self)) Analysis.sOldFolder Analysis.WS.sHome to sShown
+        If (Analysis.sOldFolderKept = "") Begin
+            Function_Return ("  Left over: " + sShown + ", the builder's folder of version 1.2 and earlier. Nothing in it is needed - its stubs were never filled in, or their tests are in the workspace's tests: Analyze in the window offers to remove it.")
+        End
+        Function_Return ("  Left over: " + sShown + ", the builder's folder of version 1.2 and earlier. Not offered for removal, as " + Analysis.sOldFolderKept + ". Remove it yourself once nothing in it is needed.")
+    End_Function
+
+    // How many methods each list holds, a line each, and the methods in none: what 'Show methods...' shows above its
+    // grid (2026-12-12 - the report box showed them before). iTop methods get a stub. Pure.
+    Function ListCountLines tBuilderResult Analysis Integer iTop Returns String[]
+        String[] asOut
+        String sLine
+        Integer iUntested iItem iNotLogic
+        Get TopCount Analysis iTop to iTop
+        // the methods whose test stub was deleted are on a list of their own (2026-12-18: Test first said 54 while the
+        // Next line said there was nothing more to do)
+        Move (Analysis.iLogic - Analysis.iDeleted - Analysis.iLogicCalled) to iUntested
+        Move 0 to iNotLogic
+        For iItem from 0 to (SizeOfArray(Analysis.aNotTested) - 1)
+            If (Analysis.aNotTested[iItem].eGroup = CG_Logic) Begin
+                Increment iNotLogic
+            End
+        Loop
+        // each list's count in whole sentences, each with "methods" in it (2026-12-18: "54 worth a test, and no test
+        // calls them" and "with many branches, few tests" were fragments joined by dashes)
+        Move (If((iUntested = 1), "1 method needs a test, and no test calls it.", (String(iUntested) + " methods need a test, and no test calls them."))) to sLine
+        If (iTop > 0 and iUntested > 0) Begin
+            Move (If((iTop > iUntested), iUntested, iTop)) to iItem
+            Move (sLine + If((iItem = 1), " The riskiest one gets a test stub.", (" The " + String(iItem) + " riskiest of them get a test stub."))) to sLine
+        End
+        If (iNotLogic > 0) Begin
+            Move (sLine + " " + CS_BuilderNotTestedRecord + " lists " + String(iNotLogic) + If((iNotLogic = 1), " more method that no unit test can run.", " more methods that no unit test can run.")) to sLine
+        End
+        Move ("Test first:       " + sLine) to asOut[SizeOfArray(asOut)]
+        If (Analysis.iDeleted > 0) Begin
+            Move ("Deleted stubs:    " + String(Analysis.iDeleted) + If((Analysis.iDeleted = 1), " method has no test, because its test stub was deleted", " methods have no test, because their test stubs were deleted") + ;
+                " as not worth a test. To write a test again, remove the method's name from: " + CS_BuilderStubsRecord + ".") to asOut[SizeOfArray(asOut)]
+        End
+        Move (String(SizeOfArray(Analysis.aMore)) + If((SizeOfArray(Analysis.aMore) = 1), " method has", " methods have") + " more If, Case and loop branches than tests that call them by name.") to sLine
+        If (Analysis.iMoreDone > 0) Begin
+            Move (sLine + " " + String(Analysis.iMoreDone) + If((Analysis.iMoreDone = 1), " more has", " more have") + " had their rounds of 3. Add more tests (" + CS_BuilderMoreRecord + ").") to sLine
+        End
+        Move ("Need more tests:  " + sLine) to asOut[SizeOfArray(asOut)]
+        Move ("Hard to test:     " + String(Analysis.iUI) + If((Analysis.iUI = 1), " method is", " methods are") + " in views, dialogs, programs and window classes. A test calls " + String(Analysis.iUICalled) + " of them.") to asOut[SizeOfArray(asOut)]
+        Move ("In no list:       " + String(Analysis.iTrivial) + If((Analysis.iTrivial = 1), " method has", " methods have") + " no decision and at most two lines, only show something, return at once, or are constructors with no decision.") to sLine
+        Move (sLine + " Files read: " + String(SizeOfArray(Analysis.asFiles)) + ". Test files skipped: " + String(Analysis.iTestFiles) + "." + ;
+            If((Analysis.iGenerated > 0), (" Generated files skipped: " + String(Analysis.iGenerated) + "."), "") + If((Analysis.iIgnored > 0), (" Files git ignores, skipped: " + String(Analysis.iIgnored) + "."), "")) to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // What the report box shows of the analysis, in a few lines: the workspace, how much is tested, and where the
+    // methods are - the lists and their counts are in 'Show methods...' (ListRows, ListCountLines), and every line of
+    // them is in the report file. iTop methods get a stub. Pure.
+    Function OverviewLines tBuilderResult Analysis Integer iTop Returns String[]
+        String[] asOut
+        String sRecord
+
+        Get TopCount Analysis iTop to iTop
+        Move ("Test coverage of " + Analysis.WS.sName + "   (" + Analysis.WS.sSwsFile + ")") to asOut[0]
+        If (Analysis.WS.sError <> "") Begin
+            Move Analysis.WS.sError to asOut[1]
+            Function_Return asOut
+        End
+        If (Analysis.iLogic = 0) Begin
+            Move "The workspace holds no logic code worth a test (packages, data dictionaries, business processes)." to asOut[1]
+        End
+        Else Begin
+            Move (TestedLine(Self, Analysis)) to asOut[1]
+            // the methods without a test that no step can help with: their stub was deleted
+            If (Analysis.iDeleted > 0) Begin
+                Get StubsRecordFile Analysis.WS to sRecord
+                Get ShownPath of (phoCoverage(Self)) sRecord Analysis.WS.sHome to sRecord
+                Get DeletedStubsText Analysis.iDeleted sRecord to sRecord
+                Move sRecord to asOut[SizeOfArray(asOut)]
+            End
+        End
+        If (SizeOfArray(Analysis.aCoverageFiles) = 0) Begin
+            Move ("'4. Run tests' writes a coverage file into " + Analysis.WS.sPrograms + " when the test program records one - the report says how.") to asOut[SizeOfArray(asOut)]
+        End
+        // a method rounds of Add more tests added no test for leaves them: said by the analysis that moves it
+        If (SizeOfArray(Analysis.asMoreReleased) > 0) Begin
+            Move (String(SizeOfArray(Analysis.asMoreReleased)) + If((SizeOfArray(Analysis.asMoreReleased) = 1), " method leaves", " methods leave") + ;
+                " the Need more tests list: " + String(CI_BuilderMoreRounds) + " rounds of 3. Add more tests added no test for " + ;
+                If((SizeOfArray(Analysis.asMoreReleased) = 1), "it", "them") + " (" + StrJoinFromArray(Analysis.asMoreReleased, ", ") + "). " + ;
+                CS_BuilderMoreRecord + " names them. To have 3. Add more tests go through a method once more, delete its line in that file.") to asOut[SizeOfArray(asOut)]
+        End
+        // a test switched off is easily forgotten
+        If (SizeOfArray(Analysis.aSwitchedOff) = 1) Begin
+            Move ("1 test is switched off - it has no { Published = True }, so DFUnit does not run it: " + Analysis.aSwitchedOff[0].sName + " in " + ShownPath(phoCoverage(Self), Analysis.aSwitchedOff[0].sFile, Analysis.WS.sHome) + ".") to asOut[SizeOfArray(asOut)]
+        End
+        Else If (SizeOfArray(Analysis.aSwitchedOff) > 1) Begin
+            Move (String(SizeOfArray(Analysis.aSwitchedOff)) + " tests are switched off - they have no { Published = True }, so DFUnit does not run them: the report names them.") to asOut[SizeOfArray(asOut)]
+        End
+        // a folder of version 1.2 and earlier that is not offered for removal: why not (one that is offered, is asked about)
+        If (Analysis.sOldFolder <> "" and Analysis.sOldFolderKept <> "") Begin
+            Move (Trim(OldFolderLine(Self, Analysis))) to asOut[SizeOfArray(asOut)]
+        End
+        Move "" to asOut[SizeOfArray(asOut)]
+        // Nils's words (2026-12-13): three paragraphs on the lists, step 2 and what 4 runs were more than anyone read
+        Move "'Show methods...' shows all called methods in a grid. Limit what is shown in the grid with four different combo form selections." to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    { Visibility=Private }
+    Function ListRow tCoverageMethod Listed String sHome Integer iRank String sNote Returns tBuilderListRow
+        tBuilderListRow Row
+        Move iRank to Row.iRank
+        Move Listed.sFile to Row.sFile
+        Get ShownPath of (phoCoverage(Self)) Listed.sFile sHome to Row.sShown
+        Move Listed.iLine to Row.iLine
+        Move Listed.sDecl to Row.sDecl
+        Move Listed.sClass to Row.sClass
+        Move Listed.iDecisions to Row.iDecisions
+        Move Listed.iLines to Row.iLines
+        Move Listed.iCallers to Row.iCallers
+        Move sNote to Row.sNote
+        Function_Return Row
+    End_Function
+
+    // The rows of one of the window's lists, eList (CB_List...): the methods worth a test that no test calls,
+    // riskiest first - the iTop riskiest noted as getting a stub; the tested methods that decide more than their
+    // tests try, most untried first; the methods in views, dialogs, programs and window classes, file by file; or those no unit test
+    // can run, each with why; or those whose test stub was deleted (Analysis.asDeleted), off Test first. Pure.
+    Function ListRows tBuilderResult Analysis Integer eList Integer iTop Returns tBuilderListRow[]
+        tBuilderListRow[] aRows
+        String sNote
+        Integer iItem
+
+        Get TopCount Analysis iTop to iTop
+        If (eList = CB_ListMoreTests) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aMore) - 1)
+                If (Analysis.aMore[iItem].iTests = 0) Begin
+                    Move "No test calls it by name. The tests reach it through other methods." to sNote
+                End
+                Else Begin
+                    Move (String(Analysis.aMore[iItem].iTests) + If((Analysis.aMore[iItem].iTests = 1), " test calls it", " tests call it")) to sNote
+                End
+                Move (ListRow(Self, Analysis.aMore[iItem].Tested, Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
+            Loop
+        End
+        Else If (eList = CB_ListNotTested) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aNotTested) - 1)
+                Move (If((Analysis.asNotTestedWhy[iItem] = ""), ("no reason given in " + CS_BuilderNotTestedRecord), Analysis.asNotTestedWhy[iItem])) to sNote
+                Move (ListRow(Self, Analysis.aNotTested[iItem], Analysis.WS.sHome, (iItem + 1), sNote)) to aRows[SizeOfArray(aRows)]
+            Loop
+        End
+        Else If (eList = CB_ListHardToTest) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+                If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                    Move (If(Analysis.aMethods[iItem].bCalled, "called by a test", "")) to sNote
+                    Move (ListRow(Self, Analysis.aMethods[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), sNote)) to aRows[SizeOfArray(aRows)]
+                End
+            Loop
+        End
+        Else If (eList = CB_ListDeleted) Begin
+            For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+                If (SearchArray(Analysis.aRisk[iItem].sName, Analysis.asDeleted) >= 0) Begin
+                    Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), ("Its test stub was deleted. To write a test again, remove the method's name from: " + CS_BuilderStubsRecord + "."))) to aRows[SizeOfArray(aRows)]
+                End
+            Loop
+        End
+        Else Begin
+            // a method whose test stub was deleted is on its own list, not here
+            For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+                If (SearchArray(Analysis.aRisk[iItem].sName, Analysis.asDeleted) = -1) Begin
+                    Move (If((iItem < iTop), "gets a stub", "")) to sNote
+                    Move (ListRow(Self, Analysis.aRisk[iItem], Analysis.WS.sHome, (SizeOfArray(aRows) + 1), sNote)) to aRows[SizeOfArray(aRows)]
+                End
+            Loop
+        End
+        Function_Return aRows
+    End_Function
+
+End_Class

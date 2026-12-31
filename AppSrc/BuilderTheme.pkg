@@ -1,4 +1,4 @@
-//****************************************************************************
+﻿//****************************************************************************
 // $Module type: Package
 // $Module name: BuilderTheme.pkg
 // $Author     : Nils Svedmyr, RDC Tools International
@@ -8,7 +8,7 @@
 //               user's settings file (cBuilderSettings), as CS_FTTheme - the name RDCFlexTron's cFTApplication gives
 //               it in the registry - read once as the program starts, and a new choice restarts the program. The FlexTron
 //               pages follow giFTThemeMode by themselves; this package gives the native parts the same colours:
-//               the title bar, the views and their controls, and the CodeJock grids.
+//               the title bar, and the views and their controls. cBuilderDialog and cBuilderGrid use it for the dialogs.
 //
 // This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
 // without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
@@ -17,9 +17,9 @@ Use Windows.pkg
 Use cRegistry.pkg
 Use FTConstants.h.pkg               // giFTThemeMode, CI_FTTheme*, CS_FTTheme
 Use cBuilderSettings.pkg            // the user's settings file - oBuilderSettings, made in DFUnitTestBuilder.src
-Use FTThemeColors.pkg               // FTThemeLateObjects, FTColorPanel, FTCJTheme, FTCJGridTheme, FTThemeInk
+Use FTThemeColors.pkg               // FTThemeLateObjects, FTColorPanel, FTViewBg
 Use FTThemeIcons.pkg                // FTSeedThemeIcons - the dark toolbar and menu icons
-Use cCJGridControl.pkg              // xtpBorderNone
+Use cFTApplication.pkg              // FTThemeName. The class itself is not used: the builder's settings are not in the registry
 Use FTMessageBox.dg                 // FTInfoBox: the message box in the theme's colours (RDCFlexTron)
 
 // Windows' own choice for apps (Settings > Personalization > Colors): True when apps are light.
@@ -88,25 +88,31 @@ Function BuilderBandColor Global Returns Integer
     Function_Return (RGB((iRed min 255), (iGreen min 255), (iBlue min 255)))
 End_Function
 
-Function BuilderThemeName Global Integer iMode Returns String
-    If (iMode = CI_FTThemeDark) ;
-        Function_Return "Dark"
-    If (iMode = CI_FTThemeSystem) ;
-        Function_Return "Follow Windows"
-    Function_Return "Light"
-End_Function
+// True while the program closes to start again in a new theme (BuilderRestartIfAsked)
+Global_Variable Boolean gbBuilderRestart
+Move False to gbBuilderRestart
 
-// A new choice: saved, and the program starts again in it when the message is closed.
+// A new choice: saved, and the program starts again in it when the message is closed. It starts again only once nothing
+// has stopped it from closing: the user can say No while an AI tool still works, and two builders would run.
 Procedure BuilderSwitchTheme Global Integer iMode
-    String sExe
     If (iMode = BuilderThemeChoice()) ;
         Procedure_Return
     Send SaveUserSettingNumber of oBuilderSettings CS_FTTheme iMode
-    Send FTInfoBox (BuilderThemeName(iMode) + " is saved. The program restarts when you close this message.") "Theme"
+    Send FTInfoBox (FTThemeName(iMode) + " is saved. The program restarts when you close this message.") "Theme"
+    Move True to gbBuilderRestart
+    Send Exit_Application
+    Move False to gbBuilderRestart
+End_Procedure
+
+// The program closes (oMain's Notify_Exit_Application): a new copy of it started, when BuilderSwitchTheme asked for one.
+Procedure BuilderRestartIfAsked Global
+    String sExe
+    If (gbBuilderRestart = False) ;
+        Procedure_Return
+    Move False to gbBuilderRestart
     Get GetApplicationFileName of ghoApplication to sExe
     Move ('"' + sExe + '"') to sExe
     Runprogram Background sExe
-    Send Exit_Application
 End_Procedure
 
 // ---- The native parts in the dark theme ----
@@ -130,73 +136,10 @@ Procedure BuilderDarkTitleBar Global Handle hWnd
     End
 End_Procedure
 
-// A CodeJock grid in the theme's own colours: the RDC grids set fixed light ones (SetGridLook) - a white focus
-// cell, a pale alternate row, a dark caption - that a dark grid cannot show. Sent from the grid's
-// End_Construct_Object, before the grid is created.
-Procedure BuilderDarkGrid Global Handle hoGrid
-    If (BuilderIsDark() = False) ;
-        Procedure_Return
-    Set peVisualTheme                    of hoGrid to (FTCJGridTheme())
-    Set peBorderStyle                    of hoGrid to xtpBorderNone
-    Set pbUseAlternateRowBackgroundColor of hoGrid to False
-    Set piCaptionBackColor               of hoGrid to clDefault
-    Set piCaptionForeColor               of hoGrid to clDefault
-    // THE SELECTED ROW, WHOLE (Nils 2026-11-26): its own colours, and the focused cell takes them too (clNone). With
-    // clDefault CodeJock's dark theme painted the row blue but the focused cell in its own dark colour, so only the
-    // other cells of the row were marked. The focus rectangle still shows which cell has the focus. The blue is the
-    // one CodeJock's dark theme gives the other grids (RGB 1,82,119), so every grid of the program marks a row alike.
-    Set piHighlightBackColor             of hoGrid to (RGB(1, 82, 119))
-    Set piHighlightForeColor             of hoGrid to clWhite
-    Set piSelectedRowBackColor           of hoGrid to (RGB(1, 82, 119))
-    Set piSelectedRowForeColor           of hoGrid to clWhite
-    Set piFocusCellBackColor             of hoGrid to clNone
-    Set piFocusCellForeColor             of hoGrid to clNone
-End_Procedure
-
-/* A DISABLED FIELD keeps Windows' own colours: Windows paints a disabled edit's ground itself, light, while the text
-   takes the theme's light ink - white on white (Nils 2026-11-22, Dates Functions Test). So in the dark theme a field
-   that only shows a value is enabled again but cannot be entered: a form cannot take the focus (Focus_Mode
-   NonFocusable), a text edit is read-only (Read_Only_State True). Every object understands the message; only the fields act on it. */
-Procedure BuilderDarkDisabled for cObject
-End_Procedure
-
-Procedure BuilderDarkDisabled for DfBaseForm
-    If (Enabled_State(Self) = False) Begin
-        // Enabling it gives back the colour it had before it was disabled - white - so the theme's colours go on after.
-        Set Enabled_State to True
-        Set Color         to (FTViewBg())
-        Set TextColor     to (FTThemeInk())
-        Set Focus_Mode    to NonFocusable  // read-only would not do: Windows paints a read-only edit as a disabled one
-    End
-End_Procedure
-
-/* A COMBO BOX KEEPS WINDOWS' LIGHT COLOURS (Nils 2026-11-26, the Nations view's currency list). Its drop-down list is a
-   window of its own that Windows paints: on the theme's dark ground it kept the system's black text for every item
-   but the selected one - hardly readable. DataFlex has no colour for the list - the runtime answers Windows'
-   WM_CTLCOLORLISTBOX itself - and Windows' own dark combo style ("DarkMode_CFD", tried) leaves the list's text black
-   too. So a combo is light in the dark theme, field and list: a little out of place, but every item readable. The
-   choice RDCFlexTron's cFTComboForm made for Program Setup. Sent after FTColorPanel has coloured it, so this wins. */
-Procedure BuilderDarkDisabled for DFBaseComboBox
-    Set Color     to clWindow
-    Set TextColor to clWindowText
-End_Procedure
-
-Procedure BuilderDarkDisabled for DfBaseTextEdit
-    If (Enabled_State(Self) = False) Begin
-        Set Enabled_State   to True
-        Set Color           to (FTViewBg())
-        Set TextColor       to (FTThemeInk())
-        Set Read_Only_State to True
-    End
-End_Procedure
-
 // A native view, and everything in it, in the theme's ground and ink (RDCFlexTron's FTColorPanel). Sent from the
-// view's End_Construct_Object, once its controls exist. A check box's and a group box's own caption keep the
-// Windows colours, so the views draw those captions as TextBoxes (cFTCheckBoxCaption, cFTGroupCaption).
+// view's End_Construct_Object, once its controls exist.
 Procedure BuilderDarkView Global Handle hoView
     If (BuilderIsDark()) Begin
         Send FTColorPanel hoView
-        Broadcast Recursive Send BuilderDarkDisabled of hoView
     End
 End_Procedure
-

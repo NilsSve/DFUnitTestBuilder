@@ -1,0 +1,646 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderStubFiles.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Finds the stubs that still have a TODO and those an AI tool left, takes one away, and reads the
+//               lists of methods that need no test (NotUnitTested.txt, StubsWritten.txt).
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderTestProgram.pkg     // the class this one is built on
+Use vWin32fh.pkg                // vFOF_ALLOWUNDO, vFOF_NOCONFIRMATION, vFOF_SILENT, ...
+Use RefactorFileIO.pkg          // rfDeleteFile, rfFileSearch, tRFSearchResult - DFSourceReader
+Use DFSourceReader.pkg          // srIsCOMProxyFile, srIsDUFUpdateFile - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderStubFiles is a cBuilderTestProgram
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // False: the last run's files are deleted outright, not moved to the Recycle Bin (the tests)
+        Property Boolean pbRecycle True
+        // The folder the tests are kept in (KeptTestsFolder) while Write test stubs writes there: the stubs go into its
+        // Stubs subfolder and stay - never cleared, a file there never written over - and AGENTS.md says they are in the
+        // test program already. "": the stubs are replaced at the next run (SaveRun, WriteStubs, AgentLines).
+        Property String psKeptTestsFolder ""
+    End_Procedure
+
+    // True when the file's lines asCode were generated, not written - nothing to unit test:
+    // - the COM proxy classes the Studio writes when it imports a type library: each method only passes a call on
+    //   to the COM object, and one file can hold thousands. DFSourceReader's srIsCOMProxyFile: the first line is
+    //   the Studio's comment "// DataFlex COM proxy classes generated from ..." - DFRefactor's rule;
+    // - the database updates the DUF Update Code Generator writes: one long OnUpdate per database version, run
+    //   once by DUF. srIsDUFUpdateFile: one of the first three lines is "// Created by: 'DUF Update Code Generator'".
+    // Pure.
+    Function IsGeneratedFile String[] ByRef asCode Returns Boolean
+        If (srIsCOMProxyFile(&asCode)) Begin
+            Function_Return True
+        End
+        Function_Return (srIsDUFUpdateFile(&asCode))
+    End_Function
+
+    // Whether sFile - a name or a full path - is a test file by its name: a .pkg whose name has "tests" in it
+    // (oX-Tests.pkg, oX-MoreTests2.pkg), any case. Pure.
+    Function IsTestFileName String sFile Returns Boolean
+        String sName
+        Move (Lowercase(Mid(sFile, Length(sFile), (RightPos("\", sFile) + 1)))) to sName
+        Function_Return (Right(sName, 4) = ".pkg" and (sName contains "tests"))
+    End_Function
+
+    // The methods whose stub is not filled in yet, lowercase, sorted: X when the procedure Test_X of a stub file
+    // (IsTestFileName: oX-Tests.pkg, oX-MoreTests.pkg) still has a TODO in it. A stub without the "not filled in yet" guard calls its
+    // method before it is filled in, so the coverage file names the method after the first run: it is not tested until the TODOs
+    // are gone. Pure, but for reading the files.
+    Function PendingStubNames String[] asFiles Returns String[]
+        String[] asCode asPending
+        String sLow sName
+        Integer iFile iItem
+
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (IsTestFileName(Self, asFiles[iFile])) Begin
+                Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
+                Move "" to sName
+                For iItem from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Lowercase(Trim(asCode[iItem]))) to sLow
+                    If (Left(sLow, 15) = "procedure test_") Begin
+                        Move (Trim(Mid(sLow, (Length(sLow) - 15), 16))) to sName
+                        If (Pos(" ", sName) > 0) Begin
+                            Move (Left(sName, (Pos(" ", sName) - 1))) to sName
+                        End
+                    End
+                    Else If (Left(sLow, 13) = "end_procedure") Begin
+                        Move "" to sName
+                    End
+                    Else If (sName <> "" and (asCode[iItem] contains "TODO")) Begin
+                        If (SearchArray(sName, asPending) = -1) Begin
+                            Move sName to asPending[SizeOfArray(asPending)]
+                        End
+                        Move "" to sName
+                    End
+                Loop
+            End
+        Loop
+        Function_Return (SortArray(asPending))
+    End_Function
+
+    // The stubs not filled in yet in the test files of asFiles (IsTestFileName), as PendingStubNames finds them - a
+    // method once, the first stub of its name - each with its test file and why it was left (tBuilderLeftStub): the
+    // CS_BuilderLeftMark line above it, else the CS_BuilderLeftFileNote at the top of its file, with the comment lines
+    // right under it - from after the note's first ":". Pure, but for reading the files.
+    Function PendingStubs String[] asFiles Returns tBuilderLeftStub[]
+        tBuilderLeftStub[] aStubs
+        tBuilderLeftStub Stub
+        String[] asCode asNames
+        String sLine sLow sMethod sNote sMark
+        Integer iFile iItem
+        Boolean bInNote
+
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (IsTestFileName(Self, asFiles[iFile])) Begin
+                Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
+                Move "" to sMethod
+                Move "" to sNote
+                Move "" to sMark
+                Move False to bInNote
+                For iItem from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Trim(asCode[iItem])) to sLine
+                    Move (Lowercase(sLine)) to sLow
+                    If (Left(sLow, Length(CS_BuilderLeftFileNote)) = Lowercase(CS_BuilderLeftFileNote)) Begin
+                        Move (Trim(Mid(sLine, Length(sLine), (Length(CS_BuilderLeftFileNote) + 1)))) to sNote
+                        If (Pos(":", sNote) > 0) Begin
+                            Move (Trim(Mid(sNote, Length(sNote), (Pos(":", sNote) + 1)))) to sNote
+                        End
+                        Move True to bInNote
+                    End
+                    Else If (bInNote and Left(sLow, 2) = "//") Begin
+                        Move (Trim(sNote + " " + Trim(Mid(sLine, Length(sLine), 3)))) to sNote
+                    End
+                    Else Begin
+                        Move False to bInNote
+                        If (Left(sLow, Length(CS_BuilderLeftMark)) = Lowercase(CS_BuilderLeftMark)) Begin
+                            Move (Trim(Mid(sLine, Length(sLine), (Length(CS_BuilderLeftMark) + 1)))) to sMark
+                        End
+                        Else If (Left(sLow, 15) = "procedure test_") Begin
+                            Move (Trim(Mid(sLine, Length(sLine), 16))) to sMethod
+                            If (Pos(" ", sMethod) > 0) Begin
+                                Move (Left(sMethod, (Pos(" ", sMethod) - 1))) to sMethod
+                            End
+                        End
+                        Else If (Left(sLow, 13) = "end_procedure") Begin
+                            Move "" to sMethod
+                            Move "" to sMark
+                        End
+                        Else If (sMethod <> "" and (sLine contains "TODO")) Begin
+                            If (SearchArray(Lowercase(sMethod), asNames) = -1) Begin
+                                Move (Lowercase(sMethod)) to asNames[SizeOfArray(asNames)]
+                                Move (Lowercase(sMethod)) to Stub.sName
+                                Move sMethod to Stub.sMethod
+                                Move asFiles[iFile] to Stub.sFile
+                                Move (If((sMark <> ""), sMark, sNote)) to Stub.sReason
+                                Move (sMark <> "") to Stub.bMarked
+                                Move Stub to aStubs[SizeOfArray(aStubs)]
+                            End
+                            Move "" to sMethod
+                        End
+                    End
+                Loop
+            End
+        Loop
+        Function_Return aStubs
+    End_Function
+
+    // The stubs of aPending (PendingStubs) the AI tool left: those it was given (asGiven: PendingStubNames when step 3
+    // started it to fill in stubs, once it has finished; empty while it works) that still have a TODO, and those with a
+    // CS_BuilderLeftMark line (bMarked) - the AI tool's own word, also for a stub written after it started, which it
+    // found and left (2026-12-25: 2 such stubs made button 3 say 'Fill in 2 stubs...' for stubs it skips). '3. Fill in stubs'
+    // does not count them - it would give it the same stubs again, and it would stop at them again (2026-12-24,
+    // RDCToolsLib: 6 rounds in half an hour, each left the same 4 stubs - they need a change in the code under test,
+    // which the AI tool must not make) - and the window of the stubs it left shows them. Pure.
+    Function LeftStubsOf String[] asGiven tBuilderLeftStub[] aPending Returns tBuilderLeftStub[]
+        tBuilderLeftStub[] aLeft
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(aPending) - 1)
+            If (aPending[iItem].bMarked or SearchArray(aPending[iItem].sName, asGiven) >= 0) Begin
+                Move aPending[iItem] to aLeft[SizeOfArray(aLeft)]
+            End
+        Loop
+        Function_Return aLeft
+    End_Function
+
+    // Where the stub of the method sName (lowercase) is in asLines: the first Procedure Test_<sName> with a TODO in
+    // it - iProc its line, iEnd its End_Procedure, iStart the first of the { Published = True } and comment lines right
+    // above it. False when there is none. Pure.
+    Function StubProcedureRange String[] asLines String sName Integer ByRef iStart Integer ByRef iProc Integer ByRef iEnd Returns Boolean
+        String sLow sHead
+        Integer iItem iSize
+        Boolean bTodo bMore
+
+        Move ("procedure test_" + sName) to sHead
+        Move (SizeOfArray(asLines)) to iSize
+        Move -1 to iProc
+        Move -1 to iEnd
+        Move False to bTodo
+        Move 0 to iItem
+        While (iItem < iSize and iEnd = -1)
+            Move (Lowercase(Trim(asLines[iItem]))) to sLow
+            If (iProc = -1) Begin
+                If (sLow = sHead or Left(sLow, (Length(sHead) + 1)) = (sHead + " ")) Begin
+                    Move iItem to iProc
+                    Move False to bTodo
+                End
+            End
+            Else If (Left(sLow, 13) = "end_procedure") Begin
+                If (bTodo) Begin
+                    Move iItem to iEnd
+                End
+                Else Begin
+                    Move -1 to iProc
+                End
+            End
+            Else If (asLines[iItem] contains "TODO") Begin
+                Move True to bTodo
+            End
+            Increment iItem
+        Loop
+        If (iEnd = -1) Begin
+            Function_Return False
+        End
+        // up over its { Published = True } and the comments above it - a CS_BuilderLeftMark line among them
+        Move iProc to iStart
+        Move True to bMore
+        While (bMore)
+            Move False to bMore
+            If (iStart > 0) Begin
+                Move (Trim(asLines[iStart - 1])) to sLow
+                If (Lowercase(Replaces(" ", sLow, "")) = "{published=true}" or Left(sLow, 2) = "//") Begin
+                    Decrement iStart
+                    Move True to bMore
+                End
+            End
+        Loop
+        Function_Return True
+    End_Function
+
+    // The stub of the method sName (lowercase) taken out of the test file sFile ('No test' in the window of the stubs
+    // the AI tool left): its procedure (StubProcedureRange), the { Published = True } and comment lines above it, and
+    // one empty line - the one under it, else the one above. The file keeps its line ends and byte order mark. A file
+    // with no test procedure left goes to the Recycle Bin when bDeleteEmpty - a stub file in the Stubs folder, which no
+    // test program Uses yet - else it stays, with none. False when the stub is not there, or the file could not be
+    // written or removed.
+    Function RemoveStub String sFile String sName Boolean bDeleteEmpty Returns Boolean
+        String[] asLines asNew
+        String sBreak
+        Boolean bBom bOk bTests bBlank
+        Integer iItem iStart iProc iEnd iFailed
+
+        Get TextLinesKeepingForm sFile (&bBom) (&sBreak) to asLines
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        If (StubProcedureRange(Self, asLines, sName, &iStart, &iProc, &iEnd) = False) Begin
+            Function_Return False
+        End
+        Move False to bBlank
+        If ((iEnd + 1) < SizeOfArray(asLines)) Begin
+            Move (Trim(asLines[iEnd + 1]) = "") to bBlank
+        End
+        If (bBlank) Begin
+            Increment iEnd
+        End
+        Else If (iStart > 0) Begin
+            If (Trim(asLines[iStart - 1]) = "") Begin
+                Decrement iStart
+            End
+        End
+        Move False to bTests
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (iItem < iStart or iItem > iEnd) Begin
+                Move asLines[iItem] to asNew[SizeOfArray(asNew)]
+                If (Left(Lowercase(Trim(asLines[iItem])), 15) = "procedure test_") Begin
+                    Move True to bTests
+                End
+            End
+        Loop
+        If (bTests = False and bDeleteEmpty) Begin
+            If (pbRecycle(Self)) Begin
+                Get FileOperation of oShellFileOperations sFile "" vFO_DELETE (vFOF_SILENT ior vFOF_NOCONFIRMATION ior vFOF_ALLOWUNDO ior vFOF_NOERRORUI) to iFailed
+            End
+            Else Begin
+                Move (rfDeleteFile(sFile)) to bOk
+            End
+            Function_Return (vFilePathExists(sFile) = False)
+        End
+        Get WriteTextKeepingForm sFile asNew bBom sBreak to bOk
+        Function_Return bOk
+    End_Function
+
+    // The CS_BuilderLeftMark lines above the stub of the method sName (lowercase) in the test file sFile taken out
+    // ('Give to the AI tool again' in the window of the stubs it left): AGENTS.md tells it to skip a stub that has one.
+    // True when there was none, or the file was written; False when the stub is not there.
+    Function RemoveLeftMark String sFile String sName Returns Boolean
+        String[] asLines asNew
+        String sBreak
+        Boolean bBom bOk bChanged
+        Integer iItem iStart iProc iEnd
+
+        Get TextLinesKeepingForm sFile (&bBom) (&sBreak) to asLines
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        If (StubProcedureRange(Self, asLines, sName, &iStart, &iProc, &iEnd) = False) Begin
+            Function_Return False
+        End
+        Move False to bChanged
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (iItem >= iStart and iItem < iProc and Left(Lowercase(Trim(asLines[iItem])), Length(CS_BuilderLeftMark)) = Lowercase(CS_BuilderLeftMark)) Begin
+                Move True to bChanged
+            End
+            Else Begin
+                Move asLines[iItem] to asNew[SizeOfArray(asNew)]
+            End
+        Loop
+        If (bChanged = False) Begin
+            Function_Return True
+        End
+        Get WriteTextKeepingForm sFile asNew bBom sBreak to bOk
+        Function_Return bOk
+    End_Function
+
+    // The methods asMethods added to the list of the methods no unit test can run (sRecord, NotTestedFile), a line
+    // each - its name, then // and its reason of asWhy - at the end ('No test' in the window of the stubs the AI tool
+    // left). A name the list has already is not added again. A list not there yet is made, with the line that says
+    // what it is. The file keeps its line ends and byte order mark, and ends with a line break. Returns how many were
+    // added; -1 when the list could not be read or written.
+    Function AddNotTested String sRecord String[] asMethods String[] asWhy Returns Integer
+        String[] asLines asNames asOldWhy
+        String sBreak sWhy
+        Boolean bBom bOk
+        Integer iItem iAdded
+
+        If (sRecord = "") Begin
+            Function_Return -1
+        End
+        Get NotTestedEntries sRecord (&asOldWhy) to asNames
+        Move False to bBom
+        Move (Character(13) + Character(10)) to sBreak
+        If (vFilePathExists(sRecord)) Begin
+            Get TextLinesKeepingForm sRecord (&bBom) (&sBreak) to asLines
+            If (sBreak = "") Begin
+                Function_Return -1
+            End
+        End
+        Else Begin
+            Move "// The methods no unit test can run, one a line: the name, then // and why. DFUnitTestBuilder leaves them off its lists." to asLines[0]
+        End
+        // the empty lines at the end off, the line break after the last line back on after the new ones
+        Move (SizeOfArray(asLines)) to iItem
+        While (iItem > 0)
+            If (Trim(asLines[iItem - 1]) = "") Begin
+                Move (ResizeArray(asLines, (iItem - 1))) to asLines
+                Decrement iItem
+            End
+            Else Begin
+                Move 0 to iItem
+            End
+        Loop
+        Move 0 to iAdded
+        For iItem from 0 to (SizeOfArray(asMethods) - 1)
+            If (Trim(asMethods[iItem]) <> "" and SearchArray(Lowercase(Trim(asMethods[iItem])), asNames) = -1) Begin
+                Move "" to sWhy
+                If (iItem < SizeOfArray(asWhy)) Begin
+                    Move (Trim(asWhy[iItem])) to sWhy
+                End
+                Move (Trim(asMethods[iItem]) + If((sWhy = ""), "", (" // " + sWhy))) to asLines[SizeOfArray(asLines)]
+                Move (Lowercase(Trim(asMethods[iItem]))) to asNames[SizeOfArray(asNames)]
+                Increment iAdded
+            End
+        Loop
+        If (iAdded = 0) Begin
+            Function_Return 0
+        End
+        Move "" to asLines[SizeOfArray(asLines)]
+        Get WriteTextKeepingForm sRecord asLines bBom sBreak to bOk
+        Function_Return (If(bOk, iAdded, -1))
+    End_Function
+
+    // A test procedure's name (without its Test_) without the number at its end: total for Total2, the name a merge
+    // gives when Total is taken, and for Total_2, a stub file's second method of that name (FixtureFile). As it is when
+    // it has no number. Pure.
+    Function WithoutStubNumber String sName Returns String
+        Integer iLength
+        Move (Length(sName)) to iLength
+        While (sName <> "" and Pos(Right(sName, 1), "0123456789") > 0)
+            Move (Left(sName, (Length(sName) - 1))) to sName
+        Loop
+        If (Length(sName) < iLength and Right(sName, 1) = "_") Begin
+            Move (Left(sName, (Length(sName) - 1))) to sName
+        End
+        Function_Return sName
+    End_Function
+
+    // The methods the test files of asFiles (IsTestFileName) have a test procedure for, filled in or not, lowercase:
+    // X for each Procedure Test_X - and X without the number a merge gives a name taken (Test_Total2: total2 and
+    // total), or a stub file's second method of a name (Test_Total_2: total_2 and total). Pure, but for reading the
+    // files.
+    Function TestProcedureNames String[] asFiles Returns String[]
+        String[] asCode asNames
+        String sLow sName
+        Integer iFile iItem
+
+        For iFile from 0 to (SizeOfArray(asFiles) - 1)
+            If (IsTestFileName(Self, asFiles[iFile])) Begin
+                Move (rfReadEncodedFileAsStringArray(asFiles[iFile])) to asCode
+                For iItem from 0 to (SizeOfArray(asCode) - 1)
+                    Move (Lowercase(Trim(asCode[iItem]))) to sLow
+                    If (Left(sLow, 15) = "procedure test_") Begin
+                        Move (Trim(Mid(sLow, (Length(sLow) - 15), 16))) to sName
+                        If (Pos(" ", sName) > 0) Begin
+                            Move (Left(sName, (Pos(" ", sName) - 1))) to sName
+                        End
+                        If (sName <> "" and SearchArray(sName, asNames) = -1) Begin
+                            Move sName to asNames[SizeOfArray(asNames)]
+                        End
+                        Get WithoutStubNumber sName to sName
+                        If (sName <> "" and SearchArray(sName, asNames) = -1) Begin
+                            Move sName to asNames[SizeOfArray(asNames)]
+                        End
+                    End
+                Loop
+            End
+        Loop
+        Function_Return asNames
+    End_Function
+
+    // The test procedures of a test file's lines asCode that DFUnit does not run: a Procedure Test_ with no
+    // { Published = True } among the meta-tags above it - { Published = False }, or none. Each with its line and
+    // the comment right above it - why it is off, as a rule - its sFile left empty. A test switched off for good
+    // reason is easily forgotten, and the method it is for can still count as tested through a test of another
+    // method of the same name (2026-12-17: a TextEdit's test, off as it crashed the debugger, its method counted as
+    // tested through a Form's). Pure.
+    Function SwitchedOffTests String[] ByRef asCode Returns tBuilderSwitchedOff[]
+        tBuilderSwitchedOff[] aOut
+        tBuilderSwitchedOff Test
+        String sLow sLine sNote
+        Integer iItem iAbove
+        Boolean bPublished bSeen bStop
+
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Move (Trim(Replaces(Character(9), asCode[iItem], " "))) to sLine
+            If (Lowercase(Left(sLine, 15)) = "procedure test_") Begin
+                // the meta-tags and the comment above it, up to the line of code before them
+                Move False to bPublished
+                Move False to bSeen
+                Move False to bStop
+                Move "" to sNote
+                Move (iItem - 1) to iAbove
+                While (iAbove >= 0 and bStop = False)
+                    Move (Lowercase(Trim(Replaces(Character(9), asCode[iAbove], " ")))) to sLow
+                    If (Left(sLow, 1) = "{") Begin
+                        Move True to bSeen
+                        If (Replaces(" ", sLow, "") contains "published=true") Begin
+                            Move True to bPublished
+                        End
+                    End
+                    Else If (Left(sLow, 2) = "//") Begin
+                        Move True to bSeen
+                        Move (Trim(Replaces(Character(9), asCode[iAbove], " "))) to sLow
+                        Move (Trim(Mid(sLow, Length(sLow), 3)) + If((sNote = ""), "", (" " + sNote))) to sNote
+                    End
+                    Else If (sLow <> "" or bSeen) Begin
+                        Move True to bStop
+                    End
+                    Decrement iAbove
+                Loop
+                If (bPublished = False) Begin
+                    Move (Trim(Mid(sLine, Length(sLine), 11))) to Test.sName
+                    If (Pos(" ", Test.sName) > 0) Begin
+                        Move (Left(Test.sName, (Pos(" ", Test.sName) - 1))) to Test.sName
+                    End
+                    Move "" to Test.sFile
+                    Move (iItem + 1) to Test.iLine
+                    Move (Trim(sNote)) to Test.sNote
+                    Move Test to aOut[SizeOfArray(aOut)]
+                End
+            End
+        Loop
+        Function_Return aOut
+    End_Function
+
+    // The methods of the record of stubs written (CS_BuilderStubsRecord) sFile, lowercase: one a line, "//" lines
+    // and blank ones left out. Empty when there is no such file. Pure, but for reading it.
+    Function StubsRecordNames String sFile Returns String[]
+        String[] asLines asNames
+        String sLine
+        Integer iItem
+        If (vFilePathExists(sFile) = 0) Begin
+            Function_Return asNames
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Lowercase(Trim(asLines[iItem]))) to sLine
+            // a comment after the name says why it is there: "scanlines    // no test added in 2 rounds"
+            If (Pos("//", sLine) > 1) Begin
+                Move (Trim(Left(sLine, (Pos("//", sLine) - 1)))) to sLine
+            End
+            If (sLine <> "" and Left(sLine, 2) <> "//") Begin
+                Move sLine to asNames[SizeOfArray(asNames)]
+            End
+        Loop
+        Function_Return asNames
+    End_Function
+
+    // The methods the list of those no unit test can run (NotTestedFile) names, lowercase - a line each: the name,
+    // then "//" and why; "//" lines and blank ones left out - and asWhy, each one's reason, "" when its line gives
+    // none. Empty when there is no such file. Pure, but for reading it.
+    // 2026-12-17: Codex wrote "RegistrySxSInfo - reads the registry", under a heading sentence: the whole line was
+    // taken as a name, so no method on it left the lists, and the AI tool was sent to them again. The name is the
+    // line's first word, and "-" or ":" after it does as "//"; a line whose first word is followed by anything else
+    // is a sentence, not an entry.
+    Function NotTestedEntries String sFile String[] ByRef asWhy Returns String[]
+        String[] asLines asNames asNone
+        String sLine sName sWhy sRest sChar
+        Integer iItem iEnd
+        Move asNone to asWhy
+        If (sFile = "") Begin
+            Function_Return asNames
+        End
+        If (vFilePathExists(sFile) = 0) Begin
+            Function_Return asNames
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            If (sLine <> "" and Left(sLine, 2) <> "//") Begin
+                // the first word: a method name's characters
+                Move 0 to iEnd
+                Move "x" to sChar
+                While (iEnd < Length(sLine) and sChar <> "")
+                    Move (Mid(sLine, 1, (iEnd + 1))) to sChar
+                    If (Pos(Lowercase(sChar), "abcdefghijklmnopqrstuvwxyz0123456789_$#@") > 0) Begin
+                        Increment iEnd
+                    End
+                    Else Begin
+                        Move "" to sChar
+                    End
+                Loop
+                Move (Left(sLine, iEnd)) to sName
+                Move (Trim(Right(sLine, (Length(sLine) - iEnd)))) to sRest
+                Move "" to sWhy
+                If (Left(sRest, 2) = "//") Begin
+                    Move (Trim(Right(sRest, (Length(sRest) - 2)))) to sWhy
+                End
+                Else If (Left(sRest, 1) = "-" or Left(sRest, 1) = ":") Begin
+                    Move (Trim(Right(sRest, (Length(sRest) - 1)))) to sWhy
+                End
+                Else If (sRest <> "") Begin
+                    Move "" to sName
+                End
+                If (sName <> "") Begin
+                    Move (Lowercase(sName)) to asNames[SizeOfArray(asNames)]
+                    Move sWhy to asWhy[SizeOfArray(asWhy)]
+                End
+            End
+        Loop
+        Function_Return asNames
+    End_Function
+
+    // The record of the methods Add more tests rounds have had (CS_BuilderMoreRecord): in the kept tests' folder - the
+    // one psKeptTestsFolder names while stubs are written, else DFUnitTests when the workspace keeps its tests there
+    // (KeepsTests), as WriteAgentFiles finds it. psKeptTestsFolder is set only for a moment, so it alone is not enough
+    // (2026-12-12: the record was never read or written). "" without kept tests.
+    Function MoreRecordFile tBuilderWorkspace WS Returns String
+        String sFolder
+        Get psKeptTestsFolder to sFolder
+        If (sFolder = "" and KeepsTests(Self, WS)) Begin
+            Get KeptTestsFolder WS.sHome to sFolder
+        End
+        If (sFolder = "") Begin
+            Function_Return ""
+        End
+        Function_Return (vFolderFormat(sFolder) + CS_BuilderMoreRecord)
+    End_Function
+
+    // The record of the stubs written (CS_BuilderStubsRecord), found as MoreRecordFile finds its record: outside a
+    // write psKeptTestsFolder is "". "" without kept tests.
+    Function StubsRecordFile tBuilderWorkspace WS Returns String
+        String sFolder
+        Get psKeptTestsFolder to sFolder
+        If (sFolder = "" and KeepsTests(Self, WS)) Begin
+            Get KeptTestsFolder WS.sHome to sFolder
+        End
+        If (sFolder = "") Begin
+            Function_Return ""
+        End
+        Function_Return (vFolderFormat(sFolder) + CS_BuilderStubsRecord)
+    End_Function
+
+    // The methods no test calls (Analysis.aRisk), in their order, whose test stub was deleted: the record of stubs
+    // written names them, and no test file has a test procedure for them - in the workspace, the kept tests' folder or
+    // sStubFolder. WriteStubs never writes their stub again, so no step adds a test for them. 2026-12-18: such methods
+    // read as work left ("54 have no test yet"), and AGENTS.md listed them as stubs to fill in when there were none.
+    // Pure, but for reading the files.
+    Function DeletedStubNames tBuilderResult Analysis String sStubFolder Returns String[]
+        tRFSearchResult[] aFound
+        String[] asRecorded asTested asFiles asOut
+        String sRecord sFolder
+        Integer iItem iFolder
+        Get StubsRecordFile Analysis.WS to sRecord
+        If (sRecord = "") Begin
+            Function_Return asOut
+        End
+        Get StubsRecordNames sRecord to asRecorded
+        If (SizeOfArray(asRecorded) = 0) Begin
+            Function_Return asOut
+        End
+        Move Analysis.asFiles to asFiles
+        For iFolder from 0 to 1
+            Move (If((iFolder = 0), Left(sRecord, RightPos("\", sRecord)), vFolderFormat(sStubFolder))) to sFolder
+            If (sFolder <> "\") Begin
+                Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+                For iItem from 0 to (SizeOfArray(aFound) - 1)
+                    Move (sFolder + aFound[iItem].sFilename) to asFiles[SizeOfArray(asFiles)]
+                Loop
+            End
+        Loop
+        Get TestProcedureNames asFiles to asTested
+        For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+            If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asRecorded) >= 0 and SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asTested) = -1) Begin
+                Move Analysis.aRisk[iItem].sName to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // What to say of the iDeleted methods whose test stub was deleted (DeletedStubNames), in whole sentences, naming
+    // the record sRecordShown. "" when there are none. 2026-12-18: "None of the 54 methods without a test gets a new
+    // stub" was not understood - it says what the builder will not do, not why those methods have no test.
+    Function DeletedStubsText Integer iDeleted String sRecordShown Returns String
+        If (iDeleted <= 0) Begin
+            Function_Return ""
+        End
+        If (iDeleted = 1) Begin
+            Function_Return ("1 more method has no test, because its test stub was deleted as not worth a test. The builder does not write a test stub for it again. To write a test again, remove the method's name from: " + sRecordShown + ".")
+        End
+        Function_Return (String(iDeleted) + " more methods have no test, because their test stubs were deleted as not worth a test. The builder does not write test stubs for them again. To write a test again, remove the method's name from: " + sRecordShown + ".")
+    End_Function
+
+    // The list of the methods no unit test can run (CS_BuilderNotTestedRecord): a line each, the name, then "//" and
+    // why. Beside the record of the Add more tests rounds (MoreRecordFile); the AI tool writes it, as AGENTS.md
+    // says, or the user does - or the window of the stubs the AI tool left, at the user's 'No test'. Analyze leaves
+    // its methods off the other lists. "" without kept
+    // tests.
+    Function NotTestedFile tBuilderWorkspace WS Returns String
+        String sRecord
+        Get MoreRecordFile WS to sRecord
+        If (sRecord = "") Begin
+            Function_Return ""
+        End
+        Function_Return (Left(sRecord, RightPos("\", sRecord)) + CS_BuilderNotTestedRecord)
+    End_Function
+
+End_Class

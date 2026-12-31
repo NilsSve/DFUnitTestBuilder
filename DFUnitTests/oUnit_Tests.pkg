@@ -22,5 +22,8 @@ Object oWorkspace_Tests is a cTestFixture
     Use oTestCoverage-Tests.pkg
     Use oTestBuilder-Tests.pkg
     Use oBuilderSettings-Tests.pkg
+    Use oBuilderSteps-Tests.pkg
+    Use oBuilderAISession-Tests.pkg
+    Use oBuilderBatch-Tests.pkg
 
 End_Object

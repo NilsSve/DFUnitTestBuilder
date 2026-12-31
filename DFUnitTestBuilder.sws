@@ -36,6 +36,10 @@
     "description": "Building DFUnit tests",
     "df": 26.0,
     "paths": {
+        "appSrc": [
+            "AppSrc",
+            "DFUnitTests"
+        ],
         "indexHtml": "AppSrc/FlexTronScriptIncludes.html"
     },
     "projects": [

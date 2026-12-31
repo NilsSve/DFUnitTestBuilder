@@ -1,0 +1,437 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderDatabase.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : A test of a data dictionary needs a login to its database. The test program logs in with DataFlex's
+//               own cConnection, DFConnId.ini and login dialog (DatabaseLoginDialog.dg), through
+//               DFUnitTestDatabase.inc - but only with the connections file the user chose for the tests
+//               (psConnectionsFile, passed as dfconnid=<file>), never with the application's own: the tests save,
+//               change and delete records.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderAgentFiles.pkg      // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists, vFolderFormat
+Use RefactorFileIO.pkg          // rfDeleteFile - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderDatabase is a cBuilderAgentFiles
+
+    // The application's own connections file: DFConnId.ini in the folder of its Filelist.cfg, where DataFlex looks
+    // when nothing else is named. "" when the workspace names no Filelist.cfg. Pure.
+    Function AppConnectionsFile tBuilderWorkspace WS Returns String
+        If (WS.sFilelist = "" or Pos("\", WS.sFilelist) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (Left(WS.sFilelist, RightPos("\", WS.sFilelist)) + CS_BuilderConnectionsIni)
+    End_Function
+
+    // True when one of the workspace's source folders has LoginEncryptionKey.inc: DataFlex's LoginEncryption.pkg
+    // compiles then, and the test program reads passwords encrypted with the application's own key.
+    Function HasLoginEncryptionKey tBuilderWorkspace WS Returns Boolean
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            If (vFilePathExists(vFolderFormat(WS.asSourceFolders[iItem]) + "LoginEncryptionKey.inc")) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The lines asLines of a test program with the database login: "Use cConnection.pkg" under its Use of DFUnit.pkg,
+    // and a cConnection object first in its application object (the first "Object ... is a c...Application" that is
+    // not DFUnit's) - its passwords encrypted with LoginEncryption.pkg when bEncryption, else kept as typed. Empty
+    // when it has the login already, has a cConnection object of its own, or has no application object. Pure.
+    Function LinesWithDatabaseLogin String[] asLines Boolean bEncryption Returns String[]
+        String[] asOut asNone
+        String sLow sIndent
+        Integer iItem iUse iApp iInsert
+        Boolean bUsesConnection
+
+        Move -1 to iUse
+        Move -1 to iApp
+        Move False to bUsesConnection
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Lowercase(Trim(asLines[iItem]))) to sLow
+            If (Left(sLow, 2) <> "//") Begin
+                If ((sLow contains Lowercase(CS_BuilderDatabaseInc)) or (sLow contains " is a cconnection")) Begin
+                    Function_Return asNone
+                End
+                If (sLow = "use cconnection.pkg") Begin
+                    Move True to bUsesConnection
+                End
+                If (iUse = -1 and sLow = "use dfunit.pkg") Begin
+                    Move iItem to iUse
+                End
+                If (iApp = -1 and Left(sLow, 7) = "object " and (sLow contains " is a c") and Right(sLow, 11) = "application" and (sLow contains "cdfunittestapplication") = False) Begin
+                    Move iItem to iApp
+                End
+            End
+        Loop
+        If (iApp = -1) Begin
+            Function_Return asNone
+        End
+        Move (Left(asLines[iApp], (Length(asLines[iApp]) - Length(LTrim(asLines[iApp]))))) to sIndent
+        Move (If((iUse >= 0), iUse, (iApp - 1))) to iInsert
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move asLines[iItem] to asOut[SizeOfArray(asOut)]
+            If (iItem = iInsert and bUsesConnection = False) Begin
+                Move (If((iUse >= 0), Left(asLines[iUse], (Length(asLines[iUse]) - Length(LTrim(asLines[iUse])))), "") + "Use cConnection.pkg") to asOut[SizeOfArray(asOut)]
+            End
+            If (iItem = iApp) Begin
+                Move "" to asOut[SizeOfArray(asOut)]
+                Move (sIndent + "    // The tests' database login (" + CS_BuilderDatabaseInc + ", written by DFUnitTestBuilder): only with the") to asOut[SizeOfArray(asOut)]
+                Move (sIndent + "    // connections file named on the command line, dfconnid=<file> - never the application's Data\DFConnId.ini.") to asOut[SizeOfArray(asOut)]
+                Move (sIndent + "    // DataFlex's login dialog shows in the window only.") to asOut[SizeOfArray(asOut)]
+                Move (sIndent + "    Object oConnection is a cConnection") to asOut[SizeOfArray(asOut)]
+                If (bEncryption) Begin
+                    Move (sIndent + "        Use LoginEncryption.pkg") to asOut[SizeOfArray(asOut)]
+                End
+                Else Begin
+                    Move (sIndent + "        // the workspace has no LoginEncryptionKey.inc: a saved password stays as typed") to asOut[SizeOfArray(asOut)]
+                    Move (sIndent + "        Set pbEncryptPassword to False") to asOut[SizeOfArray(asOut)]
+                End
+                Move (sIndent + "        Use DatabaseLoginDialog.dg") to asOut[SizeOfArray(asOut)]
+                Move (sIndent + "        #Include " + CS_BuilderDatabaseInc) to asOut[SizeOfArray(asOut)]
+                Move (sIndent + "    End_Object") to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // DFUnitTestDatabase.inc, the database login of the tests (AddDatabaseLogin): the methods of the test program's
+    // cConnection object. It logs in with the connections file named on the command line only (dfconnid=<file>),
+    // never ends the program when a login fails, and answers why the tests cannot use the database (DatabaseProblem);
+    // with dfunit-login-check=<file> it writes what the login did and ends the program (CheckDatabaseLogin). Pure.
+    Function DatabaseIncLines Returns String[]
+        String[] asOut
+        Move "// DFUnitTestDatabase.inc - the database login of the unit tests, written by DFUnitTestBuilder." to asOut[SizeOfArray(asOut)]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move "// It is #Included in the test program's cConnection object (oConnection in UnitTests.src). It logs in with the" to asOut[SizeOfArray(asOut)]
+        Move "// connections file named on the command line - dfconnid=<file>, which DFUnitTestBuilder passes when it runs the" to asOut[SizeOfArray(asOut)]
+        Move "// tests - and with no other file: never the application's own Data\DFConnId.ini, as the tests save, change and" to asOut[SizeOfArray(asOut)]
+        Move "// delete records. A failed login does not end the program, as cConnection's own AutoConnect would: the tests that" to asOut[SizeOfArray(asOut)]
+        Move "// need the database skip themselves, with DatabaseProblem as the reason:" to asOut[SizeOfArray(asOut)]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move '//     If (DatabaseProblem(ghoConnection) <> "") Begin' to asOut[SizeOfArray(asOut)]
+        Move "//         Send Skip (DatabaseProblem(ghoConnection))" to asOut[SizeOfArray(asOut)]
+        Move "//         Procedure_Return" to asOut[SizeOfArray(asOut)]
+        Move "//     End" to asOut[SizeOfArray(asOut)]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move "// Run in its window (no -c), it shows DataFlex's login dialog (DatabaseLoginDialog.dg) when the saved login fails;" to asOut[SizeOfArray(asOut)]
+        Move '// ticking "Remember" there saves the login in that connections file.' to asOut[SizeOfArray(asOut)]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move '// dfunit-login-check=<file> on the command line: it logs in, writes what happened into <file> - "OK" or "FAILED"' to asOut[SizeOfArray(asOut)]
+        Move "// on the first line, then a line for each connection - and ends the program. DFUnitTestBuilder's Test connection" to asOut[SizeOfArray(asOut)]
+        Move "// button runs it so." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move '// Why the tests cannot use the database; "" once every connection of the file is logged in' to asOut[SizeOfArray(asOut)]
+        Move 'Property String psDatabaseProblem "No connections file was named on the command line (dfconnid=<file>), so the tests did not log in to a database."' to asOut[SizeOfArray(asOut)]
+        Move "// What the login did, a line for each connection: for dfunit-login-check=<file>" to asOut[SizeOfArray(asOut)]
+        Move "Property String[] pasLoginLines" to asOut[SizeOfArray(asOut)]
+        Move "// True: the program logs in at its start, with every connection of the file - for tests of data dictionaries. False:" to asOut[SizeOfArray(asOut)]
+        Move "// it only takes note of the file (TestConnectionsFile), and a fixture logs in itself, for its own tests - DUF's SQL" to asOut[SizeOfArray(asOut)]
+        Move "// Server group makes a database of its own. The program's other tests then see no connection at all. Set it to False" to asOut[SizeOfArray(asOut)]
+        Move "// below the #Include line." to asOut[SizeOfArray(asOut)]
+        Move "Property Boolean pbLoginAtStart True" to asOut[SizeOfArray(asOut)]
+        Move '// The connections file named on the command line, when it is there; "" when not' to asOut[SizeOfArray(asOut)]
+        Move 'Property String psTestConnectionsFile ""' to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Function DatabaseProblem Returns String" to asOut[SizeOfArray(asOut)]
+        Move "    Function_Return (psDatabaseProblem(Self))" to asOut[SizeOfArray(asOut)]
+        Move "End_Function" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Function TestConnectionsFile Returns String" to asOut[SizeOfArray(asOut)]
+        Move "    Function_Return (psTestConnectionsFile(Self))" to asOut[SizeOfArray(asOut)]
+        Move "End_Function" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move '// The value of the command line argument that starts with sName ("dfunit-login-check="); "" when there is none' to asOut[SizeOfArray(asOut)]
+        Move "Function LoginArgument String sName Returns String" to asOut[SizeOfArray(asOut)]
+        Move "    Handle hoCommandLine" to asOut[SizeOfArray(asOut)]
+        Move "    Integer iArgument iCount" to asOut[SizeOfArray(asOut)]
+        Move "    String sArgument" to asOut[SizeOfArray(asOut)]
+        Move "    Get phoCommandLine of ghoApplication to hoCommandLine" to asOut[SizeOfArray(asOut)]
+        Move "    Get CountOfArgs of hoCommandLine to iCount" to asOut[SizeOfArray(asOut)]
+        Move "    For iArgument from 1 to iCount" to asOut[SizeOfArray(asOut)]
+        Move "        Get Argument of hoCommandLine iArgument to sArgument" to asOut[SizeOfArray(asOut)]
+        Move "        Move (Trim(sArgument)) to sArgument" to asOut[SizeOfArray(asOut)]
+        Move "        If (Lowercase(Left(sArgument, Length(sName))) = Lowercase(sName)) Begin" to asOut[SizeOfArray(asOut)]
+        Move "            Function_Return (Trim(Mid(sArgument, Length(sArgument), (Length(sName) + 1))))" to asOut[SizeOfArray(asOut)]
+        Move "        End" to asOut[SizeOfArray(asOut)]
+        Move "    Loop" to asOut[SizeOfArray(asOut)]
+        Move '    Function_Return ""' to asOut[SizeOfArray(asOut)]
+        Move "End_Function" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move '// True when the command line has sFlag ("-c") as an argument of its own' to asOut[SizeOfArray(asOut)]
+        Move "Function HasLoginFlag String sFlag Returns Boolean" to asOut[SizeOfArray(asOut)]
+        Move "    Handle hoCommandLine" to asOut[SizeOfArray(asOut)]
+        Move "    Integer iArgument iCount" to asOut[SizeOfArray(asOut)]
+        Move "    Get phoCommandLine of ghoApplication to hoCommandLine" to asOut[SizeOfArray(asOut)]
+        Move "    Get CountOfArgs of hoCommandLine to iCount" to asOut[SizeOfArray(asOut)]
+        Move "    For iArgument from 1 to iCount" to asOut[SizeOfArray(asOut)]
+        Move "        If (Lowercase(Trim(Argument(hoCommandLine, iArgument))) = sFlag) Begin" to asOut[SizeOfArray(asOut)]
+        Move "            Function_Return True" to asOut[SizeOfArray(asOut)]
+        Move "        End" to asOut[SizeOfArray(asOut)]
+        Move "    Loop" to asOut[SizeOfArray(asOut)]
+        Move "    Function_Return False" to asOut[SizeOfArray(asOut)]
+        Move "End_Function" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// Sent by cApplication once the workspace is open, before any test runs" to asOut[SizeOfArray(asOut)]
+        Move "Procedure AutoConnect" to asOut[SizeOfArray(asOut)]
+        Move "    tConnection[] Connections" to asOut[SizeOfArray(asOut)]
+        Move "    String[] asLines" to asOut[SizeOfArray(asOut)]
+        Move "    String sFile sCheck sProblem sError" to asOut[SizeOfArray(asOut)]
+        Move "    Integer iItem iError iChannel" to asOut[SizeOfArray(asOut)]
+        Move "    Boolean bOk bWindow" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    Get ConnectionIniFromCmdLine to sFile" to asOut[SizeOfArray(asOut)]
+        Move '    Get LoginArgument "dfunit-login-check=" to sCheck' to asOut[SizeOfArray(asOut)]
+        Move "    // the login dialog only when someone is there to fill it in: the window, not -c, and not the check" to asOut[SizeOfArray(asOut)]
+        Move '    Move (HasLoginFlag(Self, "-c") = False and HasLoginFlag(Self, "--console") = False and sCheck = "") to bWindow' to asOut[SizeOfArray(asOut)]
+        Move "    Set pbLoginDialogRequired to bWindow" to asOut[SizeOfArray(asOut)]
+        Move "    Get psDatabaseProblem to sProblem" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move '    If (sFile = "") Begin' to asOut[SizeOfArray(asOut)]
+        Move "        // no file named: no connections at all - not the application's Data\DFConnId.ini" to asOut[SizeOfArray(asOut)]
+        Move "        Set pbUseConnectionIni to False" to asOut[SizeOfArray(asOut)]
+        Move "    End" to asOut[SizeOfArray(asOut)]
+        Move "    Else If (DoesFileExist(sFile) = False) Begin" to asOut[SizeOfArray(asOut)]
+        Move "        Set pbUseConnectionIni to False" to asOut[SizeOfArray(asOut)]
+        Move '        Move ("The connections file " + sFile + " is not there, so the tests did not log in to a database.") to sProblem' to asOut[SizeOfArray(asOut)]
+        Move "    End" to asOut[SizeOfArray(asOut)]
+        Move '    Else If (pbLoginAtStart(Self) = False and sCheck = "") Begin' to asOut[SizeOfArray(asOut)]
+        Move "        // a fixture logs in itself: the file is not read now, so no other test sees a connection" to asOut[SizeOfArray(asOut)]
+        Move "        Set pbUseConnectionIni to False" to asOut[SizeOfArray(asOut)]
+        Move "        Set psTestConnectionsFile to sFile" to asOut[SizeOfArray(asOut)]
+        Move '        Move ("This test program does not log in at its start: a fixture that needs the database logs in itself, with " + sFile + ".") to sProblem' to asOut[SizeOfArray(asOut)]
+        Move "    End" to asOut[SizeOfArray(asOut)]
+        Move "    Else Begin" to asOut[SizeOfArray(asOut)]
+        Move "        Set psTestConnectionsFile to sFile" to asOut[SizeOfArray(asOut)]
+        Move "        Set psConnectionIni to sFile" to asOut[SizeOfArray(asOut)]
+        Move "        Get AddAllConnections to bOk" to asOut[SizeOfArray(asOut)]
+        Move "        Get ConnectionIDs to Connections" to asOut[SizeOfArray(asOut)]
+        Move "        If (bOk = False) Begin" to asOut[SizeOfArray(asOut)]
+        Move '            Move ("The connections in " + sFile + " could not be set up: " + psErrorText(Self)) to sProblem' to asOut[SizeOfArray(asOut)]
+        Move "        End" to asOut[SizeOfArray(asOut)]
+        Move "        Else If (SizeOfArray(Connections) = 0) Begin" to asOut[SizeOfArray(asOut)]
+        Move '            Move ("The connections file " + sFile + " has no connection in it, so the tests did not log in to a database.") to sProblem' to asOut[SizeOfArray(asOut)]
+        Move "        End" to asOut[SizeOfArray(asOut)]
+        Move "        Else Begin" to asOut[SizeOfArray(asOut)]
+        Move '            Move "" to sProblem' to asOut[SizeOfArray(asOut)]
+        Move "            For iItem from 0 to (SizeOfArray(Connections) - 1)" to asOut[SizeOfArray(asOut)]
+        Move "                Get LoginConnectionId Connections[iItem].sId to iError" to asOut[SizeOfArray(asOut)]
+        Move "                If (iError = 0) Begin" to asOut[SizeOfArray(asOut)]
+        Move '                    Move ("Connection ID " + Connections[iItem].sId + " (" + Connections[iItem].sString + "): logged in.") to asLines[SizeOfArray(asLines)]' to asOut[SizeOfArray(asOut)]
+        Move "                End" to asOut[SizeOfArray(asOut)]
+        Move "                Else Begin" to asOut[SizeOfArray(asOut)]
+        Move '                    // the error as one line: cConnection starts it "Connection Id=<id>.\n\n" - for a message box' to asOut[SizeOfArray(asOut)]
+        Move '                    Move (Replaces(Character(10), psErrorText(Self), " ")) to sError' to asOut[SizeOfArray(asOut)]
+        Move '                    Move (Replaces("\n", sError, " ")) to sError' to asOut[SizeOfArray(asOut)]
+        Move '                    If (Left(sError, Length("Connection Id=" + Connections[iItem].sId + ".")) = ("Connection Id=" + Connections[iItem].sId + ".")) Begin' to asOut[SizeOfArray(asOut)]
+        Move '                        Move (Mid(sError, Length(sError), (Length("Connection Id=" + Connections[iItem].sId + ".") + 1))) to sError' to asOut[SizeOfArray(asOut)]
+        Move "                    End" to asOut[SizeOfArray(asOut)]
+        Move "                    Move (Trim(sError)) to sError" to asOut[SizeOfArray(asOut)]
+        Move '                    Move ("Connection ID " + Connections[iItem].sId + " (" + Connections[iItem].sString + "): the login failed. " + sError) to asLines[SizeOfArray(asLines)]' to asOut[SizeOfArray(asOut)]
+        Move '                    If (sProblem = "") Begin' to asOut[SizeOfArray(asOut)]
+        Move '                        Move ("The login to connection ID " + Connections[iItem].sId + " in " + sFile + " failed, so the tests that need the database were skipped. " + sError) to sProblem' to asOut[SizeOfArray(asOut)]
+        Move "                    End" to asOut[SizeOfArray(asOut)]
+        Move "                End" to asOut[SizeOfArray(asOut)]
+        Move "            Loop" to asOut[SizeOfArray(asOut)]
+        Move "        End" to asOut[SizeOfArray(asOut)]
+        Move "    End" to asOut[SizeOfArray(asOut)]
+        Move "    Set psDatabaseProblem to sProblem" to asOut[SizeOfArray(asOut)]
+        Move "    Set pasLoginLines to asLines" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    // Test connection: what happened, into the file named, and the program ends - no test runs" to asOut[SizeOfArray(asOut)]
+        Move '    If (sCheck <> "") Begin' to asOut[SizeOfArray(asOut)]
+        Move "        Move (Seq_New_Channel()) to iChannel" to asOut[SizeOfArray(asOut)]
+        Move "        If (iChannel >= 0) Begin" to asOut[SizeOfArray(asOut)]
+        Move "            Direct_Output channel iChannel sCheck" to asOut[SizeOfArray(asOut)]
+        Move '            Writeln channel iChannel (If((sProblem = ""), "OK", "FAILED"))' to asOut[SizeOfArray(asOut)]
+        Move '            If (sProblem <> "") Begin' to asOut[SizeOfArray(asOut)]
+        Move "                Writeln channel iChannel sProblem" to asOut[SizeOfArray(asOut)]
+        Move "            End" to asOut[SizeOfArray(asOut)]
+        Move "            For iItem from 0 to (SizeOfArray(asLines) - 1)" to asOut[SizeOfArray(asOut)]
+        Move "                Writeln channel iChannel asLines[iItem]" to asOut[SizeOfArray(asOut)]
+        Move "            Loop" to asOut[SizeOfArray(asOut)]
+        Move "            Close_Output channel iChannel" to asOut[SizeOfArray(asOut)]
+        Move "            Send Seq_Release_Channel iChannel" to asOut[SizeOfArray(asOut)]
+        Move "        End" to asOut[SizeOfArray(asOut)]
+        Move "        Abort" to asOut[SizeOfArray(asOut)]
+        Move "    End" to asOut[SizeOfArray(asOut)]
+        Move "End_Procedure" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The database login added to the test program sProgram: DFUnitTestDatabase.inc written beside it (when it is not
+    // there), and the program changed (LinesWithDatabaseLogin). What was done, or why not, into asLog. True when the
+    // program has the login now.
+    Function AddDatabaseLogin tBuilderResult Analysis String sProgram String[] ByRef asLog Returns Boolean
+        String[] asLines asNew
+        String sInc
+        Boolean bOk
+
+        If (HasDatabaseLogin(Self, sProgram)) Begin
+            Function_Return True
+        End
+        If (sProgram = "" or vFilePathExists(sProgram) = 0) Begin
+            Move "The workspace has no test program yet, so the database login could not be added." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sProgram)) to asLines
+        Get LinesWithDatabaseLogin asLines (HasLoginEncryptionKey(Self, Analysis.WS)) to asNew
+        If (SizeOfArray(asNew) = 0) Begin
+            Move (sProgram + " has a cConnection object of its own, or no application object, so the database login was not added. To add it by hand, put this line into its cConnection object: #Include " + CS_BuilderDatabaseInc) to asLog[SizeOfArray(asLog)]
+        End
+        Move (Left(sProgram, RightPos("\", sProgram)) + CS_BuilderDatabaseInc) to sInc
+        If (vFilePathExists(sInc) = 0) Begin
+            Get WriteSourceLines Analysis.WS sInc (DatabaseIncLines(Self)) to bOk
+            If (bOk = False) Begin
+                Move (sInc + " could not be written, so the database login was not added.") to asLog[SizeOfArray(asLog)]
+                Function_Return False
+            End
+            Move ("  " + Pad(CS_BuilderDatabaseInc, 40) + "the tests' database login") to asLog[SizeOfArray(asLog)]
+        End
+        If (SizeOfArray(asNew) = 0) Begin
+            Function_Return False
+        End
+        Get WriteSourceLines Analysis.WS sProgram asNew to bOk
+        If (bOk = False) Begin
+            Move (sProgram + " could not be written, so the database login was not added.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Move ("  " + Pad(TestProgramBase(Self, sProgram) + ".src", 40) + "logs in with the connections file chosen under 'Connections file'") to asLog[SizeOfArray(asLog)]
+        Function_Return True
+    End_Function
+
+    // The servers and databases the connections of a connections file point at, from each "connection=" line: its
+    // SERVER= (or DSN=) and DATABASE= values as "server|database", lowercase, each once. Pure.
+    Function ConnectionTargets String[] asLines Returns String[]
+        String[] asOut asParts
+        String sLine sServer sDatabase sKey sValue
+        Integer iItem iPart
+
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            If (Lowercase(Left(sLine, 11)) = "connection=") Begin
+                Move "" to sServer
+                Move "" to sDatabase
+                Move (StrSplitToArray(Mid(sLine, Length(sLine), 12), ";")) to asParts
+                For iPart from 0 to (SizeOfArray(asParts) - 1)
+                    If (Pos("=", asParts[iPart]) > 0) Begin
+                        Move (Lowercase(Trim(Left(asParts[iPart], (Pos("=", asParts[iPart]) - 1))))) to sKey
+                        Move (Lowercase(Trim(Mid(asParts[iPart], Length(asParts[iPart]), (Pos("=", asParts[iPart]) + 1))))) to sValue
+                        If (sKey = "server" or sKey = "dsn" or sKey = "data source") Begin
+                            Move sValue to sServer
+                        End
+                        Else If (sKey = "database" or sKey = "initial catalog") Begin
+                            Move sValue to sDatabase
+                        End
+                    End
+                Loop
+                If (sServer <> "" and SearchArray((sServer + "|" + sDatabase), asOut) = -1) Begin
+                    Move (sServer + "|" + sDatabase) to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // A warning when the connections file sFile points at one of SQL Server's own databases (master, model, msdb,
+    // tempdb), is the application's own, or points at a database the application's own connections file points at
+    // (ConnectionTargets): the tests would change data that is not theirs. "" when not.
+    Function SameDatabaseWarning tBuilderWorkspace WS String sFile Returns String
+        String[] asApp asTests
+        String sApp sDatabase
+        Integer iItem
+
+        Get AppConnectionsFile WS to sApp
+        If (sFile = "") Begin
+            Function_Return ""
+        End
+        // SQL Server's own databases are never a test database (2026-12-27: DUF's tests, logged in to master, made 64
+        // tables there)
+        If (vFilePathExists(sFile)) Begin
+            Get ConnectionTargets (rfReadEncodedFileAsStringArray(sFile)) to asTests
+            For iItem from 0 to (SizeOfArray(asTests) - 1)
+                Move (Mid(asTests[iItem], Length(asTests[iItem]), (Pos("|", asTests[iItem]) + 1))) to sDatabase
+                If (sDatabase = "master" or sDatabase = "model" or sDatabase = "msdb" or sDatabase = "tempdb") Begin
+                    Function_Return ("The connections file " + sFile + " points at " + sDatabase + ", one of SQL Server's own databases: the tests would make and change tables in it. Change the database name in the file to a test database of its own.")
+                End
+            Loop
+        End
+        If (sApp = "") Begin
+            Function_Return ""
+        End
+        If (Lowercase(sFile) = Lowercase(sApp)) Begin
+            Function_Return ("This is the application's own connections file, " + sApp + ": the tests would save, change and delete records in the application's database. Make a copy of it for the tests ('Copy DFConnId.ini...') and change the database name in the copy to a test database.")
+        End
+        If (vFilePathExists(sApp) = 0 or vFilePathExists(sFile) = 0) Begin
+            Function_Return ""
+        End
+        Get ConnectionTargets (rfReadEncodedFileAsStringArray(sApp)) to asApp
+        Get ConnectionTargets (rfReadEncodedFileAsStringArray(sFile)) to asTests
+        For iItem from 0 to (SizeOfArray(asTests) - 1)
+            If (SearchArray(asTests[iItem], asApp) >= 0) Begin
+                Function_Return ("The connections file " + sFile + " points at the same server and database as the application's own, " + sApp + ": the tests would save, change and delete records in the application's database. Change the database name in " + sFile + " to a test database.")
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // True when the connections file sFile keeps a password: a PWD= or DFPWD= line with a value. Such a file must
+    // not be committed. Pure, but for reading the file.
+    Function ConnectionsFileHasPassword String sFile Returns Boolean
+        String[] asLines
+        String sLow
+        Integer iItem
+        If (sFile = "" or vFilePathExists(sFile) = 0) Begin
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Lowercase(Trim(asLines[iItem]))) to sLow
+            If ((Left(sLow, 4) = "pwd=" and Length(sLow) > 4) or (Left(sLow, 6) = "dfpwd=" and Length(sLow) > 6)) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // Test connection: the test program sProgram, compiled, run with dfunit-login-check and the connections file
+    // sConnections - it logs in, writes what happened, and ends without running a test (DFUnitTestDatabase.inc). The
+    // lines it wrote: "OK" or "FAILED" first. Empty when it could not run, with why into asLog.
+    Function CheckDatabaseLogin tBuilderResult Analysis String sProgram String sConnections String[] ByRef asLog Returns String[]
+        String[] asLines asNone
+        String sExe sResult
+        Integer iExitCode
+        Boolean bVoid
+
+        Move (Analysis.WS.sPrograms + TestProgramExe(Self, sProgram)) to sExe
+        If (vFilePathExists(sExe) = 0) Begin
+            Move (sExe + " is not there: the test program has not been compiled.") to asLog[SizeOfArray(asLog)]
+            Function_Return asNone
+        End
+        Move (Left(RunProgressFile(Self), RightPos("\", RunProgressFile(Self))) + "login-check.txt") to sResult
+        Move (rfDeleteFile(sResult)) to bVoid
+        Move (RunShown(Self, sExe, ('"dfunit-login-check=' + sResult + '" "dfconnid=' + sConnections + '"'), Analysis.WS.sPrograms, CI_BuilderLoginSeconds, 0)) to iExitCode
+        If (iExitCode = CI_BuilderRunHiddenBox) Begin
+            Move (HiddenBoxText(Self, "")) to asLog[SizeOfArray(asLog)]
+            Move ("    " + psRunHiddenBox(Self)) to asLog[SizeOfArray(asLog)]
+            Function_Return asNone
+        End
+        If (vFilePathExists(sResult) = 0) Begin
+            Move (TestProgramExe(Self, sProgram) + " wrote no answer: it may have no database login yet, or it ended with an error before the login (exit code " + String(iExitCode) + ").") to asLog[SizeOfArray(asLog)]
+            Function_Return asNone
+        End
+        Move (rfReadEncodedFileAsStringArray(sResult)) to asLines
+        Move (rfDeleteFile(sResult)) to bVoid
+        Function_Return asLines
+    End_Function
+
+End_Class

@@ -1,0 +1,672 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderDFUnit.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Where DFUnit is in a workspace, which one it is and what it can do; named in the .sws and installed
+//               by df-cli (InstallPackages), or as a library in a workspace of an earlier release. Finds df-cli and
+//               the Studio of each release.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderWorkspace.pkg       // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists, vFolderFormat
+Use RefactorFileIO.pkg          // rfDeleteFile, rfFileSearch, tRFSearchResult - DFSourceReader
+Use SwsFileReader.pkg           // rfCanonicalPath, rfReadSwsJsonFile - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray, rfReadToolOutputLines, rfStringToUtf8Bytes, ... - DFSourceReader
+Use cRegistry.pkg               // cRegistry
+Use cRDCAsyncProcess.pkg        // RDCRunProgramBounded - RDCToolsLib
+
+Class cBuilderDFUnit is a cBuilderWorkspace
+
+    // Where DFUnit is in the workspace: CI_DFUnitThere - DFUnit.pkg in one of its source folders, a library named
+    // by its path among the .sws's dependencies, or a package named there AND installed (its folder in DfPkg);
+    // CI_DFUnitNotInstalled - a package named, but not installed (the Studio, or df-cli config, has not run since);
+    // CI_DFUnitNone - not named at all.
+    Function DFUnitState tBuilderResult Analysis Returns Integer
+        tSwsFile Sws
+        tRFSearchResult[] aFolders
+        String sNamed
+        Integer iItem
+        Boolean bNamed
+
+        For iItem from 0 to (SizeOfArray(Analysis.WS.asSourceFolders) - 1)
+            If (vFilePathExists(Analysis.WS.asSourceFolders[iItem] + "DFUnit.pkg")) Begin
+                Function_Return CI_DFUnitThere
+            End
+        Loop
+        Move False to bNamed
+        // an INI workspace: a library its .sws names under [Libraries] - there when that library's file is
+        If (Analysis.WS.bIni) Begin
+            Get DFUnitIniNamed Analysis.WS to sNamed
+            If (sNamed = "") Begin
+                Function_Return CI_DFUnitNone
+            End
+            If (vFilePathExists(sNamed)) Begin
+                Function_Return CI_DFUnitThere
+            End
+            Function_Return CI_DFUnitNotInstalled
+        End
+        // no workspace file (a bare analysis): reading "" shows a "Filename missing" box
+        If (Analysis.WS.sSwsFile <> "") Begin
+            Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
+        End
+        For iItem from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            Move (Lowercase(Sws.aDependencies[iItem].sSource + " " + Sws.aDependencies[iItem].sSws + " " + Sws.aDependencies[iItem].sPath)) to sNamed
+            If (sNamed contains "dfunit") Begin
+                Move True to bNamed
+                // a library: a path to its .sws, not a package name (Owner/Name#version) nor a repository
+                If (Sws.aDependencies[iItem].bIsObject = False and (Pos("#", Sws.aDependencies[iItem].sPath) = 0) and Lowercase(Right(Trim(Sws.aDependencies[iItem].sPath), 4)) = ".sws") Begin
+                    Function_Return CI_DFUnitThere
+                End
+            End
+        Loop
+        If (bNamed = False) Begin
+            Function_Return CI_DFUnitNone
+        End
+        Move (rfFileSearch((vFolderFormat(Analysis.WS.sHome) + "DfPkg\*"), DIRMODE_DIRECTORIES_ONLY, False)) to aFolders
+        For iItem from 0 to (SizeOfArray(aFolders) - 1)
+            If (Lowercase(aFolders[iItem].sFilename) contains "dfunit") Begin
+                Function_Return CI_DFUnitThere
+            End
+        Loop
+        Function_Return CI_DFUnitNotInstalled
+    End_Function
+
+    // The kind of DFUnit, from its folder's files: bCoverage - its DFUnit\Coverage.pkg is there, as in RDC DFUnit
+    // 0.1.3 and later - and asApplication, the lines of its DFUnit\Application.pkg (none when it is not there).
+    // CI_DFUnitKindRDC, CI_DFUnitKindNoCoverage when it declares the class cDFUnitTestApplication, else
+    // CI_DFUnitKindOriginal. Pure.
+    Function DFUnitKindOf Boolean bCoverage String[] asApplication Returns Integer
+        String sLine
+        Integer iItem
+        If (bCoverage) Begin
+            Function_Return CI_DFUnitKindRDC
+        End
+        For iItem from 0 to (SizeOfArray(asApplication) - 1)
+            Move (Lowercase(Trim(Replaces(Character(9), asApplication[iItem], " ")))) to sLine
+            While (sLine contains "  ")
+                Move (Replaces("  ", sLine, " ")) to sLine
+            Loop
+            If (Left(sLine, 28) = "class cdfunittestapplication") Begin
+                Function_Return CI_DFUnitKindNoCoverage
+            End
+        Loop
+        Function_Return CI_DFUnitKindOriginal
+    End_Function
+
+    // The folder of the workspace's DFUnit - the one DFUnit.pkg is in - ending in "\": a source folder; the folder
+    // of a library the .sws names by its path, or its AppSrc; or a package folder in DfPkg with "DFUnit" in its
+    // name, of the version the .sws names when it names one, or its AppSrc. "" when none is there.
+    Function DFUnitFolder tBuilderResult Analysis Returns String
+        tSwsFile Sws
+        tRFSearchResult[] aFolders
+        String[] asTry
+        String sPath sVersion sFolder
+        Integer iItem iFolder
+
+        For iItem from 0 to (SizeOfArray(Analysis.WS.asSourceFolders) - 1)
+            If (vFilePathExists(Analysis.WS.asSourceFolders[iItem] + "DFUnit.pkg")) Begin
+                Function_Return Analysis.WS.asSourceFolders[iItem]
+            End
+        Loop
+        // no workspace file (a bare analysis): nothing more to look in - reading "" shows a "Filename missing" box
+        If (Analysis.WS.sSwsFile = "") Begin
+            Function_Return ""
+        End
+        // an INI workspace: the folder of the DFUnit library its .sws names, or its AppSrc
+        If (Analysis.WS.bIni) Begin
+            Get DFUnitIniNamed Analysis.WS to sPath
+            If (sPath <> "") Begin
+                Move (Left(sPath, RightPos("\", sPath))) to sFolder
+                If (vFilePathExists(sFolder + "DFUnit.pkg")) Begin
+                    Function_Return sFolder
+                End
+                If (vFilePathExists(sFolder + "AppSrc\DFUnit.pkg")) Begin
+                    Function_Return (sFolder + "AppSrc\")
+                End
+            End
+            Function_Return ""
+        End
+        Move (rfReadSwsJsonFile(Analysis.WS.sSwsFile)) to Sws
+        Move (rfFileSearch((vFolderFormat(Analysis.WS.sHome) + "DfPkg\*"), DIRMODE_DIRECTORIES_ONLY, False)) to aFolders
+        For iItem from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            If (Lowercase(Sws.aDependencies[iItem].sSource + " " + Sws.aDependencies[iItem].sSws + " " + Sws.aDependencies[iItem].sPath) contains "dfunit") Begin
+                Move (Trim(Replaces("/", Sws.aDependencies[iItem].sPath, "\"))) to sPath
+                If (Sws.aDependencies[iItem].bIsObject = False and Pos("#", sPath) = 0 and Lowercase(Right(sPath, 4)) = ".sws") Begin
+                    // a library, by the path of its .sws
+                    Move (Left(sPath, RightPos("\", sPath))) to sPath
+                    If (sPath = "") Begin
+                        Move (vFolderFormat(Analysis.WS.sHome)) to sFolder
+                    End
+                    Else Begin
+                        Get FullFolder sPath Analysis.WS.sHome to sFolder
+                    End
+                    Move sFolder to asTry[SizeOfArray(asTry)]
+                    Move (sFolder + "AppSrc\") to asTry[SizeOfArray(asTry)]
+                End
+                Else Begin
+                    // a package: its folder in DfPkg, of the version named
+                    Move "" to sVersion
+                    If (Sws.aDependencies[iItem].bIsObject) Begin
+                        Move (Trim(Sws.aDependencies[iItem].sVersion)) to sVersion
+                    End
+                    Else If (Pos("#", sPath) > 0) Begin
+                        Move (Trim(Mid(sPath, Length(sPath), (Pos("#", sPath) + 1)))) to sVersion
+                    End
+                    For iFolder from 0 to (SizeOfArray(aFolders) - 1)
+                        If (Lowercase(aFolders[iFolder].sFilename) contains "dfunit" and (sVersion = "" or Lowercase(Right(aFolders[iFolder].sFilename, (Length(sVersion) + 1))) = Lowercase("-" + sVersion))) Begin
+                            Move (vFolderFormat(Analysis.WS.sHome) + "DfPkg\" + aFolders[iFolder].sFilename + "\") to sFolder
+                            Move sFolder to asTry[SizeOfArray(asTry)]
+                            Move (sFolder + "AppSrc\") to asTry[SizeOfArray(asTry)]
+                        End
+                    Loop
+                End
+            End
+        Loop
+        For iItem from 0 to (SizeOfArray(asTry) - 1)
+            If (vFilePathExists(asTry[iItem] + "DFUnit.pkg")) Begin
+                Function_Return asTry[iItem]
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // Which DFUnit the workspace has (DFUnitFolder, DFUnitKindOf): CI_DFUnitKindRDC, -NoCoverage, -Original, or
+    // CI_DFUnitKindUnknown when none is found.
+    Function DFUnitKind tBuilderResult Analysis Returns Integer
+        String[] asApplication
+        String sFolder
+        Get DFUnitFolder Analysis to sFolder
+        If (sFolder = "") Begin
+            Function_Return CI_DFUnitKindUnknown
+        End
+        If (vFilePathExists(sFolder + "DFUnit\Application.pkg")) Begin
+            Move (rfReadEncodedFileAsStringArray(sFolder + "DFUnit\Application.pkg")) to asApplication
+        End
+        Function_Return (DFUnitKindOf(Self, (vFilePathExists(sFolder + "DFUnit\Coverage.pkg") <> 0), asApplication))
+    End_Function
+
+    // True when the workspace's DFUnit (DFUnitFolder) has Skip - RDC DFUnit 0.1.4 and later: a stub not filled in
+    // yet is then skipped rather than failing.
+    Function DFUnitHasSkip tBuilderResult Analysis Returns Boolean
+        String[] asAssert
+        String sFolder
+        Integer iItem
+        Get DFUnitFolder Analysis to sFolder
+        If (sFolder = "" or vFilePathExists(sFolder + "DFUnit\Testing\Assert.pkg") = False) Begin
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sFolder + "DFUnit\Testing\Assert.pkg")) to asAssert
+        For iItem from 0 to (SizeOfArray(asAssert) - 1)
+            If (Lowercase(Trim(asAssert[iItem])) = "procedure skip string sreason") Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // True when the workspace's DFUnit (DFUnitFolder) has test groups - RDC DFUnit 0.1.5 and later: psTestGroup,
+    // pbTestGroupOnRequest, and --group / --include-group / --exclude-group on the command line.
+    Function DFUnitHasGroups tBuilderResult Analysis Returns Boolean
+        String[] asRunner
+        String sFolder
+        Integer iItem
+        Get DFUnitFolder Analysis to sFolder
+        If (sFolder = "" or vFilePathExists(sFolder + "DFUnit\Fixturing\FixtureRunner.pkg") = False) Begin
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sFolder + "DFUnit\Fixturing\FixtureRunner.pkg")) to asRunner
+        For iItem from 0 to (SizeOfArray(asRunner) - 1)
+            If (Lowercase(asRunner[iItem]) contains "pasincludegroups") Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // What a DFUnit of the kind iKind cannot do that this program uses, in plain words; "" when it can do it all
+    // (or is not known). Pure.
+    Function DFUnitKindNote Integer iKind Returns String
+        If (iKind = CI_DFUnitKindNoCoverage) Begin
+            Function_Return ("The workspace's DFUnit does not record which methods the tests call, so the tests run without coverage: a method the tests reach only through other methods still looks untested. RDC DFUnit 0.1.3 or later records it - " + CS_BuilderDFUnitPage + ".")
+        End
+        If (iKind = CI_DFUnitKindOriginal) Begin
+            Function_Return ("The workspace's DFUnit is an early one: its tests run from a view of the program, and there is no test program (cDFUnitTestApplication) to compile and run. This program needs a later DFUnit - RDC DFUnit 0.1.3 or later also records which methods the tests call: " + CS_BuilderDFUnitPage + ".")
+        End
+        Function_Return ""
+    End_Function
+
+    // The install folder of the DataFlex this program runs on, from the registry, ending in "\"; "" when it is not
+    // there - a computer without DataFlex 26.
+    Function DataFlexRoot Returns String
+        String sRoot
+        // the Get form: DataFlexRootOf is defined just below
+        Get DataFlexRootOf C_DFVersion to sRoot
+        Function_Return sRoot
+    End_Function
+
+    // The install folder of DataFlex sVersion ("25.0"), from the registry, ending in "\"; "" when this computer does
+    // not have it.
+    Function DataFlexRootOf String sVersion Returns String
+        Handle hoRegistry
+        String sRoot
+        Boolean bOpen
+
+        Move "" to sRoot
+        If (Trim(sVersion) = "") Begin
+            Function_Return ""
+        End
+        Get Create (RefClass(cRegistry)) to hoRegistry
+        Set phRootKey      of hoRegistry to HKEY_LOCAL_MACHINE
+        Set pfAccessRights of hoRegistry to KEY_READ
+        Get OpenKey of hoRegistry (C_DFRegistryRoot + "\" + Trim(sVersion) + "\Defaults") to bOpen
+        If (bOpen) Begin
+            If (ValueExists(hoRegistry, "VDFRootDir")) Begin
+                Get ReadString of hoRegistry "VDFRootDir" to sRoot
+            End
+            Send CloseKey of hoRegistry
+        End
+        Send Destroy of hoRegistry
+        If (Trim(sRoot) = "") Begin
+            Function_Return ""
+        End
+        Function_Return (vFolderFormat(Trim(sRoot)))
+    End_Function
+
+    // df-cli.exe of the DataFlex this program runs on (DataFlexRoot); "" when it is not there.
+    Function DfCliFile Returns String
+        String sRoot
+        Get DataFlexRoot to sRoot
+        If (sRoot = "") Begin
+            Function_Return ""
+        End
+        If (vFilePathExists(sRoot + "Bin64\df-cli.exe")) Begin
+            Function_Return (sRoot + "Bin64\df-cli.exe")
+        End
+        If (vFilePathExists(sRoot + "Bin\df-cli.exe")) Begin
+            Function_Return (sRoot + "Bin\df-cli.exe")
+        End
+        Function_Return ""
+    End_Function
+
+    // The libraries a workspace file names by path that are not there: each path as written in it - a DataFlex 26
+    // one (JSON) among its dependencies, an INI one under [Libraries]. The Studio cannot load a workspace without them
+    // ("Failed to load workspace") - a copy of a workspace made without the libraries beside it, say. A library from
+    // git (an object) is the Studio's to fetch.
+    Function MissingLibraries String sSwsFile Returns String[]
+        tSwsFile Sws
+        String[] asMissing asLines asValues
+        String sPath sFull
+        Integer iItem
+
+        If (vFilePathExists(sSwsFile) = 0) Begin
+            Function_Return asMissing
+        End
+        Move (rfReadEncodedFileAsStringArray(sSwsFile)) to asLines
+        Get IniSectionValues asLines "Libraries" to asValues
+        If (SizeOfArray(asValues) > 0) Begin
+            For iItem from 0 to (SizeOfArray(asValues) - 1)
+                Move (Replaces("/", asValues[iItem], "\")) to sFull
+                If (Mid(sFull, 1, 2) <> ":" and Left(sFull, 2) <> "\\") Begin
+                    Move (rfCanonicalPath(Left(sSwsFile, RightPos("\", sSwsFile)) + sFull)) to sFull
+                End
+                If (vFilePathExists(sFull) = 0) Begin
+                    Move asValues[iItem] to asMissing[SizeOfArray(asMissing)]
+                End
+            Loop
+            Function_Return asMissing
+        End
+        Move (rfReadSwsJsonFile(sSwsFile)) to Sws
+        For iItem from 0 to (SizeOfArray(Sws.aDependencies) - 1)
+            Move (Trim(Sws.aDependencies[iItem].sPath)) to sPath
+            If (Sws.aDependencies[iItem].bIsObject = False and Pos("#", sPath) = 0 and Lowercase(Right(sPath, 4)) = ".sws") Begin
+                Move (Replaces("/", sPath, "\")) to sFull
+                If (Mid(sFull, 1, 2) <> ":" and Left(sFull, 2) <> "\\") Begin
+                    Move (rfCanonicalPath(Left(sSwsFile, RightPos("\", sSwsFile)) + sFull)) to sFull
+                End
+                If (vFilePathExists(sFull) = 0) Begin
+                    Move sPath to asMissing[SizeOfArray(asMissing)]
+                End
+            End
+        Loop
+        Function_Return asMissing
+    End_Function
+
+    // The DataFlex Studio of the DataFlex this program runs on (DataFlexRoot); "" when it is not there. Started
+    // by its own file, not by opening the .sws: that opens whichever Studio the .sws file type is set to, which
+    // can be an older DataFlex's.
+    Function StudioFile Returns String
+        String sRoot
+        Get DataFlexRoot to sRoot
+        // the Get form: StudioFileIn is defined further down
+        Get StudioFileIn sRoot to sRoot
+        Function_Return sRoot
+    End_Function
+
+    // The Studio a workspace is opened in: its own release's for an INI workspace (WS.bIni) - the DataFlex 26 Studio
+    // would rewrite its .sws as JSON - else this program's (StudioFile). "" when that DataFlex is not on this computer.
+    Function StudioFileFor tBuilderWorkspace WS Returns String
+        String sStudio
+        If (WS.bIni) Begin
+            Get StudioFileIn (DataFlexRootOf(Self, WS.sDfVersion)) to sStudio
+            Function_Return sStudio
+        End
+        Function_Return (StudioFile(Self))
+    End_Function
+
+    // Studio.exe in the DataFlex install folder sRoot; "" when it is not there.
+    { Visibility=Private }
+    Function StudioFileIn String sRoot Returns String
+        If (sRoot = "") Begin
+            Function_Return ""
+        End
+        If (vFilePathExists(sRoot + "Bin64\Studio.exe")) Begin
+            Function_Return (sRoot + "Bin64\Studio.exe")
+        End
+        If (vFilePathExists(sRoot + "Bin\Studio.exe")) Begin
+            Function_Return (sRoot + "Bin\Studio.exe")
+        End
+        Function_Return ""
+    End_Function
+
+    // The workspace's packages installed - DFUnit among them - by DataFlex's own tool, df-cli config, run on the
+    // .sws as the Studio does when it opens a workspace; it also writes the workspace's Config.ws. The tool's
+    // output goes to a file in the temp folder, so a question it might ask ends it instead of waiting for an answer,
+    // and a run that hangs is ended after CI_BuilderInstallSeconds. False when it did not finish: asLog then has
+    // the tool's last lines.
+    Function InstallPackages tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
+        String[] asOutput asShown
+        String sDfCli sTemp sComSpec sOutput sParams
+        Integer iToolExit iItem
+        Boolean bVoid
+
+        Get DfCliFile to sDfCli
+        If (sDfCli = "") Begin
+            Move "DataFlex's df-cli.exe was not found on this computer, so DFUnit was not installed: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-dfcli.txt") to sOutput
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c ""' + sDfCli + '" config "' + WS.sSwsFile + '" > "' + sOutput + '" 2>&1"') to sParams
+        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, WS.sHome, CI_BuilderInstallSeconds)) to iToolExit
+        If (iToolExit = 0) Begin
+            Move "DFUnit installed (df-cli config), and the workspace's Config.ws written." to asLog[SizeOfArray(asLog)]
+            Function_Return True
+        End
+
+        If (iToolExit = CI_RDCRunToolTimedOut) Begin
+            Move ("DFUnit could not be installed: df-cli config was still running after " + String(CI_BuilderInstallSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+        End
+        Else If (iToolExit = CI_RDCRunToolFailedToStart) Begin
+            Move ("DFUnit could not be installed: " + sDfCli + " did not start.") to asLog[SizeOfArray(asLog)]
+        End
+        Else Begin
+            Move ("DFUnit could not be installed: df-cli config ended with exit code " + String(iToolExit) + ". Its last lines:") to asLog[SizeOfArray(asLog)]
+            Move (rfReadToolOutputLines(sOutput)) to asOutput
+            For iItem from 0 to (SizeOfArray(asOutput) - 1)
+                If (Trim(asOutput[iItem]) <> "") Begin
+                    Move ("    " + Trim(asOutput[iItem])) to asShown[SizeOfArray(asShown)]
+                End
+            Loop
+            For iItem from (If((SizeOfArray(asShown) > 8), (SizeOfArray(asShown) - 8), 0)) to (SizeOfArray(asShown) - 1)
+                Move asShown[iItem] to asLog[SizeOfArray(asLog)]
+            Loop
+        End
+        Move "The workspace file names DFUnit: the Studio installs it when it opens the workspace." to asLog[SizeOfArray(asLog)]
+        Function_Return False
+    End_Function
+
+    // The workspace file changed (SwsChanged): the old one kept first (BackupName), then the new one written as
+    // UTF-8. sBackup gets the backup's name. False - and asLog says why - when it could not be changed; the old file
+    // is then as it was.
+    Function ChangeSws tBuilderWorkspace WS Boolean bTestProgram Boolean bAddDFUnit String ByRef sBackup String[] ByRef asLog Returns Boolean
+        UChar[] ucOld
+        String sJson sNew sError
+        Boolean bOk
+
+        Move "" to sBackup
+        Get ReadBytes WS.sSwsFile to ucOld
+        Move (rfUtf8BytesToString(rfStripUtf8Bom(ucOld))) to sJson
+        Get SwsChanged sJson (DefaultSourceFolder(Self, WS.sHome)) bTestProgram bAddDFUnit (&sError) to sNew
+        If (sError <> "") Begin
+            Move sError to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get WriteSwsWithBackup WS ucOld sNew (&sBackup) (&asLog) to bOk
+        Function_Return bOk
+    End_Function
+
+    // The workspace file WS.sSwsFile written as sNew, its old bytes ucOld kept as a backup first (BackupName). False -
+    // and asLog says why - when either could not be written.
+    { Visibility=Private }
+    Function WriteSwsWithBackup tBuilderWorkspace WS UChar[] ucOld String sNew String ByRef sBackup String[] ByRef asLog Returns Boolean
+        Boolean bOk
+
+        Get BackupName WS.sSwsFile to sBackup
+        Get WriteBytes sBackup ucOld to bOk
+        If (bOk = False) Begin
+            Move ("The backup " + sBackup + " could not be written, so the workspace file was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get WriteBytes WS.sSwsFile (rfStringToUtf8Bytes(sNew)) to bOk
+        If (bOk = False) Begin
+            Move ("The workspace file " + WS.sSwsFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Function_Return True
+    End_Function
+
+    // DFUnit in the workspace, installed: named in the .sws when it is not (ChangeSws, with a backup), then
+    // installed (InstallPackages). Nothing to do when it is there already (DFUnitState). False - and asLog says
+    // why - when it could not be.
+    Function EnsureDFUnit tBuilderResult Analysis String[] ByRef asLog Returns Boolean
+        String[] asNone
+        String sBackup
+        Integer iState
+        Boolean bOk bInstalled
+
+        Get DFUnitState Analysis to iState
+        If (iState = CI_DFUnitThere) Begin
+            Move "DFUnit is in the workspace already." to asLog[SizeOfArray(asLog)]
+            Function_Return True
+        End
+        // an INI workspace: fetched first - the .sws names it only once it is there to load
+        If (Analysis.WS.bIni) Begin
+            Get InstallDFUnitIni Analysis.WS (&asLog) to bInstalled
+            Move True to bOk
+            If (iState = CI_DFUnitNone) Begin
+                Get ChangeIniWorkspace Analysis.WS False True asNone (&asLog) to bOk
+            End
+            Function_Return (bOk and bInstalled)
+        End
+        If (iState = CI_DFUnitNone) Begin
+            Get ChangeSws Analysis.WS False True (&sBackup) (&asLog) to bOk
+            If (bOk = False) Begin
+                Function_Return False
+            End
+            Move ("The workspace file now names the DFUnit library: RDC DFUnit " + CS_BuilderDFUnitVersion + ", " + CS_BuilderDFUnitPage + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+        End
+        Get InstallPackages Analysis.WS (&asLog) to bOk
+        Function_Return bOk
+    End_Function
+
+    // The full path of the DFUnit library file an INI workspace's .sws names under [Libraries] (the first one with
+    // "DFUnit" in it), from the .sws's folder; "" when it names none.
+    Function DFUnitIniNamed tBuilderWorkspace WS Returns String
+        String[] asSws asValues
+        String sPath
+        Integer iItem
+
+        If (WS.bIni = False or vFilePathExists(WS.sSwsFile) = False) Begin
+            Function_Return ""
+        End
+        Move (rfReadEncodedFileAsStringArray(WS.sSwsFile)) to asSws
+        Get IniSectionValues asSws "Libraries" to asValues
+        For iItem from 0 to (SizeOfArray(asValues) - 1)
+            If (Lowercase(asValues[iItem]) contains "dfunit") Begin
+                Move (Trim(Replaces("/", asValues[iItem], "\"))) to sPath
+                If (Mid(sPath, 1, 2) = ":" or Left(sPath, 2) = "\\") Begin
+                    Function_Return sPath
+                End
+                Function_Return (rfCanonicalPath(Left(WS.sSwsFile, RightPos("\", WS.sSwsFile)) + sPath))
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The folder DFUnit goes into in an INI workspace, without "\" at the end: the folder of the DFUnit library its
+    // .sws names (DFUnitIniNamed), else CS_BuilderDFUnitIniFolder under its home.
+    Function DFUnitIniFolder tBuilderWorkspace WS Returns String
+        String sNamed
+        Get DFUnitIniNamed WS to sNamed
+        If (sNamed <> "") Begin
+            Function_Return (Left(sNamed, (RightPos("\", sNamed) - 1)))
+        End
+        Function_Return (vFolderFormat(WS.sHome) + CS_BuilderDFUnitIniFolder)
+    End_Function
+
+    // The INI file sFile changed to asNew, its old bytes kept first (BackupName), its form kept (TextLinesKeepingForm:
+    // the BOM, the line end). sBackup gets the backup's name. False - and asLog says why - when it could not be
+    // changed; the file is then as it was.
+    { Visibility=Private }
+    Function WriteIniWithBackup String sFile String[] asNew Boolean bBom String sBreak String ByRef sBackup String[] ByRef asLog Returns Boolean
+        UChar[] ucOld
+        Boolean bOk
+
+        Get ReadBytes sFile to ucOld
+        Get BackupName sFile to sBackup
+        Get WriteBytes sBackup ucOld to bOk
+        If (bOk = False) Begin
+            Move ("The backup " + sBackup + " could not be written, so " + sFile + " was not changed.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get WriteTextKeepingForm sFile asNew bBom sBreak to bOk
+        If (bOk = False) Begin
+            Move (sFile + " could not be written. Its backup is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Function_Return True
+    End_Function
+
+    // An INI workspace changed, each file only when something is added to it, its old one kept as a backup: its .sws
+    // gets the test program among its projects when bTestProgram, and the DFUnit library of its release
+    // (DFUnitIniLibrary) when bAddDFUnit; its .ws file (Config.ws) gets the folders of asFolders - from the home folder
+    // - among its source folders. asLog says what changed, in plain words. False when a file could not be changed.
+    Function ChangeIniWorkspace tBuilderWorkspace WS Boolean bTestProgram Boolean bAddDFUnit String[] asFolders String[] ByRef asLog Returns Boolean
+        String[] asOld asNew
+        String sBreak sBackup sLibrary
+        Boolean bBom bOk
+
+        If (bTestProgram or bAddDFUnit) Begin
+            Get TextLinesKeepingForm WS.sSwsFile (&bBom) (&sBreak) to asOld
+            If (sBreak = "") Begin
+                Move ("The workspace file " + WS.sSwsFile + " is not in UTF-8 or plain ASCII, so it was not changed.") to asLog[SizeOfArray(asLog)]
+                Function_Return False
+            End
+            Move (If(bAddDFUnit, DFUnitIniLibrary(Self, WS.sDfVersion), "")) to sLibrary
+            Get IniSwsWithTestProgram asOld bTestProgram sLibrary to asNew
+            If (StrJoinFromArray(asNew, sBreak) <> StrJoinFromArray(asOld, sBreak)) Begin
+                Get WriteIniWithBackup WS.sSwsFile asNew bBom sBreak (&sBackup) (&asLog) to bOk
+                If (bOk = False) Begin
+                    Function_Return False
+                End
+                Move ("The workspace file now names " + If(bTestProgram, CS_BuilderTestProgram, "") + If((bTestProgram and sLibrary <> ""), " and ", "") + If((sLibrary <> ""), ("the DFUnit library, " + sLibrary), "") + ". The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            End
+        End
+        If (SizeOfArray(asFolders) > 0) Begin
+            Get TextLinesKeepingForm WS.sWsFile (&bBom) (&sBreak) to asOld
+            If (sBreak = "") Begin
+                Move ("The workspace's " + WS.sWsFile + " is not in UTF-8 or plain ASCII, so it was not changed.") to asLog[SizeOfArray(asLog)]
+                Function_Return False
+            End
+            Get IniWsWithSourceFolders asOld asFolders to asNew
+            If (StrJoinFromArray(asNew, sBreak) <> StrJoinFromArray(asOld, sBreak)) Begin
+                Get WriteIniWithBackup WS.sWsFile asNew bBom sBreak (&sBackup) (&asLog) to bOk
+                If (bOk = False) Begin
+                    Function_Return False
+                End
+                Move ("The workspace's " + WS.sWsFile + " now has " + StrJoinFromArray(asFolders, " and ") + " among its source folders. The old one is " + sBackup + ".") to asLog[SizeOfArray(asLog)]
+            End
+        End
+        Function_Return True
+    End_Function
+
+    // DFUnit fetched into an INI workspace: git clones RDC DFUnit at its release tag CS_BuilderDFUnitVersion from
+    // GitHub into DFUnitIniFolder. Nothing to do when DFUnit.pkg is there already. The tool's output goes to a file in
+    // the temp folder, so a question it might ask ends it, and a run that hangs is ended after CI_BuilderInstallSeconds.
+    // False - and asLog says why, and how to get it by hand - when it could not be fetched.
+    Function InstallDFUnitIni tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
+        tRFSearchResult[] aInside
+        String[] asOutput asShown
+        String sFolder sGit sTemp sComSpec sOutput sParams sLibrary
+        Integer iToolExit iItem
+        Boolean bVoid bInGit
+
+        Get DFUnitIniFolder WS to sFolder
+        If (vFilePathExists(sFolder + "\DFUnit.pkg")) Begin
+            Move ("DFUnit is in " + sFolder + " already.") to asLog[SizeOfArray(asLog)]
+            Function_Return True
+        End
+        Move ("Get RDC DFUnit " + CS_BuilderDFUnitVersion + " from " + CS_BuilderDFUnitPage + " (its release " + CS_BuilderDFUnitVersion + ", Source code zip) and unpack it into " + sFolder + ", so that DFUnit.pkg is in that folder.") to sParams
+        Get AIToolFile "git" to sGit
+        If (sGit = "") Begin
+            Move ("git was not found on this computer, so DFUnit was not fetched. " + sParams) to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Move (rfFileSearch((sFolder + "\*"), DIRMODE_FILES_AND_DIRECTORIES, False)) to aInside
+        If (SizeOfArray(aInside) > 0) Begin
+            Move ("The folder " + sFolder + " is there already, but has no DFUnit.pkg, so DFUnit was not fetched into it. Rename or remove the folder first, or: " + sParams) to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-git.txt") to sOutput
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c ""' + sGit + '" -c advice.detachedHead=false clone --depth 1 --branch ' + CS_BuilderDFUnitVersion + " " + CS_BuilderDFUnitGitUrl + ' "' + sFolder + '" > "' + sOutput + '" 2>&1"') to sParams
+        Move (RDCRunProgramBounded(Trim(sComSpec), sParams, WS.sHome, CI_BuilderInstallSeconds)) to iToolExit
+        If (iToolExit = 0 and vFilePathExists(sFolder + "\DFUnit.pkg")) Begin
+            Move ("RDC DFUnit " + CS_BuilderDFUnitVersion + " fetched from GitHub into " + sFolder + " (git clone).") to asLog[SizeOfArray(asLog)]
+            Get DFUnitIniLibrary WS.sDfVersion to sLibrary
+            If (sLibrary <> "" and vFilePathExists(vFolderFormat(WS.sHome) + sLibrary) = False and DFUnitIniNamed(Self, WS) = "") Begin
+                Move ("  It has no " + sLibrary + " for this release: the workspace cannot load it as a library.") to asLog[SizeOfArray(asLog)]
+            End
+            Get InGitRepository WS.sHome to bInGit
+            If (bInGit) Begin
+                Move ("  It is a git clone of its own inside the workspace's repository: add it as a submodule, or to .gitignore.") to asLog[SizeOfArray(asLog)]
+            End
+            Function_Return True
+        End
+
+        If (iToolExit = CI_RDCRunToolTimedOut) Begin
+            Move ("DFUnit could not be fetched: git was still running after " + String(CI_BuilderInstallSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+        End
+        Else Begin
+            Move ("DFUnit could not be fetched: git clone ended with exit code " + String(iToolExit) + ". Its last lines:") to asLog[SizeOfArray(asLog)]
+            Move (rfReadToolOutputLines(sOutput)) to asOutput
+            For iItem from 0 to (SizeOfArray(asOutput) - 1)
+                If (Trim(asOutput[iItem]) <> "") Begin
+                    Move ("    " + Trim(asOutput[iItem])) to asShown[SizeOfArray(asShown)]
+                End
+            Loop
+            For iItem from (If((SizeOfArray(asShown) > 8), (SizeOfArray(asShown) - 8), 0)) to (SizeOfArray(asShown) - 1)
+                Move asShown[iItem] to asLog[SizeOfArray(asLog)]
+            Loop
+        End
+        Move ("Get RDC DFUnit " + CS_BuilderDFUnitVersion + " from " + CS_BuilderDFUnitPage + " and unpack it into " + sFolder + ", so that DFUnit.pkg is in that folder.") to asLog[SizeOfArray(asLog)]
+        Function_Return False
+    End_Function
+
+End_Class

@@ -30,6 +30,9 @@ Use DFUnit.pkg
 Use cTestCoverage.pkg
 Use cTestBuilder.pkg
 Use cBuilderSettings.pkg
+Use cBuilderSteps.pkg
+Use cBuilderAISession.pkg
+Use BuilderBatch.pkg
 
 Object oApplication is a cApplication
     Set psCompany to "RDC Tools International"

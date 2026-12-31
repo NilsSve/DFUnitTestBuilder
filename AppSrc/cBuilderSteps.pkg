@@ -1,0 +1,817 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderSteps.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : What the builder knows of the workspace shown, and what it says to do next: what the four steps have to do, their
+//               captions, the Instructions line, and what step 3 asks the AI tool. No window and no question here, so the unit tests
+//               can try every case (oBuilderSteps-Tests.pkg): the window's view (oTestBuilder.vw) sets what it learns - from an
+//               analysis, a write, a test run - and shows what this says.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use VDFBase.pkg
+Use cTestBuilder.pkg            // cTestBuilder - phoBuilder
+
+Class cBuilderSteps is a cObject
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // The engine it asks (cTestBuilder)
+        Property Handle phoBuilder 0
+        // The choice under button 2, as it reads - "20 new stubs", "All methods left" (TopChoice)
+        Property String psTopChoice ""
+        // The last analysis, and the .sws it was made of ("" = none yet)
+        Property tBuilderResult pResult
+        Property String psAnalyzed ""
+        // True when the workspace has a test program to compile - Run tests is enabled only then
+        Property Boolean pbHasTestProgram False
+        // True when step 2 can set up a test program in the workspace (CanSetUpTestProgram: a DataFlex 26 workspace).
+        // False for one of an earlier release: step 2 writes test stubs there, even without a test program (2026-12-18:
+        // a DataFlex 25 workspace was offered Set up test program, refused it, and was never offered anything else)
+        Property Boolean pbCanSetUp True
+        // The other workspace file in the folder that has the test program, when this one has none (OtherTestWorkspace), full
+        // path; "" when there is none. Step 2 then offers to open that one (Nils 2026-12-30)
+        Property String psTestWorkspace ""
+        // For the Next line: the stubs still with a TODO (-1 = not known: set up since the last analysis), the last
+        // Run tests' failed tests (-1 = none run yet, -2 = the tests did not run), and the folder Write test stubs wrote
+        // into since the last analysis ("" = none)
+        Property Integer piPendingStubs 0
+        // What the Next line says of the stubs with a TODO that piPendingStubs does not count: for methods the builder no
+        // longer lists (OffListStubsText); "" for none
+        Property String psOffListStubs ""
+        // For buttons 2 and 3 (Step2HasWork, Step3HasWork): how many stubs '2. Write test stubs' would write now for the
+        // choice under it (NewStubCount; -1 = not known: it asks first, or there is no analysis), how many it wrote by
+        // that choice since the last analysis into the folder it replaces at each run, and the stub files that wait there
+        // to be copied in (WaitingStubFiles)
+        Property Integer piNewStubs -1
+        // The methods Write test stubs gives no stub (NoStubNames), read once per analysis and write; known only when
+        // pbNoStubKnown (RefreshNoStubNames)
+        Property String[] pasNoStub
+        Property Boolean pbNoStubKnown False
+        Property Integer piWrittenTop 0
+        Property Integer piWaitingStubs 0
+        Property Integer piLastFailed -1
+        // The last Run tests' known bugs: failing tests marked // Shows a bug: - not counted in piLastFailed - and those
+        // tests, for 'Found bugs...' (FoundBugs)
+        Property Integer piKnownBugs 0
+        Property tBuilderTestFailure[] paFoundBugs
+        Property String psStubsWritten ""
+        // For the Next line: step 3 started an AI tool since the last analysis or Run tests - which, and for what ("" = not)
+        Property String psAIStarted ""
+        // ...and that it has said it is done (AIDone.txt, CheckAIDone), or that its window was closed ("" = neither)
+        Property String psAIFinished ""
+        // The stubs that AI tool was given and left, from the last analysis (LeftStubsOf): '3. Fill in stubs' does not
+        // count them - it would give it the same stubs again - and 'Stubs left...' shows them, for the user to decide.
+        // 2026-12-25: until then only when it had left every stub it was given, and the Instructions line only said so.
+        Property tBuilderLeftStub[] paLeftStubs
+        // True when no choice under button 2 writes a new stub, not even All (RefreshTopChoices): the box is greyed out
+        Property Boolean pbTopWritesNone False
+        // The analysed workspace's test groups that run only when asked for (OnRequestTestGroups), and True while
+        // RefreshAlsoRun fills the box under '4. Run tests' (its OnChange then saves nothing)
+        Property String[] pasOnRequestGroups
+        // The AI coding tool step 3 starts (one of AIToolNames), the command line typed for Other..., and True while
+        // the box under '3. Fill in stubs' is set from them (its OnChange then saves nothing). Saved for every workspace.
+        Property String psFillInTool CS_BuilderAIToolClaude
+        Property String psFillInCommand ""
+    End_Procedure
+
+    // The choice under button 2, as it reads. The window's object answers with what its box shows.
+    Function TopChoice Returns String
+        Function_Return (psTopChoice(Self))
+    End_Function
+
+    // Back to how the window starts, before any analysis (ResetForWorkspace in the view). The AI tool chosen stays: it is
+    // the user's, not the workspace's.
+    Procedure ResetSteps
+        tBuilderResult NoResult
+        tBuilderTestFailure[] aNoBugs
+        tBuilderLeftStub[] aNoLeft
+        String[] asNone
+        Set psAnalyzed to ""
+        Set pResult to NoResult
+        Set pbHasTestProgram to False
+        Set pbCanSetUp to True
+        Set psTestWorkspace to ""
+        Set piPendingStubs to 0
+        Set psOffListStubs to ""
+        Set piNewStubs to -1
+        Set pasNoStub to asNone
+        Set pbNoStubKnown to False
+        Set piWrittenTop to 0
+        Set piWaitingStubs to 0
+        Set piLastFailed to -1
+        Set piKnownBugs to 0
+        Set paFoundBugs to aNoBugs
+        Set psStubsWritten to ""
+        Set psAIStarted to ""
+        Set psAIFinished to ""
+        Set paLeftStubs to aNoLeft
+        Set pbTopWritesNone to False
+        Set pasOnRequestGroups to asNone
+    End_Procedure
+
+    // Another workspace is analyzed: what the last test run and compile said was about the one before.
+    Procedure ForgetLastRun
+        tBuilderTestFailure[] aNoBugs
+        String[] asNone
+        Set piLastFailed to -1
+        Set piKnownBugs to 0
+        Set paFoundBugs to aNoBugs
+        Set pasCompileErrors of (phoBuilder(Self)) to asNone
+        Set psCompileMoved of (phoBuilder(Self)) to ""
+        Set psCompileTried of (phoBuilder(Self)) to ""
+        Set pasUseTriedFailed of (phoBuilder(Self)) to asNone
+    End_Procedure
+
+    // The analysis Analysis of the workspace file sSws: what the steps have to do now is counted from it. Nothing is
+    // written since, and no AI tool started.
+    Procedure TakeAnalysis String sSws tBuilderResult Analysis
+        tBuilderLeftStub[] aStubs aAsked
+        Handle hoBuilder
+        Boolean bRead
+        Get phoBuilder to hoBuilder
+        Move (Analysis.WS.sError = "") to bRead
+        Set pResult to Analysis
+        Set psAnalyzed to sSws
+        // Run tests needs a test program to compile: Set up test program writes one
+        Set pbHasTestProgram to (bRead and ExistingTestProgram(hoBuilder, Analysis) <> "")
+        Set pbCanSetUp to (bRead and CanSetUpTestProgram(hoBuilder, Analysis.WS.sSwsFile))
+        Set psTestWorkspace to (OtherTestWorkspace(hoBuilder, Analysis))
+        // the stubs the builder still asks to fill in: not those for a method it no longer lists (StubsOnRiskList, 2026-12-27)
+        Get PendingStubs of hoBuilder Analysis.asFiles to aStubs
+        Get StubsOnRiskList of hoBuilder Analysis aStubs to aAsked
+        Set piPendingStubs to (SizeOfArray(aAsked))
+        Set psOffListStubs to (OffListStubsText(hoBuilder, aStubs, aAsked))
+        Set psStubsWritten to ""
+        Set psAIStarted to ""
+        Set psAIFinished to ""
+        Set piWrittenTop to 0
+        Set piWaitingStubs to 0
+        If (bRead) Begin
+            Set piWaitingStubs to (SizeOfArray(WaitingStubFiles(hoBuilder, Analysis.WS.sHome, Analysis.asFiles)))
+        End
+    End_Procedure
+
+    // Whether the last compile of the test program had errors (pasCompileErrors): '3. Fix compile errors' then.
+    Function HasCompileErrors Returns Boolean
+        Function_Return (SizeOfArray(pasCompileErrors(phoBuilder(Self))) > 0)
+    End_Function
+
+    // The AI tool chosen under the box under '3. Fill in stubs' as a sentence names it: "Claude Code" - "the AI tool" for Other...
+    Function AIToolShown Returns String
+        If (psFillInTool(Self) = CS_BuilderAIToolOther) Begin
+            Function_Return "the AI tool"
+        End
+        Function_Return (psFillInTool(Self))
+    End_Function
+
+    // ...and at the start of a sentence: "Claude Code", "The AI tool".
+    Function AIToolSubject Returns String
+        String sShown
+        Get AIToolShown to sShown
+        Function_Return (Uppercase(Left(sShown, 1)) + Right(sShown, (Length(sShown) - 1)))
+    End_Function
+
+    // ...and as step 3's button names it: "Claude Code", "AI tool".
+    Function AIToolLabel Returns String
+        If (psFillInTool(Self) = CS_BuilderAIToolOther) Begin
+            Function_Return "AI tool"
+        End
+        Function_Return (psFillInTool(Self))
+    End_Function
+
+    // sFile's name without its folder. Pure.
+    Function FileNameOf String sFile Returns String
+        Function_Return (Mid(sFile, Length(sFile), (RightPos("\", sFile) + 1)))
+    End_Function
+
+    // How far down the riskiest methods a choice of iWanted new stubs goes (TopForNewStubs): past the methods that
+    // have a test or a stub already, to iWanted that have neither. iWanted itself while those are not known
+    // (pbNoStubKnown).
+    Function TopForWanted Integer iWanted Returns Integer
+        tBuilderResult Analysis
+        If (pbNoStubKnown(Self) = False) Begin
+            Function_Return iWanted
+        End
+        Get pResult to Analysis
+        Function_Return (TopForNewStubs(phoBuilder(Self), Analysis, iWanted, pasNoStub(Self)))
+    End_Function
+
+    // How many of the riskiest methods the choice under button 2 covers: for a number N, as far down the list as it
+    // takes to reach N methods without a test or a stub (TopForWanted); for All, every method worth a test.
+    Function TopWanted Returns Integer
+        tBuilderResult Analysis
+        String sValue
+        Get TopChoice to sValue
+        If (Left(Trim(sValue), 3) = "All") Begin
+            Get pResult to Analysis
+            Function_Return (SizeOfArray(Analysis.aRisk))
+        End
+        Function_Return (TopForWanted(Self, Integer(Left(Trim(sValue), (Pos(" ", Trim(sValue) + " ") - 1)))))
+    End_Function
+
+    // The number a choice under button 2 starts with - "20 new stubs" is 20 - and 0 for All. Pure.
+    Function TopChoiceNumber String sChoice Returns Integer
+        Move (Trim(sChoice)) to sChoice
+        If (Left(sChoice, 3) = "All") Begin
+            Function_Return 0
+        End
+        Function_Return (Integer(Left(sChoice, (Pos(" ", sChoice + " ") - 1))))
+    End_Function
+
+    // How many of the riskiest methods a choice under button 2 covers, as TopWanted: for a number, as far down as
+    // that many new stubs take (TopForWanted); for All, every method worth a test.
+    Function TopWantedOf String sChoice Returns Integer
+        tBuilderResult Analysis
+        If (Left(Trim(sChoice), 3) = "All") Begin
+            Get pResult to Analysis
+            Function_Return (SizeOfArray(Analysis.aRisk))
+        End
+        Function_Return (TopForWanted(Self, TopChoiceNumber(Self, sChoice)))
+    End_Function
+
+    // The stubs with a TODO that '3. Fill in stubs' gives the AI tool: those it has not been given and left
+    // (piPendingStubs less paLeftStubs). -1 when not known: written or set up since the last analysis.
+    Function FreshPendingStubs Returns Integer
+        Integer iFresh
+        If (piPendingStubs(Self) = -1) Begin
+            Function_Return -1
+        End
+        Move (piPendingStubs(Self) - SizeOfArray(paLeftStubs(Self))) to iFresh
+        Function_Return (If((iFresh < 0), 0, iFresh))
+    End_Function
+
+    // Whether stubs wait to be filled in before Add more tests: some have a TODO that the AI tool has not been given
+    // and left (FreshPendingStubs). Stubs just written (-1, not counted yet) always wait: they are new, the AI tool has
+    // not seen them (2026-12-25: 3 stubs written, and button 3 said Add more tests). Fix found bugs does not wait for
+    // them (IsFixBugsStep).
+    Function StubsWait Returns Boolean
+        Function_Return (FreshPendingStubs(Self) <> 0)
+    End_Function
+
+    // True when step 3 is Add more tests: the last Run tests had no failure to check, no stub waits to be filled in
+    // (StubsWait), no stubs wait to be copied in, and some tested methods decide more than their tests try - by more than
+    // CI_BuilderMoreWorthPerTest decisions a test (aMoreRounds; aMore has the others too).
+    Function IsMoreTestsStep Returns Boolean
+        tBuilderResult Analysis
+        Get pResult to Analysis
+        Function_Return (pbHasTestProgram(Self) and piLastFailed(Self) = 0 and StubsWait(Self) = False and psStubsWritten(Self) = "" and SizeOfArray(Analysis.aMoreRounds) > 0)
+    End_Function
+
+    // Whether step 3 is Fix found bugs: every failing test of the last run is a known bug (// Shows a bug:), the test
+    // program compiles, and no stubs wait to be copied in. Before Fill in stubs and Add more tests: a bug found is
+    // fixed first. 2026-12-17: until then nothing helped with a found bug - the code had to be changed by hand.
+    // 2026-12-25: stubs with a TODO no longer hold it back - in RDCToolsLib 14 stubs that wait for a change in the
+    // code under test kept 6 found bugs from being offered.
+    Function IsFixBugsStep Returns Boolean
+        Boolean bCompileErrors
+        Get HasCompileErrors to bCompileErrors
+        Function_Return (pbHasTestProgram(Self) and piKnownBugs(Self) > 0 and bCompileErrors = False and piLastFailed(Self) = 0 and psStubsWritten(Self) = "")
+    End_Function
+
+    // The groups the box under '4. Run tests' choice sChoice stands for: none, one, or all of pasOnRequestGroups.
+    Function AlsoRunGroups String sChoice Returns String[]
+        String[] asGroups asChosen
+        Get pasOnRequestGroups to asGroups
+        If (sChoice = CS_BuilderAlsoRunAll) Begin
+            Function_Return asGroups
+        End
+        If (Left(sChoice, Length(CS_BuilderAlsoRunGroup)) = CS_BuilderAlsoRunGroup) Begin
+            Move (Mid(sChoice, (Length(sChoice) - Length(CS_BuilderAlsoRunGroup)), (Length(CS_BuilderAlsoRunGroup) + 1))) to asChosen[0]
+        End
+        Function_Return asChosen
+    End_Function
+
+    // How many stubs '2. Write test stubs' would write for the choice of the iTop riskiest methods; -1 when that is
+    // not known (pbNoStubKnown).
+    Function NewStubsFor Integer iTop Returns Integer
+        tBuilderResult Analysis
+        If (pbNoStubKnown(Self) = False) Begin
+            Function_Return -1
+        End
+        Get pResult to Analysis
+        Function_Return (NewStubCountIn(phoBuilder(Self), Analysis, iTop, pasNoStub(Self)))
+    End_Function
+
+    // True when '2. Write test stubs' has something new to write - never before an analysis: 1. Analyze comes first.
+    // After one: for a workspace without a test program (it sets one up), or when the choice under it has a method that gets a stub
+    // (piNewStubs) - and, when the stubs go to the folder replaced at each run, a larger choice than the one written
+    // since the last analysis: the same choice writes the same stubs again.
+    Function Step2HasWork Returns Boolean
+        tBuilderResult Analysis
+        Get pResult to Analysis
+        If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
+            Function_Return False
+        End
+        If (pbHasTestProgram(Self) = False) Begin
+            Function_Return True
+        End
+        // the tests have not run yet: the Next line says '4. Run tests' first, and stubs written now could be for
+        // methods the tests already call (2026-12-19: a workspace new to the builder had both 2 and 4 to click)
+        If (piLastFailed(Self) = -1 and piPendingStubs(Self) = 0 and HasCompileErrors(Self) = False and psAIStarted(Self) = "") Begin
+            Function_Return False
+        End
+        If (piNewStubs(Self) = 0) Begin
+            Function_Return False
+        End
+        If (psStubsWritten(Self) <> "" and TopCount(phoBuilder(Self), Analysis, TopWanted(Self)) <= piWrittenTop(Self)) Begin
+            Function_Return False
+        End
+        Function_Return True
+    End_Function
+
+    // True when '3. Fill in stubs' has work after an analysis: a test to check (piLastFailed), tests to add
+    // (IsMoreTestsStep), stubs with a TODO the AI tool has not left (FreshPendingStubs; -1 = just set up), or stubs
+    // written that wait to be copied in.
+    Function Step3HasWork Returns Boolean
+        tBuilderResult Analysis
+        Get pResult to Analysis
+        If (psAnalyzed(Self) = "" or Analysis.WS.sError <> "") Begin
+            Function_Return False
+        End
+        Function_Return (HasCompileErrors(Self) or piLastFailed(Self) > 0 or IsFixBugsStep(Self) or IsMoreTestsStep(Self) or FreshPendingStubs(Self) <> 0 or psStubsWritten(Self) <> "" or piWaitingStubs(Self) > 0)
+    End_Function
+
+    // Whether the choice under '2.' (oTop_cf) matters now: after an analysis that found methods worth a test, unless
+    // not even All writes a new stub (pbTopWritesNone) - then step 3 adds more tests instead. Not the same as step 2
+    // having work (Step2HasWork): when the choice made writes no new stub but a larger one would, step 2 is greyed
+    // out and the Next line says to choose more (Step2Advice), so the choice must stay open.
+    Function TopChoiceMatters Returns Boolean
+        tBuilderResult Analysis
+        If (psAnalyzed(Self) = "" or pbTopWritesNone(Self)) Begin
+            Function_Return False
+        End
+        Get pResult to Analysis
+        Function_Return (Analysis.WS.sError = "" and SizeOfArray(Analysis.aRisk) > 0)
+    End_Function
+
+    // Whether the choice under '4.' (oAlsoRun_cf) matters now: step 4 can run (a test program), and the test program
+    // has test groups that run only when asked for (pasOnRequestGroups, RefreshAlsoRun).
+    Function AlsoRunMatters Returns Boolean
+        Function_Return (pbHasTestProgram(Self) and SizeOfArray(pasOnRequestGroups(Self)) > 0)
+    End_Function
+
+    // What the Next line says of step 2 once the tests pass: click it, or - when it has nothing new to write for the
+    // choice under it, and a larger choice would - choose more; "" when every method worth a test has a test or a stub.
+    // The choice is a number of NEW stubs (TopForWanted) since 2026-12-25: until then it was the riskiest N, so once
+    // those all had a stub each round wrote only the one or two methods that had moved into them.
+    Function Step2Advice Returns String
+        tBuilderResult Analysis
+        Integer iTop iNew
+        Get pResult to Analysis
+        If (SizeOfArray(Analysis.aRisk) = 0) Begin
+            Function_Return ""
+        End
+        Get TopCount of (phoBuilder(Self)) Analysis (TopWanted(Self)) to iTop
+        If (Step2HasWork(Self)) Begin
+            Get piNewStubs to iNew
+            If (iNew > 0) Begin
+                Function_Return ("Click 2. Write " + String(iNew) + If((iNew = 1), " test stub - for the riskiest method that has", (" test stubs - for the " + String(iNew) + " riskiest methods that have")) + " neither a test nor a stub yet.")
+            End
+            Function_Return "Click 2. Write test stubs - for the riskiest methods that no test calls yet."
+        End
+        // ...but only when a larger choice writes one: when not even All does (pbTopWritesNone), the Next line says why
+        // instead (DeletedStubsText) - 2026-12-18 it said to choose more when every stub had been deleted
+        If (iTop < SizeOfArray(Analysis.aRisk) and pbTopWritesNone(Self) = False) Begin
+            Function_Return ("The stubs for this choice are written already. To write more, choose a larger number in the 'New test stubs each time' box.")
+        End
+        Function_Return ""
+    End_Function
+
+    // What to do now, for the Next line: from the last analysis, Set up, Write test stubs and Run tests.
+    Function NextStep Returns String
+        tBuilderResult Analysis
+        String sDone sMoreDone sMore sLeft
+        Integer iPending iFailed iLeft
+
+        Get pResult to Analysis
+        Get FreshPendingStubs to iPending
+        Move (SizeOfArray(paLeftStubs(Self))) to iLeft
+        Get piLastFailed to iFailed
+        If (psAnalyzed(Self) = "" and pbHasTestProgram(Self) = False) Begin
+            Function_Return "choose the workspace's .sws file, and click 1. Analyze."
+        End
+        If (psAnalyzed(Self) <> "" and Analysis.WS.sError <> "") Begin
+            Function_Return "choose a workspace that can be read - the report says what went wrong."
+        End
+        // Step 3's AI tool has said it is done, or its window was closed
+        If (psAIStarted(Self) <> "" and psAIFinished(Self) <> "") Begin
+            If (pbHasTestProgram(Self)) Begin
+                Function_Return (psAIFinished(Self) + " Click 4. Run tests: it compiles the test program, runs the tests and analyzes again - then this line says what is next.")
+            End
+            Function_Return (psAIFinished(Self) + " Click 1. Analyze - then this line says what is next.")
+        End
+        // Step 3 started an AI tool: what it changed shows only once the tests run again
+        If (psAIStarted(Self) <> "") Begin
+            If (pbHasTestProgram(Self)) Begin
+                Function_Return (psAIStarted(Self) + " When it has finished, click 4. Run tests: it compiles the test program, runs the tests and analyzes again - then this line says what is next.")
+            End
+            Function_Return (psAIStarted(Self) + " When it has finished, click 1. Analyze - then this line says what is next.")
+        End
+        // the tests are in another workspace file of the same folder
+        If (pbHasTestProgram(Self) = False and psTestWorkspace(Self) <> "") Begin
+            Function_Return ("click 2. Open test workspace. This workspace file has no test program, but " + FileNameOf(Self, psTestWorkspace(Self)) + " in the same folder has one: the builder opens that file and analyzes it.")
+        End
+        // a workspace of an earlier release than DataFlex 26: stubs, but no test program set up from here
+        If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) = False) Begin
+            If (psStubsWritten(Self) <> "") Begin
+                Function_Return "click 3. Fill in stubs to have an AI tool fill in the test stubs, or fill them in by hand. They are in the Stubs folder in 'Files go to'. To run them, the workspace needs DFUnit's test program. The builder cannot set one up for this DataFlex release, so add it by hand with SetupUnitTests.bat from DFUnit."
+            End
+            Function_Return "click 2. Write test stubs. The workspace has no unit tests yet, and the builder cannot set up a test program for this DataFlex release. It writes a test stub for each of the riskiest methods."
+        End
+        If (pbHasTestProgram(Self) = False) Begin
+            Function_Return "click 2. Set up test program - the workspace has no unit tests yet. It writes a test program, with a stub for each of the riskiest methods."
+        End
+        If (psStubsWritten(Self) <> "") Begin
+            Function_Return "copy the stubs you want from the Stubs folder in 'Files go to' into the test program's folder, and Use each file in its root fixture. Then 3. Fill in."
+        End
+        If (HasCompileErrors(Self)) Begin
+            If (psCompileMoved(phoBuilder(Self)) <> "") Begin
+                Function_Return ("the filled-in stubs moved from the Stubs folder into DFUnitTests stopped the test program from compiling, so they are back in the Stubs folder - click 3. Fix compile errors: " + AIToolShown(Self) + " gives them the Use lines they need. Then 4. Run tests.")
+            End
+            If (psCompileTried(phoBuilder(Self)) <> "") Begin
+                Function_Return ("test files stopped the test program compiling once Used, so their Use lines are out again - click 3. Fix compile errors: " + AIToolShown(Self) + " fixes them. Then 4. Run tests tries them again.")
+            End
+            Function_Return ("the test program does not compile - click 3. Fix compile errors: " + AIToolShown(Self) + " fixes the test files the errors name. Or fix them by hand - the report says where. Then 4. Run tests.")
+        End
+        If (iFailed > 0) Begin
+            Function_Return (String(iFailed) + If((iFailed = 1), " test fails", " tests fail") + " - click 3. Check failing tests: " + AIToolShown(Self) + " fixes a test that is wrong, and marks one that shows a bug in the code. Or open the test - the report says where it is.")
+        End
+        // How the tests went, in one sentence - with the known bugs in it: no step here helps with them, the code under
+        // test needs fixing. "Every other test passes", with the bugs a sentence later, read as nonsense (2026-12-13).
+        If (piKnownBugs(Self) > 0) Begin
+            Move ("All tests passed, except " + If((piKnownBugs(Self) = 1), "the one", ("the " + String(piKnownBugs(Self)))) + ;
+                " that found a bug in the code under test (" + If((piKnownBugs(Self) = 1), "it is listed in the 'Output Info:', and why it fails", "they are listed in the 'Output Info:', and why they fail") + ") - " + ;
+                If((piKnownBugs(Self) = 1), "it fails", "they fail") + " until the code is fixed.") to sDone
+        End
+        Else Begin
+            Move "All tests passed." to sDone
+        End
+        // ...and the stubs no step asks to fill in: the Output Info counts them as failed or skipped, so "All tests
+        // passed" alone contradicted it (Nils 2026-12-30)
+        If (psOffListStubs(Self) <> "") Begin
+            Move (sDone + " " + psOffListStubs(Self)) to sDone
+        End
+        // A found bug before everything that writes or fills in tests: stubs still with a TODO, and new stubs, come
+        // next, and the line says so (2026-12-25: 14 stubs held 6 found bugs back in RDCToolsLib)
+        If (IsFixBugsStep(Self)) Begin
+            Move "" to sLeft
+            If (iPending > 0) Begin
+                Move (" Then '3. Fill in stubs' is next: " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO.") to sLeft
+            End
+            If (iLeft > 0) Begin
+                Move (sLeft + " The AI tool left " + String(iLeft) + If((iLeft = 1), " stub", " stubs") + " - once the bugs are fixed, this line says what to do with " + If((iLeft = 1), "it.", "them.")) to sLeft
+            End
+            Function_Return (sDone + " Fix the code in the Studio, or click 3. Fix found bugs: " + AIToolShown(Self) + " changes the code under test for " + If((piKnownBugs(Self) = 1), "it", "them") + " - only once you say yes." + sLeft)
+        End
+        // The stubs the AI tool was given and left (paLeftStubs): another round gives it the same stubs (2026-12-24,
+        // RDCToolsLib: 6 rounds in half an hour), so only the user can take them on - in 'Stubs left...'. It goes AFTER
+        // the step there is to take - Fill in stubs, Run tests, Write test stubs, Add more tests - and when there is
+        // none, it is the step: "click 'Stubs left" lights that button (UpdateNextStepButton).
+        Move "" to sLeft
+        If (iLeft > 0) Begin
+            Move (" The AI tool left " + String(iLeft) + If((iLeft = 1), " stub that needs", " stubs that need") + " a change in the code under test, or no test - click 'Stubs left...' to decide for each one.") to sLeft
+        End
+        If (iPending = -1) Begin
+            Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - choose the AI tool under the button. Or fill them in by hand. Then 4. Run tests." + sLeft)
+        End
+        If (iPending > 0) Begin
+            Function_Return ("click 3. Fill in stubs: " + AIToolShown(Self) + " fills them in - " + String(iPending) + If((iPending = 1), " stub still has", " stubs still have") + " a TODO" + If((iLeft > 0), " that the AI tool has not left before", "") + ". Or fill them in by hand. Then 4. Run tests." + sLeft)
+        End
+        If (iFailed = -1) Begin
+            Function_Return ("click 4. Run tests." + sLeft)
+        End
+        If (iFailed = -2) Begin
+            Function_Return ("the tests did not run - the report says why. Fix it, and click 4. Run tests again." + sLeft)
+        End
+        // One step at a time: new stubs first - a method no test calls at all - then more tests for the tested ones
+        If (Step2HasWork(Self)) Begin
+            Function_Return (sDone + " " + Step2Advice(Self) + sLeft)
+        End
+        If (IsMoreTestsStep(Self)) Begin
+            // step 2 has nothing to do here (Step2HasWork is False): its button is disabled and its box greyed out, which
+            // says so - only a larger choice that would still write stubs is worth a word (2026-12-13)
+            // ...and how many methods are left for it: a long list read as a loop that never ends (2026-12-13)
+            Move ("3. Add more tests: " + AIToolShown(Self) + " adds tests to existing unit tests, that have few tests and many branches. " + ;
+                MoreTestsLeft(phoBuilder(Self), SizeOfArray(Analysis.aMoreRounds))) to sMore
+            If (pbTopWritesNone(Self) = False and Step2Advice(Self) <> "") Begin
+                Function_Return (sDone + " " + Step2Advice(Self) + " Or click " + sMore + sLeft)
+            End
+            Function_Return (sDone + " Click " + sMore + sLeft)
+        End
+        If (Step2Advice(Self) <> "") Begin
+            Function_Return (sDone + " " + Step2Advice(Self) + sLeft)
+        End
+        If (sLeft <> "") Begin
+            Function_Return (sDone + sLeft)
+        End
+        // The Need more tests list used up: every method on it has had an Add more tests round. "To give them another",
+        // as it said before, left the reader asking: give what, another what (Nils 2026-12-30)
+        If (Analysis.iMoreDone > 0) Begin
+            Move (" 3. Add more tests has no methods left to add tests for. If you want the AI tool to go through the same methods once more, delete the file " + ;
+                MoreRecordFile(phoBuilder(Self), Analysis.WS) + " and run 1. Analyze again.") to sMoreDone
+        End
+        // the methods without a test whose stub was deleted: no step writes them a stub again, so "has a test or a stub"
+        // was not true of them (2026-12-18)
+        // Analysis.iDeleted of them do not need one: their test stub was deleted (2026-12-18)
+        If (Analysis.iDeleted > 0 and Analysis.iDeleted = SizeOfArray(Analysis.aRisk)) Begin
+            Function_Return (sDone + " Every method that needs testing has a test, so there is nothing more for the builder to do. " + ;
+                DeletedStubsText(phoBuilder(Self), Analysis.iDeleted, CS_BuilderStubsRecord) + sMoreDone)
+        End
+        If (Analysis.iDeleted > 0) Begin
+            Function_Return (sDone + " Every method that needs testing has a test or a test stub. " + ;
+                DeletedStubsText(phoBuilder(Self), Analysis.iDeleted, CS_BuilderStubsRecord) + sMoreDone)
+        End
+        If (SizeOfArray(Analysis.aRisk) > 0) Begin
+            Function_Return (sDone + " Every method that needs testing has a test or a test stub." + sMoreDone)
+        End
+        Function_Return (sDone + " Every method that needs testing has a test." + sMoreDone)
+    End_Function
+
+    // What a test run said, for the steps: bRan whether it wrote results, bAnyTests whether they have a test, aFailures
+    // its failed tests. A run the user stopped counts as none: the next step is '4. Run tests' again.
+    Procedure TakeTestRun Boolean bRan Boolean bAnyTests tBuilderTestFailure[] aFailures
+        Handle hoBuilder
+        Get phoBuilder to hoBuilder
+        If (pbRunStopped(hoBuilder)) Begin
+            Set piLastFailed to -1
+        End
+        Else If (bRan = False) Begin
+            Set piLastFailed to -2
+        End
+        Else If (bAnyTests = False) Begin
+            Set piLastFailed to -1
+        End
+        Else Begin
+            // Only those to check: a known bug fails on purpose, and so does a stub not filled in yet
+            Set piLastFailed to (ToCheckCount(hoBuilder, aFailures))
+            Set piKnownBugs to (KnownBugCount(hoBuilder, aFailures))
+            Set paFoundBugs to (FoundBugs(hoBuilder, aFailures))
+        End
+    End_Procedure
+
+    // Step 2's button, from what is known now. Which step it is, is known only after an analysis: until then the one both
+    // kinds of workspace have. It names how many stubs it writes, when that is known and it has some to write.
+    Function Step2Caption Returns String
+        If (pbHasTestProgram(Self) = False and psTestWorkspace(Self) <> "") Begin
+            Function_Return "2. Open test workspace..."
+        End
+        If (pbHasTestProgram(Self) = False and pbCanSetUp(Self) and psAnalyzed(Self) <> "") Begin
+            Function_Return "2. Set up test program..."
+        End
+        If (piNewStubs(Self) > 0 and Step2HasWork(Self)) Begin
+            Function_Return ("2. Write " + String(piNewStubs(Self)) + If((piNewStubs(Self) = 1), " test stub", " test stubs"))
+        End
+        Function_Return "2. Write test stubs"
+    End_Function
+
+    // Step 3's button, from what is known now: compile errors first, then failing tests, found bugs, more tests, stubs.
+    Function Step3Caption Returns String
+        Integer iFresh
+        If (HasCompileErrors(Self)) Begin
+            Function_Return "3. Fix compile errors..."
+        End
+        If (piLastFailed(Self) > 0) Begin
+            Function_Return ("3. Check " + String(piLastFailed(Self)) + If((piLastFailed(Self) = 1), " failing test...", " failing tests..."))
+        End
+        If (IsFixBugsStep(Self)) Begin
+            Function_Return ("3. Fix " + String(piKnownBugs(Self)) + If((piKnownBugs(Self) = 1), " found bug...", " found bugs..."))
+        End
+        If (IsMoreTestsStep(Self)) Begin
+            Function_Return "3. Add more tests..."
+        End
+        // how many stubs still have a TODO that the AI tool has not left, when known (-1: just set up, not counted yet)
+        Get FreshPendingStubs to iFresh
+        If (iFresh > 0) Begin
+            Function_Return ("3. Fill in " + String(iFresh) + If((iFresh = 1), " stub...", " stubs..."))
+        End
+        Function_Return "3. Fill in stubs..."
+    End_Function
+
+    // The button the Instructions line sNext names first - "click 4. Run tests" is 4, "click 'Stubs left...'" is 5 - and
+    // 0 when it names none: that button wears the main action's amber. Pure.
+    Function ButtonNamed String sNext Returns Integer
+        Integer iStep iPos iBest iBestPos
+        Move 0 to iBest
+        Move 0 to iBestPos
+        For iStep from 1 to 4
+            Move (Pos(("lick " + String(iStep) + "."), sNext)) to iPos
+            If (iPos > 0 and (iBestPos = 0 or iPos < iBestPos)) Begin
+                Move iStep to iBest
+                Move iPos to iBestPos
+            End
+        Loop
+        Move (Pos("lick 'Stubs left", sNext)) to iPos
+        If (iPos > 0 and (iBestPos = 0 or iPos < iBestPos)) Begin
+            Move 5 to iBest
+        End
+        Function_Return iBest
+    End_Function
+
+    // The choices under button 2: before an analysis the usual ones; after one only the numbers below the iLeft new stubs
+    // that All writes - a workspace with 17 gets that one choice, as 20 or 100 would give the same 17.
+    Function TopChoices Returns String[]
+        tBuilderResult Analysis
+        String[] asChoices
+        Integer iCount iLeft
+        If (psAnalyzed(Self) = "") Begin
+            Move "20 new stubs"     to asChoices[0]
+            Move "50 new stubs"     to asChoices[1]
+            Move "100 new stubs"    to asChoices[2]
+            Move "All methods left" to asChoices[3]
+            Function_Return asChoices
+        End
+        Get pResult to Analysis
+        Move (SizeOfArray(Analysis.aRisk)) to iCount
+        Get NewStubsFor iCount to iLeft
+        If (iLeft < 0) Begin
+            Move iCount to iLeft
+        End
+        If (iLeft > 20) Begin
+            Move "20 new stubs" to asChoices[SizeOfArray(asChoices)]
+        End
+        If (iLeft > 50) Begin
+            Move "50 new stubs" to asChoices[SizeOfArray(asChoices)]
+        End
+        If (iLeft > 100) Begin
+            Move "100 new stubs" to asChoices[SizeOfArray(asChoices)]
+        End
+        If (iLeft = 0) Begin
+            Move "All - no method left" to asChoices[SizeOfArray(asChoices)]
+        End
+        Else Begin
+            Move ("All " + String(iLeft) + If((iLeft = 1), " new stub", " new stubs")) to asChoices[SizeOfArray(asChoices)]
+        End
+        Function_Return asChoices
+    End_Function
+
+    // The choice in the box under '4. Run tests' that sSaved, a choice saved for the workspace, stands for: as it is, but
+    // for the names used before (until 2026-12-12, and "Plus group: " until 2026-12-29). Pure.
+    Function AlsoRunChoiceNow String sSaved Returns String
+        If (Left(sSaved, 7) = "Group: ") Begin
+            Function_Return (CS_BuilderAlsoRunGroup + Mid(sSaved, (Length(sSaved) - 7), 8))
+        End
+        If (Left(sSaved, 12) = "Plus group: ") Begin
+            Function_Return (CS_BuilderAlsoRunGroup + Mid(sSaved, (Length(sSaved) - 12), 13))
+        End
+        If (sSaved = "All of these groups" or sSaved = "Plus all groups") Begin
+            Function_Return CS_BuilderAlsoRunAll
+        End
+        Function_Return sSaved
+    End_Function
+
+    // The choices in the box under '4. Run tests': the analysed workspace's test groups that run only when asked for
+    // (pasOnRequestGroups) - or, with no group to offer, the one line that says why the box is greyed out.
+    Function AlsoRunChoices Returns String[]
+        String[] asGroups asChoices
+        Integer iItem
+        Get pasOnRequestGroups to asGroups
+        If (psAnalyzed(Self) <> "" and (pbHasTestProgram(Self) = False or SizeOfArray(asGroups) = 0)) Begin
+            Move (If(pbHasTestProgram(Self), CS_BuilderAlsoRunNoGroup, CS_BuilderAlsoRunNoProgram)) to asChoices[0]
+            Function_Return asChoices
+        End
+        Move CS_BuilderAlsoRunNothing to asChoices[0]
+        For iItem from 0 to (SizeOfArray(asGroups) - 1)
+            Move (CS_BuilderAlsoRunGroup + asGroups[iItem]) to asChoices[SizeOfArray(asChoices)]
+        Loop
+        If (SizeOfArray(asGroups) > 1) Begin
+            Move CS_BuilderAlsoRunAll to asChoices[SizeOfArray(asChoices)]
+        End
+        Function_Return asChoices
+    End_Function
+
+    // What step 3 asks the AI tool for now, as its caption says (Step3Caption): the tool's first instruction, and the
+    // question's texts. sFolder is where AGENTS.md is, sHome the workspace's home folder.
+    Function AITask String sFolder String sHome Returns tBuilderAITask
+        tBuilderAITask Task
+        String sCRLF
+        Move (Character(13) + Character(10)) to sCRLF
+        Move (HasCompileErrors(Self) = False and piLastFailed(Self) <= 0 and IsFixBugsStep(Self)) to Task.bFix
+        Move (HasCompileErrors(Self) = False and piLastFailed(Self) <= 0 and Task.bFix = False and IsMoreTestsStep(Self)) to Task.bMore
+        Move (HasCompileErrors(Self) = False and piLastFailed(Self) <= 0 and Task.bFix = False and Task.bMore = False) to Task.bFill
+        If (HasCompileErrors(Self)) Begin
+            Get CompilePrompt of (phoBuilder(Self)) sFolder sHome to Task.sPrompt
+            Move "Fix compile errors" to Task.sTitle
+            Move (AIToolSubject(Self) + " can fix the test files that stop the test program compiling - not the code under test.") to Task.sAsk
+            Move " - the compile errors are listed there first - and does what it says." to Task.sReads
+        End
+        Else If (piLastFailed(Self) > 0) Begin
+            Get CheckPrompt of (phoBuilder(Self)) sFolder sHome to Task.sPrompt
+            Move "Check failing tests" to Task.sTitle
+            Move (AIToolSubject(Self) + " can check the failing tests for you: fix a test that is wrong, and mark one that shows a bug in the code under test.") to Task.sAsk
+            Move " - the failing tests are listed there first - and does what it says." to Task.sReads
+        End
+        Else If (IsFixBugsStep(Self)) Begin
+            Get FixBugsPrompt of (phoBuilder(Self)) sFolder sHome to Task.sPrompt
+            Move "Fix found bugs" to Task.sTitle
+            Move ("Careful: this step changes the code under test - the workspace's own code, not only test files." + sCRLF + sCRLF + ;
+                AIToolSubject(Self) + " can fix the " + If((piKnownBugs(Self) = 1), "bug a test found", (String(piKnownBugs(Self)) + " bugs the tests found")) + ;
+                ": for each it changes the method under test - the smallest change that makes its test pass - and takes the test's // Shows a bug: mark away. A bug it is not sure of, it leaves. Look at each change before you keep it.") to Task.sAsk
+            Move " - the bugs are listed there under Found bugs - and does what it says." to Task.sReads
+        End
+        Else If (IsMoreTestsStep(Self)) Begin
+            Get MorePrompt of (phoBuilder(Self)) sFolder sHome to Task.sPrompt
+            Move "Add more tests" to Task.sTitle
+            Move (AIToolSubject(Self) + " can add more tests for you: for the tested methods with many branches and few tests - more If, Case and loop branches than tests that call them by name.") to Task.sAsk
+            Move (" - the methods are listed there under Methods that need more tests, at most " + String(CI_BuilderMoreTop) + " - and adds a test for each way through them that no test takes yet.") to Task.sReads
+        End
+        Else Begin
+            Get FillPrompt of (phoBuilder(Self)) sFolder sHome to Task.sPrompt
+            Move "Fill in the stubs" to Task.sTitle
+            Move (AIToolSubject(Self) + " can fill in the test stubs for you.") to Task.sAsk
+            Move " and fills in the stubs, riskiest first." to Task.sReads
+        End
+        Function_Return Task
+    End_Function
+
+    // The question step 3 asks before it starts the AI tool sTool with the command line sCommand on Task (AITask).
+    // sFolder is where AGENTS.md is, sHome the workspace's home folder.
+    Function AIStartQuestion tBuilderAITask Task String sTool String sCommand String sFolder String sHome Returns String
+        String sCRLF sGit sAsks sStarts
+        Move (Character(13) + Character(10)) to sCRLF
+        Move "" to sGit
+        If (InGitRepository(phoBuilder(Self), sHome) = False) Begin
+            Move ("Careful: the workspace is not in a git repository, so what " + AIToolShown(Self) + " changes cannot easily be seen or undone. Work on a copy of the workspace, or put it in git first." + sCRLF + sCRLF) to sGit
+        End
+        // What it asks before it acts is Claude Code's known way; every other tool has settings of its own
+        If (sTool = CS_BuilderAIToolClaude) Begin
+            Move " Before each change and each command it asks you, in that window. It uses your Claude plan or account, and the model set in Claude Code - type /model in its window to change it." to sAsks
+        End
+        Else Begin
+            Move (" How much it asks you first, before a change or a command, depends on " + If((sTool = CS_BuilderAIToolOther), "the tool", sTool) + " and its settings - you answer in that window.") to sAsks
+        End
+        // Copilot's own choice, 'auto', picked a small fast model every time (2026-12-12): it wrote one easy test per method
+        If (sTool = CS_BuilderAIToolCopilot) Begin
+            Move (sAsks + " Copilot chooses its model itself unless told ('auto'), and may pick a small, fast one that writes thinner tests: type /model in its window to choose a stronger one, or /config model to make it the default.") to sAsks
+        End
+        If (sCommand contains CS_BuilderPromptMark) Begin
+            Move ("It opens in a new window, in " + sHome + ", and starts with this instruction:") to sStarts
+        End
+        Else Begin
+            Move ("It opens in a new window, in " + sHome + ". Its command line has no " + CS_BuilderPromptMark + ", so paste this instruction into it - it is copied:") to sStarts
+        End
+        Function_Return (Task.sAsk + sCRLF + sCRLF + ;
+            sStarts + sCRLF + sCRLF + ;
+            Task.sPrompt + sCRLF + sCRLF + ;
+            "It reads " + sFolder + CS_BuilderAgentsFile + Task.sReads + sAsks + sCRLF + sCRLF + ;
+            sGit + ;
+            "The instruction is also copied, so you can paste it into another AI coding tool instead." + sCRLF + sCRLF + ;
+            "Start " + AIToolShown(Self) + " now?" + sCRLF + ;
+            "Yes - start it." + sCRLF + ;
+            "No - do not start it.")
+    End_Function
+
+    // Why step 3 cannot start the AI tool sTool: it - or for Other... the program its command line sCommand names - was not
+    // found on this computer. The instruction is on the clipboard already, for any other tool.
+    Function AIToolMissingText tBuilderAITask Task String sTool String sCommand String sFolder String sHome Returns String
+        String sCRLF sWhy
+        Move (Character(13) + Character(10)) to sCRLF
+        If (sCommand = "") Begin
+            Move (sTool + " was not found on this computer, so it cannot be started from here. Choose another AI tool in the 'Tool used to Fill in stubs' box - or choose Other... there, and type the command line that starts it." + sCRLF + sCRLF) to sWhy
+        End
+        Else Begin
+            Move ("The program the command line under Other... starts, " + AIOwnCommandProgram(phoBuilder(Self), sCommand) + ", was not found on this computer, so it is not started." + sCRLF + sCRLF + ;
+                "Install it, or correct the command line: choose Other... in the 'Tool used to Fill in stubs' box again to type it. The program must be on the PATH, or give its full path in double quotes." + sCRLF + sCRLF) to sWhy
+        End
+        Function_Return (sWhy + "Any AI coding tool can do it: start it in the workspace folder, " + sHome + ", and give it this instruction - it is copied already, ready to paste:" + sCRLF + sCRLF + ;
+            Task.sPrompt + sCRLF + sCRLF + ;
+            "The instructions it reads are in " + sFolder + CS_BuilderAgentsFile + ".")
+    End_Function
+
+    // What the window shows until the first analysis: how the four steps work. Pure.
+    Function HowItWorksText Returns String
+        String[] asLines
+        Move "What it does: it finds the methods in the workspace that most need a unit test, and writes a test stub for each -" to asLines[SizeOfArray(asLines)]
+        Move "an empty unit test that calls the method. An AI coding tool (or you) then fills in each stub: the values to pass," to asLines[SizeOfArray(asLines)]
+        Move "and the result the method should give. Then the tests run, and show what passes." to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "Four steps, left to right - each one's choice shows under its button once it matters:" to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "1. Analyze reads the workspace and lists its riskiest methods that no unit test calls yet. Nothing is written." to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "2. Write test stubs writes a test stub for each of the riskiest methods - how many, you choose under the button." to asLines[SizeOfArray(asLines)]
+        Move "   A workspace without unit tests gets Set up test program here instead, after Analyze: it also writes the DFUnit" to asLines[SizeOfArray(asLines)]
+        Move "   test program the stubs run in." to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "3. Fill in stubs starts an AI coding tool - Claude Code, Codex, Antigravity or Copilot CLI, or another," to asLines[SizeOfArray(asLines)]
+        Move "   chosen under the button - and it fills in the stubs. Or fill them in by hand. A stub fails with a TODO until" to asLines[SizeOfArray(asLines)]
+        Move "   it is filled in." to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "4. Run tests compiles the test program, runs the tests, shows which pass, and analyzes again: the methods the" to asLines[SizeOfArray(asLines)]
+        Move "   tests call drop off the list. When a test fails, step 3 becomes Check failing tests: the AI tool fixes a test" to asLines[SizeOfArray(asLines)]
+        Move "   that is wrong, and marks one that shows a bug in the code - listed under Found bugs from then on, and shown with" to asLines[SizeOfArray(asLines)]
+        Move "   its test's code in Found bugs... Open in Studio opens the workspace, to step through a failing test." to asLines[SizeOfArray(asLines)]
+        Move "   When only found bugs fail, step 3 becomes Fix found bugs: the AI tool changes the code under test for them -" to asLines[SizeOfArray(asLines)]
+        Move "   the one step that does, and only after you say yes." to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "When every test passes, step 3 becomes Add more tests: for methods with many branches, few tests - a test calls" to asLines[SizeOfArray(asLines)]
+        Move "them, but they have more If, Case and loop branches than tests. The AI tool adds tests for the branches - then 4 again." to asLines[SizeOfArray(asLines)]
+        Move "" to asLines[SizeOfArray(asLines)]
+        Move "The 'Instructions:' line above says what to do now." to asLines[SizeOfArray(asLines)]
+        Function_Return (StrJoinFromArray(asLines, (Character(13) + Character(10))))
+    End_Function
+
+End_Class

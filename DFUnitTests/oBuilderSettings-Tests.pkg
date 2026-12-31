@@ -1,6 +1,16 @@
-﻿// oBuilderSettings-Tests.pkg - cBuilderSettings: a settings file saved and read back, one that is broken, a save that
-// keeps nothing new, the rule that picks a setting saved up to 1.3.0, and the move from the registry - from a key of
-// its own under the test program's, removed again after each test.
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oBuilderSettings-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-13
+//
+// Description : cBuilderSettings: a settings file saved and read back, one that is broken, a save that keeps nothing new,
+//               the rule that picks a setting saved up to 1.3.0, and the move from the registry - from a key of its own
+//               under the test program's, removed again after each test.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
 
     Object oBuilderSettings_Tests is a cTestFixture
         Set psTestFixtureName to "Builder settings"

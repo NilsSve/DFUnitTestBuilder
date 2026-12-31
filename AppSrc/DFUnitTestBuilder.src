@@ -1,13 +1,24 @@
-﻿// DFUnitTestBuilder.src - which methods of a DataFlex workspace to unit test first, and DFUnit test stubs for them.
+﻿//****************************************************************************
+// $Module type: Program
+// $Module name: DFUnitTestBuilder.src
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-06
 //
-//     DFUnitTestBuilder64.exe                 the window: choose a workspace, Analyze, Write test stubs
-//     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
-//                                             no window: the report (and the stubs) written, exit code 0 = done,
-//                                             1 = the workspace could not be read (BuilderBatch.pkg)
-//     DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
-//                                             no window: a DFUnit test program set up in the workspace, ready to build
+// Description : Which methods of a DataFlex workspace to unit test first, and DFUnit test stubs for them.
 //
-// Built on the same libraries as HolidaysFuncLibDemo: RDCToolsLib's classes, RDCFlexTron's theme and About page.
+//                   DFUnitTestBuilder64.exe                 the window: choose a workspace, Analyze, Write test stubs
+//                   DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
+//                                                           no window: the report (and the stubs) written, exit code 0 = done,
+//                                                           1 = the workspace could not be read (BuilderBatch.pkg)
+//                   DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
+//                                                           no window: a DFUnit test program set up in the workspace, ready to build
+//
+//               Built on the same libraries as HolidaysFuncLibDemo: RDCToolsLib's classes, RDCFlexTron's theme and About
+//               page.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
 Use DFAllEnt.pkg
 Use cRDCCJCommandBarSystem.pkg
 
@@ -218,9 +229,16 @@ Object oMain is a Panel
         Function_Return 1
     End_Function
 
+    // Closing the program: asked first while an AI tool it started still works (MayClose in oTestBuilder.vw)
     Function Verify_Exit_Application Returns Integer
-        Function_Return 0
+        Function_Return (If(MayClose(oTestBuilder(oClientArea(Self))), 0, 1))
     End_Function
+
+    // The program closes: started again when the theme was changed (BuilderSwitchTheme)
+    Procedure Notify_Exit_Application
+        Forward Send Notify_Exit_Application
+        Send BuilderRestartIfAsked
+    End_Procedure
 
     // Setting the icon here as well puts it in the Windows taskbar.
     Procedure End_Construct_Object

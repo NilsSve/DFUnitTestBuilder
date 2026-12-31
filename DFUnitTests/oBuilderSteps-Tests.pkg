@@ -1,0 +1,335 @@
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oBuilderSteps-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : cBuilderSteps: what the four steps have to do, their captions, the Instructions line and the button it
+//               names, from what is known of a workspace - set here by hand, as an analysis and a test run set it.
+//****************************************************************************
+
+    Object oBuilderSteps_Tests is a cTestFixture
+        Set psTestFixtureName to "Builder steps"
+
+        // The engine the steps ask, and the object under test
+        Object oStepsBuilder is a cTestBuilder
+            Set pbRecycle to False
+        End_Object
+
+        Object oSteps is a cBuilderSteps
+            Set phoBuilder to oStepsBuilder
+        End_Object
+
+        // ---- helpers ---------------------------------------------------------------------------------------------
+
+        // iCount methods worth a test, named Method1, Method2 ...
+        Function _Methods Integer iCount Returns tCoverageMethod[]
+            tCoverageMethod[] aMethods
+            Integer iItem
+            For iItem from 1 to iCount
+                Move ("Method" + String(iItem)) to aMethods[iItem - 1].sName
+            Loop
+            Function_Return aMethods
+        End_Function
+
+        // An analyzed workspace with a test program whose tests all passed, and iUntested methods without a test
+        Procedure _Analyzed Integer iUntested
+            tBuilderResult Analysis
+            Move "Shop" to Analysis.WS.sName
+            Move "C:\Shop\" to Analysis.WS.sHome
+            Move "C:\Shop\Shop.sws" to Analysis.WS.sSwsFile
+            Move (_Methods(Self, iUntested)) to Analysis.aRisk
+            Set pResult of oSteps to Analysis
+            Set psAnalyzed of oSteps to "C:\Shop\Shop.sws"
+            Set pbHasTestProgram of oSteps to True
+            Set piLastFailed of oSteps to 0
+        End_Procedure
+
+        // One method that an Add more tests round is worth
+        Procedure _MoreTests
+            tBuilderResult Analysis
+            Get pResult of oSteps to Analysis
+            Move "Price" to Analysis.aMoreRounds[0].Tested.sName
+            Move 9 to Analysis.aMoreRounds[0].Tested.iDecisions
+            Move 1 to Analysis.aMoreRounds[0].iTests
+            Set pResult of oSteps to Analysis
+        End_Procedure
+
+        Procedure _LeftStubs Integer iCount
+            tBuilderLeftStub[] aLeft
+            Integer iItem
+            For iItem from 1 to iCount
+                Move ("method" + String(iItem)) to aLeft[iItem - 1].sName
+            Loop
+            Set paLeftStubs of oSteps to aLeft
+        End_Procedure
+
+        Procedure Setup
+            Send ResetSteps of oSteps
+            Send ForgetLastRun of oSteps
+            Set psTopChoice of oSteps to "20 new stubs"
+            Set psFillInTool of oSteps to CS_BuilderAIToolClaude
+            Set pbRunStopped of oStepsBuilder to False
+        End_Procedure
+
+        // ---- before an analysis ------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_BeforeAnalysis
+            Send AssertSAreEqual "2. Write test stubs" (Step2Caption(oSteps)) "step 2"
+            Send AssertSAreEqual "3. Fill in stubs..." (Step3Caption(oSteps)) "step 3"
+            Send AssertFalse (Step2HasWork(oSteps)) "step 2 waits for the analysis"
+            Send AssertFalse (Step3HasWork(oSteps)) "step 3 waits for the analysis"
+            Send AssertFalse (TopChoiceMatters(oSteps)) "the number of stubs too"
+            Send AssertIAreEqual 1 (ButtonNamed(oSteps, NextStep(oSteps))) "1. Analyze is the button to click"
+        End_Procedure
+
+        {Published = True}
+        Procedure Steps_WorkspaceThatCannotBeRead
+            tBuilderResult Analysis
+            Move "C:\Shop\Shop.sws is not there." to Analysis.WS.sError
+            Set pResult of oSteps to Analysis
+            Set psAnalyzed of oSteps to "C:\Shop\Shop.sws"
+            Send Assert (NextStep(oSteps) contains "choose a workspace that can be read") "says to choose another"
+            Send AssertFalse (Step2HasWork(oSteps)) "nothing for step 2"
+            Send AssertFalse (Step3HasWork(oSteps)) "nothing for step 3"
+        End_Procedure
+
+        // ---- step 2 ------------------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_NoTestProgram
+            Send _Analyzed 5
+            Set pbHasTestProgram of oSteps to False
+            Send AssertSAreEqual "2. Set up test program..." (Step2Caption(oSteps)) "a DataFlex 26 workspace"
+            Send AssertIAreEqual 2 (ButtonNamed(oSteps, NextStep(oSteps))) "step 2 is next"
+            Set pbCanSetUp of oSteps to False
+            Send AssertSAreEqual "2. Write test stubs" (Step2Caption(oSteps)) "an earlier release: stubs only"
+            Send Assert (NextStep(oSteps) contains "cannot set up a test program for this DataFlex release") "and why"
+            Set psTestWorkspace of oSteps to "C:\Shop\ShopTests.sws"
+            Send AssertSAreEqual "2. Open test workspace..." (Step2Caption(oSteps)) "the tests are in another workspace file"
+            Send Assert (NextStep(oSteps) contains "ShopTests.sws in the same folder has one") "that file is named"
+        End_Procedure
+
+        {Published = True}
+        Procedure Steps_NewStubs
+            Send _Analyzed 30
+            Set pbNoStubKnown of oSteps to True
+            Set piNewStubs of oSteps to 20
+            Send AssertSAreEqual "2. Write 20 test stubs" (Step2Caption(oSteps)) "how many it writes"
+            Send AssertIAreEqual 2 (ButtonNamed(oSteps, NextStep(oSteps))) "step 2 is next"
+            Set piNewStubs of oSteps to 1
+            Send AssertSAreEqual "2. Write 1 test stub" (Step2Caption(oSteps)) "one"
+            Set piNewStubs of oSteps to 0
+            Send AssertFalse (Step2HasWork(oSteps)) "none to write: nothing to do"
+        End_Procedure
+
+        // The tests come first when they have not run since the workspace was opened
+        {Published = True}
+        Procedure Steps_TestsNotRunYet
+            Send _Analyzed 30
+            Set piNewStubs of oSteps to 20
+            Set piLastFailed of oSteps to -1
+            Send AssertFalse (Step2HasWork(oSteps)) "stubs wait until the tests have run"
+            Send AssertIAreEqual 4 (ButtonNamed(oSteps, NextStep(oSteps))) "4. Run tests is next"
+        End_Procedure
+
+        // ---- step 3 ------------------------------------------------------------------------------------------------
+
+        // What step 3 is, in the order it is chosen: each one hides those after it
+        {Published = True}
+        Procedure Steps_Step3Order
+            String[] asErrors
+            tBuilderAITask Task
+            Send _Analyzed 0
+            Set piPendingStubs of oSteps to 3
+            Send AssertSAreEqual "3. Fill in 3 stubs..." (Step3Caption(oSteps)) "stubs with a TODO"
+            Get AITask of oSteps "C:\Shop\DFUnitTests\" "C:\Shop\" to Task
+            Send Assert Task.bFill "...the tool fills them in"
+            Send AssertFalse Task.bFix "...and does not change the code under test"
+
+            Send _MoreTests
+            Send AssertSAreEqual "3. Fill in 3 stubs..." (Step3Caption(oSteps)) "stubs come before more tests"
+            Set piPendingStubs of oSteps to 0
+            Send AssertSAreEqual "3. Add more tests..." (Step3Caption(oSteps)) "no stub waits: more tests"
+            Get AITask of oSteps "C:\Shop\DFUnitTests\" "C:\Shop\" to Task
+            Send Assert Task.bMore "...an Add more tests round"
+
+            Set piKnownBugs of oSteps to 2
+            Send AssertSAreEqual "3. Fix 2 found bugs..." (Step3Caption(oSteps)) "a found bug comes before more tests"
+            Get AITask of oSteps "C:\Shop\DFUnitTests\" "C:\Shop\" to Task
+            Send Assert Task.bFix "...the code under test changes"
+            Send Assert (Task.sAsk contains "Careful: this step changes the code under test") "...and the question says so first"
+            Send AssertFalse Task.bMore "...not an Add more tests round"
+
+            Set piLastFailed of oSteps to 1
+            Send AssertSAreEqual "3. Check 1 failing test..." (Step3Caption(oSteps)) "a failing test comes before found bugs"
+            Get AITask of oSteps "C:\Shop\DFUnitTests\" "C:\Shop\" to Task
+            Send AssertSAreEqual "Check failing tests" Task.sTitle "...the tool checks it"
+            Send AssertFalse (Task.bFix or Task.bMore or Task.bFill) "...and nothing else is recorded"
+
+            Move "Shop.pkg(3): error" to asErrors[0]
+            Set pasCompileErrors of oStepsBuilder to asErrors
+            Send AssertSAreEqual "3. Fix compile errors..." (Step3Caption(oSteps)) "compile errors come first of all"
+            Get AITask of oSteps "C:\Shop\DFUnitTests\" "C:\Shop\" to Task
+            Send AssertSAreEqual "Fix compile errors" Task.sTitle "...the tool fixes them"
+            Send AssertIAreEqual 3 (ButtonNamed(oSteps, NextStep(oSteps))) "...and step 3 is next"
+        End_Procedure
+
+        // The stubs the AI tool left are not offered to it again: 'Stubs left...' is the button then
+        {Published = True}
+        Procedure Steps_StubsLeft
+            Send _Analyzed 0
+            Set piPendingStubs of oSteps to 2
+            Send _LeftStubs 2
+            Send AssertIAreEqual 0 (FreshPendingStubs(oSteps)) "none is new to the AI tool"
+            Send AssertFalse (Step3HasWork(oSteps)) "step 3 has nothing to do"
+            Send AssertIAreEqual 5 (ButtonNamed(oSteps, NextStep(oSteps))) "Stubs left... is next"
+            Set piPendingStubs of oSteps to 3
+            Send AssertIAreEqual 1 (FreshPendingStubs(oSteps)) "one is"
+            Send AssertIAreEqual 3 (ButtonNamed(oSteps, NextStep(oSteps))) "step 3 is next, before Stubs left..."
+        End_Procedure
+
+        {Published = True}
+        Procedure Steps_AIToolStarted
+            Send _Analyzed 0
+            Set psAIStarted of oSteps to "Claude Code was started in its own window."
+            Send Assert (NextStep(oSteps) contains "When it has finished, click 4. Run tests") "while it works"
+            Set psAIFinished of oSteps to "Claude Code has finished."
+            Send AssertIAreEqual 1 (Pos("Claude Code has finished. Click 4. Run tests", NextStep(oSteps))) "once it has finished"
+        End_Procedure
+
+        // ---- the line's button -------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_ButtonNamed
+            Send AssertIAreEqual 0 (ButtonNamed(oSteps, "All tests passed.")) "none named"
+            Send AssertIAreEqual 3 (ButtonNamed(oSteps, "click 3. Fill in stubs. Then click 4. Run tests.")) "the first one named"
+            Send AssertIAreEqual 4 (ButtonNamed(oSteps, "Click 4. Run tests, then click 'Stubs left...'")) "a step before Stubs left..."
+            Send AssertIAreEqual 5 (ButtonNamed(oSteps, "Click 'Stubs left...', then click 4. Run tests")) "Stubs left... before a step"
+        End_Procedure
+
+        // ---- the choices -------------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_TopChoices
+            String[] asChoices
+            Get TopChoices of oSteps to asChoices
+            Send AssertIAreEqual 4 (SizeOfArray(asChoices)) "before an analysis"
+            Send _Analyzed 17
+            Get TopChoices of oSteps to asChoices
+            Send AssertIAreEqual 1 (SizeOfArray(asChoices)) "17 methods: 20 or 50 would be the same"
+            Send AssertSAreEqual "All 17 new stubs" asChoices[0] "All, with the number"
+            Send _Analyzed 60
+            Get TopChoices of oSteps to asChoices
+            Send AssertSAreEqual "20 new stubs,50 new stubs,All 60 new stubs" (StrJoinFromArray(asChoices, ",")) "60 methods"
+            Send _Analyzed 0
+            Get TopChoices of oSteps to asChoices
+            Send AssertSAreEqual "All - no method left" asChoices[0] "none"
+            Send AssertIAreEqual 20 (TopChoiceNumber(oSteps, "20 new stubs")) "a choice's number"
+            Send AssertIAreEqual 0 (TopChoiceNumber(oSteps, "All 17 new stubs")) "All has none"
+        End_Procedure
+
+        // The choice under button 2 as the number of methods it covers
+        {Published = True}
+        Procedure Steps_TopWanted
+            Send _Analyzed 30
+            Send AssertIAreEqual 20 (TopWanted(oSteps)) "a number, while the stubs there are not known"
+            Set psTopChoice of oSteps to "All 30 new stubs"
+            Send AssertIAreEqual 30 (TopWanted(oSteps)) "All: every method"
+        End_Procedure
+
+        {Published = True}
+        Procedure Steps_AlsoRunChoices
+            String[] asChoices asGroups
+            Get AlsoRunChoices of oSteps to asChoices
+            Send AssertSAreEqual CS_BuilderAlsoRunNothing asChoices[0] "before an analysis: the usual tests"
+            Send _Analyzed 0
+            Get AlsoRunChoices of oSteps to asChoices
+            Send AssertSAreEqual CS_BuilderAlsoRunNoGroup asChoices[0] "no group: the box says so"
+            Move "Database" to asGroups[0]
+            Set pasOnRequestGroups of oSteps to asGroups
+            Get AlsoRunChoices of oSteps to asChoices
+            Send AssertIAreEqual 2 (SizeOfArray(asChoices)) "one group: no All"
+            Move "Slow" to asGroups[1]
+            Set pasOnRequestGroups of oSteps to asGroups
+            Get AlsoRunChoices of oSteps to asChoices
+            Send AssertIAreEqual 4 (SizeOfArray(asChoices)) "two groups: each, and All"
+            Send AssertSAreEqual "Database,Slow" (StrJoinFromArray(AlsoRunGroups(oSteps, CS_BuilderAlsoRunAll), ",")) "All stands for both"
+            Send AssertSAreEqual "Slow" (StrJoinFromArray(AlsoRunGroups(oSteps, asChoices[2]), ",")) "a group for itself"
+            Send AssertIAreEqual 0 (SizeOfArray(AlsoRunGroups(oSteps, CS_BuilderAlsoRunNothing))) "the usual tests for none"
+        End_Procedure
+
+        // Choices saved under the names used before
+        {Published = True}
+        Procedure Steps_AlsoRunChoiceNow
+            Send AssertSAreEqual (CS_BuilderAlsoRunGroup + "database") (AlsoRunChoiceNow(oSteps, "Group: database")) "until 2026-12-12"
+            Send AssertSAreEqual (CS_BuilderAlsoRunGroup + "database") (AlsoRunChoiceNow(oSteps, "Plus group: database")) "until 2026-12-29"
+            Send AssertSAreEqual CS_BuilderAlsoRunAll (AlsoRunChoiceNow(oSteps, "Plus all groups")) "all of them"
+            Send AssertSAreEqual "" (AlsoRunChoiceNow(oSteps, "")) "none saved"
+        End_Procedure
+
+        // ---- a test run --------------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_TakeTestRun
+            tBuilderTestFailure[] aFailures aNone
+            Send TakeTestRun of oSteps False False aNone
+            Send AssertIAreEqual -2 (piLastFailed(oSteps)) "no results: the tests did not run"
+            Send TakeTestRun of oSteps True False aNone
+            Send AssertIAreEqual -1 (piLastFailed(oSteps)) "no test in it: as before a first run"
+            Move "Test Tax" to aFailures[0].sTest
+            Move "Test Price" to aFailures[1].sTest
+            Move "rounds down" to aFailures[1].sBug
+            Move "Test Stub" to aFailures[2].sTest
+            Move True to aFailures[2].bStub
+            Send TakeTestRun of oSteps True True aFailures
+            Send AssertIAreEqual 1 (piLastFailed(oSteps)) "one to check: not the found bug, not the stub"
+            Send AssertIAreEqual 1 (piKnownBugs(oSteps)) "one found bug"
+            Send AssertIAreEqual 1 (SizeOfArray(paFoundBugs(oSteps))) "...kept for its window"
+            Set pbRunStopped of oStepsBuilder to True
+            Send TakeTestRun of oSteps True True aFailures
+            Send AssertIAreEqual -1 (piLastFailed(oSteps)) "stopped by the user: as before a first run"
+        End_Procedure
+
+        // ---- the AI tool's question ---------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_AIStartQuestion
+            tBuilderAITask Task
+            String sText
+            Send _Analyzed 0
+            Set piPendingStubs of oSteps to 3
+            Get AITask of oSteps "C:\Shop\DFUnitTests\" "C:\Shop\" to Task
+            Get AIStartQuestion of oSteps Task CS_BuilderAIToolClaude ('claude "' + CS_BuilderPromptMark + '"') "C:\Shop\DFUnitTests\" "C:\Shop\" to sText
+            Send Assert (sText contains Task.sPrompt) "the instruction is shown"
+            Send Assert (sText contains "starts with this instruction") "the tool gets it"
+            Send Assert (sText contains "Start Claude Code now?") "the tool is named"
+            Send Assert (sText contains "is not in a git repository") "C:\Shop is not in git: said"
+            Get AIStartQuestion of oSteps Task CS_BuilderAIToolClaude "claude" "C:\Shop\DFUnitTests\" "C:\Shop\" to sText
+            Send Assert (sText contains "so paste this instruction into it") "a command line without a place for it"
+            Get AIToolMissingText of oSteps Task CS_BuilderAIToolClaude "" "C:\Shop\DFUnitTests\" "C:\Shop\" to sText
+            Send Assert (sText contains "was not found on this computer") "the tool is not there"
+        End_Procedure
+
+        // ---- the lines beside a run's counts (cBuilderTestRunner) ---------------------------------------------------
+
+        {Published = True}
+        Procedure Steps_RunExtraLines
+            tBuilderResult Analysis
+            tBuilderTestFailure[] aFailures
+            tBuilderLeftStub[] aLeft
+            String[] asGroups asLines asAlso
+            Move "C:\NoSuchShop\" to Analysis.WS.sHome
+            Get RunExtraLines of oStepsBuilder Analysis "" "" True aFailures asGroups False "" aLeft to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "no groups, no stubs: nothing to say"
+            Move "Database" to asGroups[0]
+            Set pasAlsoRunGroups of oStepsBuilder to asAlso
+            Get RunExtraLines of oStepsBuilder Analysis "" "" True aFailures asGroups False "" aLeft to asLines
+            Send AssertIAreEqual 1 (SizeOfArray(asLines)) "one group that did not run"
+            Send Assert (asLines[0] contains "Not run: the tests of test group Database") "...named"
+            Get RunExtraLines of oStepsBuilder Analysis "" "" False aFailures asGroups False "" aLeft to asLines
+            Send AssertIAreEqual 0 (SizeOfArray(asLines)) "a run without tests says nothing of groups"
+        End_Procedure
+
+    End_Object

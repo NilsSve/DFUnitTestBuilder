@@ -1,0 +1,65 @@
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oBuilderBatch-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : BuilderBatch.pkg: the command line of a /batch run, read. The runs themselves end the process, so they
+//               are tried from outside (AGENTS.md, Testing).
+//****************************************************************************
+
+    Object oBuilderBatch_Tests is a cTestFixture
+        Set psTestFixtureName to "Builder batch"
+
+        // The arguments in sWords, split at "|", read
+        Function _Read String sWords Returns tBuilderBatchArguments
+            Function_Return (BuilderReadArguments(StrSplitToArray(sWords, "|")))
+        End_Function
+
+        {Published = True}
+        Procedure Batch_Good
+            tBuilderBatchArguments Given
+            Get _Read "/batch|C:\Shop\Shop.sws" to Given
+            Send AssertSAreEqual "" Given.sError "the workspace alone"
+            Send AssertSAreEqual "C:\Shop\Shop.sws" Given.sSws "...is taken"
+            Send AssertFalse Given.bStubs "...without stubs"
+            Get _Read "C:\Shop\Shop.sws|/BATCH|/Stubs|10|/out|C:\Out" to Given
+            Send AssertSAreEqual "" Given.sError "any order, any letter case"
+            Send Assert Given.bStubs "stubs"
+            Send AssertSAreEqual "10" Given.sStubs "...how many"
+            Send AssertSAreEqual "C:\Out" Given.sOut "the folder"
+            Get _Read "/batch|C:\Shop\Shop.sws|/program|/stubs|all" to Given
+            Send AssertSAreEqual "" Given.sError "a test program, with All"
+            Send Assert Given.bProgram "...is asked for"
+        End_Procedure
+
+        // Until 2026-12-31 these were passed over without a word
+        {Published = True}
+        Procedure Batch_UnknownWords
+            tBuilderBatchArguments Given
+            Get _Read "/batch|C:\Shop\Shop.sws|/stub|10" to Given
+            Send AssertSAreEqual "The program does not know /stub." Given.sError "/stub for /stubs"
+            Get _Read "/batch|C:\Shop\Shop.sws|--stubs|10" to Given
+            Send AssertSAreEqual "The program does not know --stubs." Given.sError "a dash"
+            Get _Read "/batch|C:\My|Shop.sws" to Given
+            Send Assert (Given.sError contains "what to do with Shop.sws") "a path with a space, not in quotes"
+        End_Procedure
+
+        {Published = True}
+        Procedure Batch_MissingOrWrongValues
+            tBuilderBatchArguments Given
+            Get _Read "/batch" to Given
+            Send Assert (Given.sError contains "names no workspace") "no workspace"
+            Get _Read "/batch|C:\Shop\Shop.sws|/stubs" to Given
+            Send Assert (Given.sError contains "/stubs needs a number") "/stubs at the end"
+            Get _Read "/batch|C:\Shop\Shop.sws|/stubs|/out|C:\Out" to Given
+            Send Assert (Given.sError contains "/stubs needs a number") "/stubs before another word"
+            Get _Read "/batch|C:\Shop\Shop.sws|/stubs|ten" to Given
+            Send Assert (Given.sError contains "not ten") "/stubs with a word"
+            Get _Read "/batch|C:\Shop\Shop.sws|/out" to Given
+            Send Assert (Given.sError contains "/out needs a folder") "/out at the end"
+            Get _Read "/batch|C:\Shop\Shop.sws|/program|/out|C:\Out" to Given
+            Send Assert (Given.sError contains "cannot be used with /program") "/out with /program"
+        End_Procedure
+
+    End_Object

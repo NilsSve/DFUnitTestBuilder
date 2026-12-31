@@ -1,0 +1,33 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderDialog.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : A dialog of the builder: RDCFlexTron's cFTModalPanel, with a dark title bar in the dark theme and its
+//               text boxes on the theme's view ground. The library's class leaves both to the program.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cFTModalPanel.pkg           // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+Use BuilderTheme.pkg            // BuilderDarkView, BuilderDarkTitleBar
+
+Class cBuilderDialog is a cFTModalPanel
+
+    // The title bar: once the window exists
+    Procedure Page Integer iPageObject
+        Forward Send Page iPageObject
+        Send BuilderDarkTitleBar (Window_Handle(Self))
+    End_Procedure
+
+    // The text boxes' ground, once they are made. Then the FlexTron ground on the panel again (cFTModalPanel's), which the
+    // buttons' host paints too: BuilderDarkView gives the panel the native view grey, and the host stood out on it as a
+    // patch of another colour.
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send BuilderDarkView Self
+        Set Color to (FTWebBg())
+    End_Procedure
+
+End_Class

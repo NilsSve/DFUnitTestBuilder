@@ -1,0 +1,640 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderMoreTests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Which tested methods decide more than their tests try, which are worth a round, and the record of
+//               the rounds.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderStubFiles.pkg       // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists
+Use RefactorFileIO.pkg          // rfDeleteFile, rfFileDate, rfFileSearch, ... - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderMoreTests is a cBuilderStubFiles
+
+    // aMore without the methods asDone names (lowercase, StubsRecordNames of CS_BuilderMoreRecord): an Add more tests
+    // round has had them. Returns how many were left out. Pure.
+    Function WithoutMoreDone tBuilderMoreTests[] ByRef aMore String[] asDone Returns Integer
+        tBuilderMoreTests[] aKept
+        Integer iItem
+        If (SizeOfArray(asDone) = 0) Begin
+            Function_Return 0
+        End
+        For iItem from 0 to (SizeOfArray(aMore) - 1)
+            If (SearchArray(Lowercase(aMore[iItem].Tested.sName), asDone) = -1) Begin
+                Move aMore[iItem] to aKept[SizeOfArray(aKept)]
+            End
+        Loop
+        Move (SizeOfArray(aMore) - SizeOfArray(aKept)) to iItem
+        Move aKept to aMore
+        Function_Return iItem
+    End_Function
+
+    // How much is left for 3. Add more tests, in words: the iLeft methods the Need more tests list still has, and the
+    // rounds of CI_BuilderMoreTop that makes - "about", as a method a round adds no test for gets a second one, and a
+    // method a new test calls can join the list. "" when none are left. So a long list reads as long, not as a loop
+    // that never ends (2026-12-13: 1500 methods, about 150 rounds, looked like one). Pure.
+    Function MoreTestsLeft Integer iLeft Returns String
+        Integer iRounds
+        If (iLeft <= 0) Begin
+            Function_Return ""
+        End
+        If (iLeft <= CI_BuilderMoreTop) Begin
+            Function_Return (If((iLeft = 1), "1 method left: the last round.", (String(iLeft) + " methods left: the last round.")))
+        End
+        Move ((iLeft - Mod(iLeft, CI_BuilderMoreTop)) / CI_BuilderMoreTop) to iRounds
+        If (Mod(iLeft, CI_BuilderMoreTop) > 0) Begin
+            Increment iRounds
+        End
+        Function_Return (String(iLeft) + " methods left: about " + String(iRounds) + " rounds of " + String(CI_BuilderMoreTop) + ;
+            " - stop when the tests are enough.")
+    End_Function
+
+    // The file an Add more tests round's methods wait in (CS_BuilderMoreRound), beside the record sRecord
+    // (MoreRecordFile). Pure.
+    Function MoreRoundFile String sRecord Returns String
+        Function_Return (Left(sRecord, RightPos("\", sRecord)) + CS_BuilderMoreRound)
+    End_Function
+
+    // A field of an Add more tests round's line (MoreRoundLines), "<name>|<tests>|<rounds>": 0 the name, 1 the number
+    // of tests that called it when the round started, 2 the rounds before that added no test for it - "" when the
+    // line has no such field (a round's file of an earlier builder). Pure.
+    Function RoundEntryField String sEntry Integer iField Returns String
+        String[] asFields
+        Move (StrSplitToArray(sEntry, "|")) to asFields
+        If (iField >= SizeOfArray(asFields)) Begin
+            Function_Return ""
+        End
+        Function_Return (Trim(asFields[iField]))
+    End_Function
+
+    // The number in field iField of an Add more tests round's line (RoundEntryField); 0 when it has none. Pure.
+    Function RoundEntryNumber String sEntry Integer iField Returns Integer
+        String sField
+        Move (RoundEntryField(Self, sEntry, iField)) to sField
+        If (sField = "") Begin
+            Function_Return 0
+        End
+        Function_Return (Integer(sField))
+    End_Function
+
+    // An Add more tests round's line: the method sName, the number of tests that call it, and - when there were
+    // any - the rounds before that added no test for it. Pure.
+    Function RoundEntry String sName Integer iTests Integer iRounds Returns String
+        Function_Return (sName + "|" + String(iTests) + If((iRounds > 0), ("|" + String(iRounds)), ""))
+    End_Function
+
+    // The AI tool of the Add more tests round in the file of the record sRecord (MoreRoundFile) said it had finished:
+    // a line in the round's file says so (CS_BuilderMoreRoundFinished), once. False when there is no such file, or it
+    // could not be written.
+    Function MarkMoreRoundFinished String sRecord Returns Boolean
+        String[] asLines
+        String sRound
+        Boolean bOk
+        If (sRecord = "") Begin
+            Function_Return False
+        End
+        Get MoreRoundFile sRecord to sRound
+        If (vFilePathExists(sRound) = 0) Begin
+            Function_Return False
+        End
+        Get MoreRoundFinished sRound to bOk
+        If (bOk) Begin
+            Function_Return True
+        End
+        Move (rfReadEncodedFileAsStringArray(sRound)) to asLines
+        Move CS_BuilderMoreRoundFinished to asLines[SizeOfArray(asLines)]
+        Get WriteRecordLines sRound asLines to bOk
+        Function_Return bOk
+    End_Function
+
+    // Whether the Add more tests round's file sRound says its AI tool said it had finished (MarkMoreRoundFinished)
+    Function MoreRoundFinished String sRound Returns Boolean
+        String[] asLines
+        Integer iItem
+        If (vFilePathExists(sRound) = 0) Begin
+            Function_Return False
+        End
+        Move (rfReadEncodedFileAsStringArray(sRound)) to asLines
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (Trim(asLines[iItem]) = CS_BuilderMoreRoundFinished) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The lines of an Add more tests round's file (MoreRoundFile): what it is, then asEntries (RoundEntry) - the
+    // number of tests that called each method when the round started, and the rounds before that added none. Pure.
+    Function MoreRoundLines String[] asEntries Returns String[]
+        String[] asOut
+        Integer iItem
+        Move "// The methods of the Add more tests round DFUnitTestBuilder started last: name|tests that called it then|rounds" to asOut[0]
+        Move ("// before that added no test for it. The next analysis moves a method into " + CS_BuilderMoreRecord + " once more tests call") to asOut[1]
+        Move ("// it, or once " + String(CI_BuilderMoreRounds) + " rounds added none; until then, the next round gets it again.") to asOut[2]
+        For iItem from 0 to (SizeOfArray(asEntries) - 1)
+            Move asEntries[iItem] to asOut[SizeOfArray(asOut)]
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // An Add more tests round starts: the methods it gets - the first CI_BuilderMoreTop of Analysis.aMoreRounds, as AGENTS.md
+    // lists them, but for those the record (MoreRecordFile) has - wait in MoreRoundFile, each with the number of tests
+    // that call it now. The AI tool runs in a window of its own, so what it does is seen only later: the next analysis
+    // puts a method into the record once more tests call it (SettleMoreTestsRound), and the next round gets the next
+    // ones; a method no test was added for waits, and the next round gets it again (2026-12-12: a round that added
+    // tests for 4 of its 10 methods had all 10 recorded). Returns how many wait; 0 without kept tests.
+    Function RecordMoreTestsRound tBuilderResult Analysis Returns Integer
+        String[] asEntries asDone asOld
+        String sRecord sName
+        Integer iItem iOld iLast iAdded iRounds
+        Boolean bOk
+        Get MoreRecordFile Analysis.WS to sRecord
+        If (sRecord = "" or SizeOfArray(Analysis.aMoreRounds) = 0) Begin
+            Function_Return 0
+        End
+        Get StubsRecordNames sRecord to asDone
+        // the last round's methods that wait, each with the rounds that added no test for it (MoreRoundSettled)
+        Get StubsRecordNames (MoreRoundFile(Self, sRecord)) to asOld
+        Move (SizeOfArray(Analysis.aMoreRounds)) to iLast
+        If (iLast > CI_BuilderMoreTop) Begin
+            Move CI_BuilderMoreTop to iLast
+        End
+        Move 0 to iAdded
+        For iItem from 0 to (iLast - 1)
+            Move (Lowercase(Analysis.aMoreRounds[iItem].Tested.sName)) to sName
+            If (SearchArray(sName, asDone) = -1) Begin
+                Move 0 to iRounds
+                For iOld from 0 to (SizeOfArray(asOld) - 1)
+                    If (RoundEntryField(Self, asOld[iOld], 0) = sName) Begin
+                        Move (RoundEntryNumber(Self, asOld[iOld], 2)) to iRounds
+                    End
+                Loop
+                Move (RoundEntry(Self, sName, Analysis.aMoreRounds[iItem].iTests, iRounds)) to asEntries[SizeOfArray(asEntries)]
+                Move sName to asDone[SizeOfArray(asDone)]
+                Increment iAdded
+            End
+        Loop
+        If (iAdded > 0) Begin
+            Get WriteRecordLines (MoreRoundFile(Self, sRecord)) (MoreRoundLines(Self, asEntries)) to bOk
+        End
+        Function_Return iAdded
+    End_Function
+
+    // The methods of an Add more tests round - asRound, its file's lines (RoundEntry; StubsRecordNames of
+    // MoreRoundFile) - that a test was added for: more tests call it now than when the round started, by aMore (this
+    // analysis's MoreTests), or it is off that list - enough tests call it now, or it is gone. Returns their names;
+    // asWait gets the lines of the others. When the round added tests for some, it was worked on, so each of the
+    // others has had one more round that added none: one that has had CI_BuilderMoreRounds goes into asReleased - its
+    // tests try what is worth trying, or no test can reach the rest (2026-12-13: such a method came back in every
+    // round) - and the others wait with the round counted. A round that added none counts for none - it may never have
+    // run, its window closed at once - unless bFinished: its AI tool said it had finished (MarkMoreRoundFinished). A
+    // round with a method no test can reach, and nothing else, then still ends (2026-12-29: DUF's last method was
+    // offered round after round). Pure.
+    Function MoreRoundSettled String[] asRound tBuilderMoreTests[] ByRef aMore Boolean bFinished String[] ByRef asWait String[] ByRef asReleased Returns String[]
+        String[] asSettled asNone asStill
+        String sName
+        Integer iItem iMore iBar iStarted iNow iRounds
+        Move asNone to asWait
+        Move asNone to asReleased
+        For iItem from 0 to (SizeOfArray(asRound) - 1)
+            Move (Pos("|", asRound[iItem])) to iBar
+            If (iBar > 1) Begin
+                Move (Lowercase(RoundEntryField(Self, asRound[iItem], 0))) to sName
+                Move (RoundEntryNumber(Self, asRound[iItem], 1)) to iStarted
+                Move -1 to iNow
+                For iMore from 0 to (SizeOfArray(aMore) - 1)
+                    If (Lowercase(aMore[iMore].Tested.sName) = sName) Begin
+                        Move aMore[iMore].iTests to iNow
+                        Move (SizeOfArray(aMore)) to iMore
+                    End
+                Loop
+                If (iNow = -1 or iNow > iStarted) Begin
+                    Move sName to asSettled[SizeOfArray(asSettled)]
+                End
+                Else Begin
+                    Move asRound[iItem] to asStill[SizeOfArray(asStill)]
+                End
+            End
+        Loop
+        If (SizeOfArray(asSettled) = 0 and bFinished = False) Begin
+            Move asStill to asWait
+            Function_Return asSettled
+        End
+        For iItem from 0 to (SizeOfArray(asStill) - 1)
+            Move (Lowercase(RoundEntryField(Self, asStill[iItem], 0))) to sName
+            Move (RoundEntryNumber(Self, asStill[iItem], 2) + 1) to iRounds
+            If (iRounds >= CI_BuilderMoreRounds) Begin
+                Move sName to asReleased[SizeOfArray(asReleased)]
+            End
+            Else Begin
+                Move (RoundEntry(Self, sName, RoundEntryNumber(Self, asStill[iItem], 1), iRounds)) to asWait[SizeOfArray(asWait)]
+            End
+        Loop
+        Function_Return asSettled
+    End_Function
+
+    // The methods of the last Add more tests round (MoreRoundFile) that a test was added for (MoreRoundSettled, by
+    // aMore: this analysis's MoreTests) go into the record sRecord; the others wait in the round's file, which is
+    // deleted once none does. A round's file without the numbers of tests (written before 2026-12-12 evening)
+    // goes into the record whole once a test file changed after the round started: one of asTestFiles (the analysis's
+    // test files), or a .pkg in the record's folder. asReleased: the methods that leave the rounds because
+    // CI_BuilderMoreRounds rounds added no test for them - in the record with a comment that says so. Returns how
+    // many names went into the record.
+    Function SettleMoreTestsRound String sRecord String[] asTestFiles tBuilderMoreTests[] ByRef aMore String[] ByRef asReleased Returns Integer
+        tRFSearchResult[] aFound
+        String[] asOut asDone asRound asSettled asWait asNone
+        String sRound sFolder
+        Integer iItem iAdded
+        DateTime dtStarted
+        Boolean bChanged bCounts bFinished bOk
+        Move asNone to asReleased
+        Get MoreRoundFile sRecord to sRound
+        If (vFilePathExists(sRound) = False) Begin
+            Function_Return 0
+        End
+        Get StubsRecordNames sRound to asRound
+        Move True to bCounts
+        For iItem from 0 to (SizeOfArray(asRound) - 1)
+            If (Pos("|", asRound[iItem]) = 0) Begin
+                Move False to bCounts
+            End
+        Loop
+        Get MoreRoundFinished sRound to bFinished
+        If (bCounts) Begin
+            Get MoreRoundSettled asRound (&aMore) bFinished (&asWait) (&asReleased) to asSettled
+        End
+        Else Begin
+            Move (rfFileDate(sRound)) to dtStarted
+            Move (Left(sRecord, RightPos("\", sRecord))) to sFolder
+            Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+            For iItem from 0 to (SizeOfArray(aFound) - 1)
+                Move (sFolder + aFound[iItem].sFilename) to asTestFiles[SizeOfArray(asTestFiles)]
+            Loop
+            Move False to bChanged
+            For iItem from 0 to (SizeOfArray(asTestFiles) - 1)
+                If (rfFileDate(asTestFiles[iItem]) > dtStarted) Begin
+                    Move True to bChanged
+                    Move (SizeOfArray(asTestFiles)) to iItem
+                End
+            Loop
+            If (bChanged = False) Begin
+                Function_Return 0
+            End
+            Move asRound to asSettled
+        End
+        If (vFilePathExists(sRecord)) Begin
+            Move (rfReadEncodedFileAsStringArray(sRecord)) to asOut
+        End
+        Else Begin
+            Move "// The methods an Add more tests round of DFUnitTestBuilder added tests for, one a line - or that rounds added" to asOut[0]
+            Move "// none for, said after the name. The next round gets the next ones on the Need more tests list. Delete a" to asOut[1]
+            Move "// line to have 3. Add more tests go through that method once more, add one to have it skip a method, and" to asOut[2]
+            Move "// delete the file to have it go through all of them once more." to asOut[3]
+        End
+        Get StubsRecordNames sRecord to asDone
+        Move 0 to iAdded
+        For iItem from 0 to (SizeOfArray(asSettled) - 1)
+            If (SearchArray(asSettled[iItem], asDone) = -1) Begin
+                Move asSettled[iItem] to asOut[SizeOfArray(asOut)]
+                Move asSettled[iItem] to asDone[SizeOfArray(asDone)]
+                Increment iAdded
+            End
+        Loop
+        For iItem from 0 to (SizeOfArray(asReleased) - 1)
+            If (SearchArray(asReleased[iItem], asDone) = -1) Begin
+                Move (asReleased[iItem] + "    // no test added in " + String(CI_BuilderMoreRounds) + " rounds of Add more tests") to asOut[SizeOfArray(asOut)]
+                Move asReleased[iItem] to asDone[SizeOfArray(asDone)]
+                Increment iAdded
+            End
+        Loop
+        If (iAdded > 0) Begin
+            Get WriteRecordLines sRecord asOut to bOk
+        End
+        If (SizeOfArray(asWait) = 0) Begin
+            Move (rfDeleteFile(sRound)) to bOk
+        End
+        // counted: the methods that wait, with their rounds - and without the finished line, for the next round
+        Else If (SizeOfArray(asSettled) > 0 or bFinished) Begin
+            Get WriteRecordLines sRound (MoreRoundLines(Self, asWait)) to bOk
+        End
+        Function_Return iAdded
+    End_Function
+
+    // asCalled (the coverage files' message names, msg_x / get_x / set_x, sorted) without the methods in asPending
+    // (PendingStubNames). Pure.
+    Function WithoutPending String[] asCalled String[] asPending Returns String[]
+        String[] asKept
+        Integer iItem
+        If (SizeOfArray(asPending) = 0) Begin
+            Function_Return asCalled
+        End
+        For iItem from 0 to (SizeOfArray(asCalled) - 1)
+            If (BinarySearchArray(Mid(asCalled[iItem], (Length(asCalled[iItem]) - 4), 5), asPending) < 0) Begin
+                Move asCalled[iItem] to asKept[SizeOfArray(asKept)]
+            End
+        Loop
+        Function_Return asKept
+    End_Function
+
+    // asWords sorted, each word once, joined by spaces; an empty word left out. Pure.
+    Function UniqueWordsJoined String[] asWords Returns String
+        String sPrev sJoined
+        Integer iWord
+        Move (SortArray(asWords)) to asWords
+        Move "" to sPrev
+        Move "" to sJoined
+        For iWord from 0 to (SizeOfArray(asWords) - 1)
+            If (asWords[iWord] <> sPrev and asWords[iWord] <> "") Begin
+                Move (sJoined + " " + asWords[iWord]) to sJoined
+            End
+            Move asWords[iWord] to sPrev
+        Loop
+        Function_Return (Trim(sJoined))
+    End_Function
+
+    // The published tests in a test file's lines asCode: one entry per test procedure - under a { Published = True }
+    // meta-tag, and without a TODO (a stub not filled in yet is no test) - with the lowercase words of its code, each
+    // once, joined by spaces. A test gets the words of the file's helpers it calls too - a Procedure or Function of the
+    // file that is no test, such as a ScanSnippet that calls the method under test - and of the helpers those call
+    // (2026-12-12: 15 tests that reached their method through a helper of their fixture counted for nothing). Read
+    // fast, line by line, as a large workspace has thousands of tests: a "//" comment is cut, but a string's words
+    // count - a test's messages name what it calls anyway. Pure.
+    Function TestWords String[] ByRef asCode Returns String[]
+        String[] asTests asWords asLineWords asHelperOf asHelperText asAll asHelperNames asHelperWords
+        Boolean[] abUsed
+        String sLow sName
+        Handle hoCoverage
+        Integer iItem iWord iPos iIdx iTest
+        Boolean bPublished bInMethod bIsTest bTodo bAdded
+
+        Get phoCoverage to hoCoverage
+        Move False to bPublished
+        Move False to bInMethod
+        Move False to bIsTest
+        Move False to bTodo
+        Move "" to sName
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            If (bInMethod and (asCode[iItem] contains "TODO")) Begin
+                Move True to bTodo
+            End
+            Move (Lowercase(Trim(Replaces((Character(9)), asCode[iItem], " ")))) to sLow
+            If (Left(sLow, 1) = "{") Begin
+                If ((sLow contains "published") and (sLow contains "true")) Begin
+                    Move True to bPublished
+                End
+            End
+            Else If (Left(sLow, 10) = "procedure " or Left(sLow, 9) = "function ") Begin
+                // its name: the word after the keyword - after "Set" for a Procedure Set
+                Move (Trim(Right(sLow, (Length(sLow) - Pos(" ", sLow))))) to sName
+                If (Left(sName, 4) = "set ") Begin
+                    Move (Trim(Right(sName, (Length(sName) - 4)))) to sName
+                End
+                Move (Pos(" ", sName)) to iPos
+                If (iPos > 0) Begin
+                    Move (Left(sName, (iPos - 1))) to sName
+                End
+                Move (bPublished and (Left(sLow, 10) = "procedure ")) to bIsTest
+                Move True to bInMethod
+                Move False to bPublished
+                Move False to bTodo
+                Move (ResizeArray(asWords, 0)) to asWords
+            End
+            Else If (Left(sLow, 13) = "end_procedure" or Left(sLow, 12) = "end_function") Begin
+                If (bInMethod) Begin
+                    If (bIsTest) Begin
+                        If (bTodo = False) Begin
+                            Move (UniqueWordsJoined(Self, asWords)) to asTests[SizeOfArray(asTests)]
+                        End
+                    End
+                    Else If (sName <> "") Begin
+                        Move sName to asHelperOf[SizeOfArray(asHelperOf)]
+                        Move (UniqueWordsJoined(Self, asWords)) to asHelperText[SizeOfArray(asHelperText)]
+                    End
+                End
+                Move False to bInMethod
+            End
+            Else If (bInMethod and sLow <> "" and Left(sLow, 2) <> "//") Begin
+                Move (Pos("//", sLow)) to iPos
+                If (iPos > 0) Begin
+                    Move (Left(sLow, (iPos - 1))) to sLow
+                End
+                Move (StrSplitToArray(RefWords(hoCoverage, sLow), " ")) to asLineWords
+                For iWord from 0 to (SizeOfArray(asLineWords) - 1)
+                    If (asLineWords[iWord] <> "") Begin
+                        Move asLineWords[iWord] to asWords[SizeOfArray(asWords)]
+                    End
+                Loop
+            End
+        Loop
+        If (SizeOfArray(asHelperOf) = 0) Begin
+            Function_Return asTests
+        End
+
+        // the helpers by name, sorted for BinarySearchArray; a name the file declares twice (two fixtures) has the
+        // words of both
+        Move (SortArray(asHelperOf)) to asAll
+        For iItem from 0 to (SizeOfArray(asAll) - 1)
+            If (SizeOfArray(asHelperNames) = 0) Begin
+                Move asAll[iItem] to asHelperNames[0]
+            End
+            Else If (asHelperNames[SizeOfArray(asHelperNames) - 1] <> asAll[iItem]) Begin
+                Move asAll[iItem] to asHelperNames[SizeOfArray(asHelperNames)]
+            End
+        Loop
+        For iIdx from 0 to (SizeOfArray(asHelperNames) - 1)
+            Move "" to asHelperWords[iIdx]
+        Loop
+        For iItem from 0 to (SizeOfArray(asHelperOf) - 1)
+            Move (BinarySearchArray(asHelperOf[iItem], asHelperNames)) to iIdx
+            If (iIdx >= 0) Begin
+                Move (Trim(asHelperWords[iIdx] + " " + asHelperText[iItem])) to asHelperWords[iIdx]
+            End
+        Loop
+
+        // each test: its words, those of each helper they name, and of each helper those name - each helper once
+        For iTest from 0 to (SizeOfArray(asTests) - 1)
+            Move (StrSplitToArray(asTests[iTest], " ")) to asWords
+            For iIdx from 0 to (SizeOfArray(asHelperNames) - 1)
+                Move False to abUsed[iIdx]
+            Loop
+            Move False to bAdded
+            Move 0 to iWord
+            While (iWord < SizeOfArray(asWords))
+                Move (BinarySearchArray(asWords[iWord], asHelperNames)) to iIdx
+                If (iIdx >= 0) Begin
+                    If (abUsed[iIdx] = False) Begin
+                        Move True to abUsed[iIdx]
+                        Move True to bAdded
+                        Move (StrSplitToArray(asHelperWords[iIdx], " ")) to asLineWords
+                        For iPos from 0 to (SizeOfArray(asLineWords) - 1)
+                            Move asLineWords[iPos] to asWords[SizeOfArray(asWords)]
+                        Loop
+                    End
+                End
+                Increment iWord
+            Loop
+            If (bAdded) Begin
+                Move (UniqueWordsJoined(Self, asWords)) to asTests[iTest]
+            End
+        Loop
+        Function_Return asTests
+    End_Function
+
+    // SortArray's order for MoreTests: first the methods a test names (iTests > 0), then those reached only through
+    // other methods - a workspace whose tests run whole programs end to end reaches most methods that way, and they
+    // are tested more than their count says. In each: the most ways through a method that its tests may not take
+    // first (its decisions + 1, less its tests), then the riskiest (iScore), then by file and line.
+    Function CompareMore tBuilderMoreTests More1 tBuilderMoreTests More2 Returns Integer
+        Integer iUntried1 iUntried2
+        If (More1.iTests > 0 and More2.iTests = 0) Begin
+            Function_Return (LT)
+        End
+        If (More1.iTests = 0 and More2.iTests > 0) Begin
+            Function_Return (GT)
+        End
+        Move (More1.Tested.iDecisions + 1 - More1.iTests) to iUntried1
+        Move (More2.Tested.iDecisions + 1 - More2.iTests) to iUntried2
+        If (iUntried1 > iUntried2) Begin
+            Function_Return (LT)
+        End
+        If (iUntried1 < iUntried2) Begin
+            Function_Return (GT)
+        End
+        If (More1.Tested.iScore > More2.Tested.iScore) Begin
+            Function_Return (LT)
+        End
+        If (More1.Tested.iScore < More2.Tested.iScore) Begin
+            Function_Return (GT)
+        End
+        If (More1.Tested.sFile < More2.Tested.sFile) Begin
+            Function_Return (LT)
+        End
+        If (More1.Tested.sFile > More2.Tested.sFile) Begin
+            Function_Return (GT)
+        End
+        If (More1.Tested.iLine < More2.Tested.iLine) Begin
+            Function_Return (LT)
+        End
+        If (More1.Tested.iLine > More2.Tested.iLine) Begin
+            Function_Return (GT)
+        End
+        Function_Return (EQ)
+    End_Function
+
+    // The methods worth a test that a test calls (aMethods, measured) and that decide more than their tests try:
+    // two decisions or more, and at least two of the ways through them (decisions + 1) more than the published
+    // tests that name them - asTestWords (TestWords: one entry per test, with the words of the helpers of its file it
+    // calls), each test's file in asTestFileOf. A method a test reaches only through other methods of the code under
+    // test has no test that names it. Most untried first (CompareMore). A name
+    // is matched as a word, so methods of the same name in two classes share one count. Pure.
+    Function MoreTests tCoverageMethod[] ByRef aMethods String[] ByRef asTestWords String[] ByRef asTestFileOf Returns tBuilderMoreTests[]
+        tBuilderMoreTests[] aMore
+        tBuilderMoreTests More
+        String[] asAll asNames asWords asFirstFile
+        Integer[] aiTests
+        Integer iItem iTest iWord iIdx
+
+        For iItem from 0 to (SizeOfArray(aMethods) - 1)
+            If (aMethods[iItem].eGroup = CG_Logic and aMethods[iItem].bCalled and aMethods[iItem].iDecisions >= 2) Begin
+                Move (Lowercase(aMethods[iItem].sName)) to asAll[SizeOfArray(asAll)]
+            End
+        Loop
+        If (SizeOfArray(asAll) = 0) Begin
+            Function_Return aMore
+        End
+        Move (SortArray(asAll)) to asAll
+        For iItem from 0 to (SizeOfArray(asAll) - 1)
+            If (SizeOfArray(asNames) = 0) Begin
+                Move asAll[iItem] to asNames[0]
+            End
+            Else If (asNames[SizeOfArray(asNames) - 1] <> asAll[iItem]) Begin
+                Move asAll[iItem] to asNames[SizeOfArray(asNames)]
+            End
+        Loop
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            Move 0 to aiTests[iItem]
+            Move "" to asFirstFile[iItem]
+        Loop
+
+        For iTest from 0 to (SizeOfArray(asTestWords) - 1)
+            Move (StrSplitToArray(asTestWords[iTest], " ")) to asWords
+            For iWord from 0 to (SizeOfArray(asWords) - 1)
+                Move (BinarySearchArray(asWords[iWord], asNames)) to iIdx
+                If (iIdx >= 0) Begin
+                    Move (aiTests[iIdx] + 1) to aiTests[iIdx]
+                    If (asFirstFile[iIdx] = "") Begin
+                        Move asTestFileOf[iTest] to asFirstFile[iIdx]
+                    End
+                End
+            Loop
+        Loop
+
+        For iItem from 0 to (SizeOfArray(aMethods) - 1)
+            If (aMethods[iItem].eGroup = CG_Logic and aMethods[iItem].bCalled and aMethods[iItem].iDecisions >= 2) Begin
+                Move (BinarySearchArray(Lowercase(aMethods[iItem].sName), asNames)) to iIdx
+                If (iIdx >= 0) Begin
+                    If ((aMethods[iItem].iDecisions + 1 - aiTests[iIdx]) >= 2) Begin
+                        Move aMethods[iItem] to More.Tested
+                        Move aiTests[iIdx] to More.iTests
+                        Move asFirstFile[iIdx] to More.sTestFile
+                        Move More to aMore[SizeOfArray(aMore)]
+                    End
+                End
+            End
+        Loop
+        Move (SortArray(aMore, Self, (RefFunc(CompareMore)))) to aMore
+        Function_Return aMore
+    End_Function
+
+    // Whether More is worth an Add more tests round: more than CI_BuilderMoreWorthPerTest decisions for each test that
+    // calls it by name. Not when no test calls it by name: the tests reach it through other methods. Pure.
+    Function IsMoreWorthARound tBuilderMoreTests More Returns Boolean
+        If (More.iTests <= 0) Begin
+            Function_Return False
+        End
+        Function_Return (More.Tested.iDecisions > (CI_BuilderMoreWorthPerTest * More.iTests))
+    End_Function
+
+    // aMore without the methods not worth an Add more tests round (IsMoreWorthARound), in its order. Pure.
+    Function MoreWorthTheRounds tBuilderMoreTests[] aMore Returns tBuilderMoreTests[]
+        tBuilderMoreTests[] aWorth
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(aMore) - 1)
+            If (IsMoreWorthARound(Self, aMore[iItem])) Begin
+                Move aMore[iItem] to aWorth[SizeOfArray(aWorth)]
+            End
+        Loop
+        Function_Return aWorth
+    End_Function
+
+    // How many of aMore are worth an Add more tests round (IsMoreWorthARound). Pure.
+    Function MoreWorthARound tBuilderMoreTests[] aMore Returns Integer
+        Integer iItem iWorth
+        Move 0 to iWorth
+        For iItem from 0 to (SizeOfArray(aMore) - 1)
+            If (IsMoreWorthARound(Self, aMore[iItem])) Begin
+                Increment iWorth
+            End
+        Loop
+        Function_Return iWorth
+    End_Function
+
+    // Why a tested method needs more tests, in plain words: "12 decisions, 2 tests call it". Pure.
+    Function MoreReason tBuilderMoreTests More Returns String
+        String sReason
+        Move (String(More.Tested.iDecisions) + " decisions, ") to sReason
+        If (More.iTests = 0) Begin
+            Function_Return (sReason + "no test calls it by name - the tests reach it only through other methods")
+        End
+        Function_Return (sReason + String(More.iTests) + If((More.iTests = 1), " test calls it", " tests call it"))
+    End_Function
+
+End_Class

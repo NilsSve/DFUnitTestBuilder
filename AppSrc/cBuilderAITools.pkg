@@ -1,0 +1,220 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderAITools.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : AIToolNames are the command-line AI tools, AIToolCommandLine finds the chosen one's program,
+//               AIToolParameters starts it in a console window; and the texts about one that is still working.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderKeptTests.pkg       // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists, vFolderFormat
+
+Class cBuilderAITools is a cBuilderKeptTests
+
+    // The AI coding tools step 3 can start in a console window, with its first instruction: the command-line ones,
+    // then Other... - any tool, its command line typed by the user. Pure.
+    Function AIToolNames Returns String[]
+        String[] asNames
+        Move CS_BuilderAIToolClaude to asNames[0]
+        Move CS_BuilderAIToolCodex to asNames[1]
+        Move CS_BuilderAIToolAntigravity to asNames[2]
+        Move CS_BuilderAIToolCopilot to asNames[3]
+        Move CS_BuilderAIToolOther to asNames[4]
+        Function_Return asNames
+    End_Function
+
+    // The program an AI tool of AIToolNames starts with - claude, codex, agy, copilot - and how it is given its
+    // first instruction (CS_BuilderPromptMark) and then stays open for the user's answers, as each tool's own
+    // documentation says: Antigravity CLI (agy --help: -i, --prompt-interactive) and Copilot CLI need -i for that, Claude Code and Codex take the instruction as
+    // is - Codex after the arguments that let it write in the workspace (CS_BuilderCodexArguments). "" for Other...
+    // and an unknown name. Pure.
+    Function AIToolProgram String sTool Returns String
+        Case Begin
+            Case (sTool = CS_BuilderAIToolClaude)
+                Function_Return "claude"
+            Case (sTool = CS_BuilderAIToolCodex)
+                Function_Return "codex"
+            Case (sTool = CS_BuilderAIToolAntigravity)
+                Function_Return "agy"
+            Case (sTool = CS_BuilderAIToolCopilot)
+                Function_Return "copilot"
+        Case End
+        Function_Return ""
+    End_Function
+
+    // What an AI tool of AIToolNames is given on its command line, with CS_BuilderPromptMark where its first instruction
+    // goes (AIToolProgram says why each is as it is). Pure.
+    Function AIToolArguments String sTool Returns String
+        If (sTool = CS_BuilderAIToolAntigravity or sTool = CS_BuilderAIToolCopilot) Begin
+            Function_Return ('-i "' + CS_BuilderPromptMark + '"')
+        End
+        If (sTool = CS_BuilderAIToolCodex) Begin
+            Function_Return (CS_BuilderCodexArguments + ' "' + CS_BuilderPromptMark + '"')
+        End
+        If (AIToolProgram(Self, sTool) <> "") Begin
+            Function_Return ('"' + CS_BuilderPromptMark + '"')
+        End
+        Function_Return ""
+    End_Function
+
+    // The program an Other... command line starts: its first word, or the text between its first pair of double
+    // quotes when it starts with one ("C:\My Tools\tool.exe" -x). "" for an empty command line. Pure.
+    Function AIOwnCommandProgram String sCommand Returns String
+        Integer iPos
+        Move (Trim(sCommand)) to sCommand
+        If (Left(sCommand, 1) = '"') Begin
+            Move (Right(sCommand, (Length(sCommand) - 1))) to sCommand
+            Move (Pos('"', sCommand)) to iPos
+            If (iPos = 0) Begin
+                Function_Return (Trim(sCommand))
+            End
+            Function_Return (Trim(Left(sCommand, (iPos - 1))))
+        End
+        Move (Pos(" ", sCommand)) to iPos
+        If (iPos = 0) Begin
+            Function_Return sCommand
+        End
+        Function_Return (Left(sCommand, (iPos - 1)))
+    End_Function
+
+    // The file the program sProgram of an Other... command line (AIOwnCommandProgram) is: a path as it is given, or
+    // a name looked for in AIToolFolders - with .exe, .cmd, .bat or .com added when it has no extension, as cmd.exe
+    // does. "" when this computer does not have it.
+    Function AIOwnProgramFile String sProgram Returns String
+        String sFolder sName
+        String[] asFolders asExtensions
+        Integer iItem iExtension
+        Boolean bExtension
+
+        Move (Trim(sProgram)) to sProgram
+        If (sProgram = "") Begin
+            Function_Return ""
+        End
+        Move (RightPos(".", sProgram) > RightPos("\", sProgram)) to bExtension
+        Move "" to asExtensions[0]
+        If (bExtension = False) Begin
+            Move ".exe" to asExtensions[0]
+            Move ".cmd" to asExtensions[1]
+            Move ".bat" to asExtensions[2]
+            Move ".com" to asExtensions[3]
+        End
+        // A path: the file itself, nothing looked for
+        If (Pos("\", sProgram) > 0 or Pos(":", sProgram) > 0) Begin
+            For iExtension from 0 to (SizeOfArray(asExtensions) - 1)
+                If (vFilePathExists(sProgram + asExtensions[iExtension])) Begin
+                    Function_Return (sProgram + asExtensions[iExtension])
+                End
+            Loop
+            Function_Return ""
+        End
+        Get AIToolFolders to asFolders
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Trim(Replaces('"', asFolders[iItem], ""))) to sFolder
+            If (sFolder <> "") Begin
+                Move (vFolderFormat(sFolder)) to sFolder
+                For iExtension from 0 to (SizeOfArray(asExtensions) - 1)
+                    Move (sFolder + sProgram + asExtensions[iExtension]) to sName
+                    If (vFilePathExists(sName)) Begin
+                        Function_Return sName
+                    End
+                Loop
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // True when the program an Other... command line starts is on this computer (AIOwnProgramFile), or the line
+    // starts with a command cmd.exe has built in (start, call): those it runs without a file.
+    Function AIOwnCommandFound String sCommand Returns Boolean
+        String sProgram
+        Get AIOwnCommandProgram sCommand to sProgram
+        If (sProgram = "") Begin
+            Function_Return False
+        End
+        If (Lowercase(sProgram) = "start" or Lowercase(sProgram) = "call") Begin
+            Function_Return True
+        End
+        Function_Return (AIOwnProgramFile(Self, sProgram) <> "")
+    End_Function
+
+    // The command line that starts the AI tool sTool, CS_BuilderPromptMark where its first instruction goes: its
+    // program found (AIToolFile), in quotes, and its arguments; for Other... the user's own command line sOwn. ""
+    // when the tool is not on this computer.
+    Function AIToolCommandLine String sTool String sOwn Returns String
+        String sFile
+        If (sTool = CS_BuilderAIToolOther) Begin
+            Function_Return (Trim(sOwn))
+        End
+        Get AIToolFile (AIToolProgram(Self, sTool)) to sFile
+        If (sFile = "") Begin
+            Function_Return ""
+        End
+        Function_Return ('"' + sFile + '" ' + AIToolArguments(Self, sTool))
+    End_Function
+
+    // The parameters for cmd.exe that run the command line sCommand (AIToolCommandLine) with the first instruction
+    // sPrompt in place of CS_BuilderPromptMark - one argument: a double quote in it becomes a single one - in a
+    // console window that stays open after it ends (/k): its last words stay readable. Pure.
+    Function AIToolParameters String sCommand String sPrompt Returns String
+        Function_Return ('/k "' + Replaces(CS_BuilderPromptMark, sCommand, Replaces('"', sPrompt, "'")) + '"')
+    End_Function
+
+    // How long ago an AI tool was started, in a sentence's words: "less than a minute ago", "1 minute ago",
+    // "12 minutes ago", "1 hour 5 minutes ago". Pure.
+    Function AIStartedAgoText Integer iSecs Returns String
+        Integer iMinutes iHours
+        String sText
+
+        If (iSecs < 60) Begin
+            Function_Return "less than a minute ago"
+        End
+        Move (iSecs / 60) to iMinutes
+        Move (iMinutes / 60) to iHours
+        Move (Mod(iMinutes, 60)) to iMinutes
+        Move "" to sText
+        If (iHours > 0) Begin
+            Move (String(iHours) + If((iHours = 1), " hour", " hours")) to sText
+            If (iMinutes = 0) Begin
+                Function_Return (sText + " ago")
+            End
+            Move (sText + " ") to sText
+        End
+        Function_Return (sText + String(iMinutes) + If((iMinutes = 1), " minute", " minutes") + " ago")
+    End_Function
+
+    // The line above the Instructions while an AI tool that step 3 started still works (2026-12-26): sTool as it is
+    // named at the start of a sentence ("Claude Code"), started iSecs ago. Pure.
+    Function AIWorkingText String sTool Integer iSecs Returns String
+        Function_Return (sTool + " is still working in its own window - it was started " + AIStartedAgoText(Self, iSecs) + ;
+            ". Until it says it has finished, or its window is closed, steps 1 to 4 ask before they start.")
+    End_Function
+
+    // The question a step asks while an AI tool that step 3 started still works (2026-12-26): sStep the step's button as
+    // it reads ("4. Run tests"); bWatched whether the builder sees the tool's window - when it does not, only the tool
+    // saying it has finished ends the question, so the answer Yes ends it too. Pure.
+    Function AIStillWorkingQuestion String sTool String sStep Integer iSecs Boolean bWatched Returns String
+        String sCRLF sText
+
+        Move (Character(13) + Character(10)) to sCRLF
+        Move (sTool + " is still working in its own window. It was started " + AIStartedAgoText(Self, iSecs) + ;
+            ", and it has not said yet that it has finished." + sCRLF + sCRLF + ;
+            "Start " + sStep + " anyway? The AI tool may still be changing the test files.") to sText
+        If (sStep contains "3.") Begin
+            Move (sText + " A second AI tool would work on the same files.") to sText
+        End
+        If (bWatched) Begin
+            Move (sText + sCRLF + sCRLF + "If it has stopped, close its window: then the steps no longer ask.") to sText
+        End
+        Else Begin
+            Move (sText + sCRLF + sCRLF + "The builder cannot see the AI tool's window. If you answer Yes, the steps no longer ask.") to sText
+        End
+        Function_Return sText
+    End_Function
+
+End_Class

@@ -1,6 +1,16 @@
-﻿// oTestBuilder-Tests.pkg - cTestBuilder: the INI reading and the paths it makes (pure), and then a whole run on two
-// small workspaces written to the temp folder - one in the INI format of earlier releases, one a DataFlex 26 JSON
-// workspace: the files found, the analysis, the report and the stub files.
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oTestBuilder-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-06
+//
+// Description : cTestBuilder: the INI reading and the paths it makes (pure), and then a whole run on two small workspaces
+//               written to the temp folder - one in the INI format of earlier releases, one a DataFlex 26 JSON workspace:
+//               the files found, the analysis, the report and the stub files.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
 
     Object oTestBuilder_Tests is a cTestFixture
         Set psTestFixtureName to "Test builder"
@@ -1153,7 +1163,7 @@
         Procedure TestBuilder_NumberedStubs
             tBuilderResult Analysis
             tBuilderLeftStub[] aStubs aAsked aNone
-            String[] asLines asNames asSeen
+            String[] asLines asNames
             String sRoot sAll
             Boolean bOk
 

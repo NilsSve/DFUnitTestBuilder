@@ -1,23 +1,34 @@
-﻿// BuilderFoundBugsDialog.dg - the found bugs of the last '4. Run tests': the tests marked // Shows a bug:, which fail
-// until the code under test is fixed. The list on top; under it, the one chosen - its test, file, bug and how it
-// fails - and its test's code, with its line numbers. 'Show in Explorer' opens its test file's folder, the file
-// selected. Read only.
+﻿//****************************************************************************
+// $Module type: Dialog
+// $Module name: BuilderFoundBugsDialog.dg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-13
 //
-// A FlexTron dialog (cFTModalPanel, RDCFlexTron, since 2026-12-19): the list stays a CodeJock grid and the code a
-// native edit; the buttons are framework buttons (cFTWebButton) on a grid host of 8 px columns (cFTGridHost).
+// Description : The found bugs of the last '4. Run tests': the tests marked // Shows a bug:, which fail until the code
+//               under test is fixed. The list on top; under it, the one chosen - its test, file, bug and how it fails -
+//               and its test's code, with its line numbers. 'Show in Explorer' opens its test file's folder, the file
+//               selected. Read only.
 //
-// Main access message:  'Send ShowFoundBugs'
-Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+//               A FlexTron dialog (cBuilderDialog, since 2026-12-19): the list stays a CodeJock grid and the code a
+//               native edit; the buttons are framework buttons (cFTWebButton) on a grid host of 8 px columns
+//               (cFTGridHost).
+//
+//               Main access message:  'Send ShowFoundBugs'
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderDialog.pkg              // the FlexTron look, and the dark title bar
 Use cTextEdit.pkg
 Use cFTGridHost.pkg                 // the buttons' host - a grid of 8 px columns (RDCFlexTron)
 Use FTAllWebControlClasses.pkg      // cFTWebButton - Show in Explorer and Close
-Use cCJGrid.pkg
+Use cBuilderGrid.pkg                // the list, in the theme's colours
 Use cCJGridColumn.pkg
 Use vWin32fh.pkg                    // vShellExecute
-Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid, FTInfoBox
+Use FTMessageBox.dg                 // FTInfoBox, FTYesNoBox (RDCFlexTron)
 Use cTestBuilder.pkg
 
-Object oBuilderFoundBugsDialog is a cFTModalPanel
+Object oBuilderFoundBugsDialog is a cBuilderDialog
     Set Label to "Found bugs"
     Set Size to 300 640
     Set piMinSize to 150 320
@@ -62,13 +73,10 @@ Object oBuilderFoundBugsDialog is a cFTModalPanel
         Set Value of oCode_edt to (StrJoinFromArray(asLines, (Character(13) + Character(10))))
     End_Procedure
 
-    Object oBugs_grd is a cCJGrid
+    Object oBugs_grd is a cBuilderGrid
         Set Size to 96 628
         Set Location to 6 6
         Set peAnchors to anTopLeftRight
-        Set pbReadOnly to True
-        Set pbFocusSubItems to False
-        Set pbSelectionEnable to True
 
         Object oTest_col is a cCJGridColumn
             Set piWidth to 330
@@ -127,11 +135,6 @@ Object oBuilderFoundBugsDialog is a cFTModalPanel
         Procedure Activating
             Forward Send Activating
             Send LoadBugs
-        End_Procedure
-
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send BuilderDarkGrid Self
         End_Procedure
     End_Object
 
@@ -213,24 +216,15 @@ Object oBuilderFoundBugsDialog is a cFTModalPanel
 
     On_Key kCancel Send Close_Panel
 
-    // In the dark theme the title bar is dark too - once the window exists. The first found bug shows, as its row is
+    // The first found bug shows, as its row is
     // the one chosen.
     Procedure Page Integer iPageObject
         tBuilderTestFailure[] aBugs
         Forward Send Page iPageObject
         Get paBugs to aBugs
-        Send BuilderDarkTitleBar (Window_Handle(Self))
         Set Label to ("Found bugs - " + String(SizeOfArray(aBugs)) + If((SizeOfArray(aBugs) = 1), " test that found a bug", " tests that found a bug") + ;
             " in the code under test - they fail until the code is fixed")
         Send ShowBug (If((SelectedBug(Self) >= 0), SelectedBug(Self), 0))
-    End_Procedure
-
-    Procedure End_Construct_Object
-        Forward Send End_Construct_Object
-        Send BuilderDarkView Self
-        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too: BuilderDarkView gives the
-        // panel the native view grey, and the host stood out on it as a patch of another colour
-        Set Color to (FTWebBg())
     End_Procedure
 
 End_Object

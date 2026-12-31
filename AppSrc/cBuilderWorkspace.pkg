@@ -1,0 +1,894 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderWorkspace.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : ReadWorkspace reads a .sws file (DataFlex 26 JSON, or the INI format of earlier releases with its
+//               .ws file) for the folders that matter: the source folders (AppSrc and DDSrc) and the Programs
+//               folder. The changes to a workspace file are made here as text; writing them is cBuilderDFUnit's and
+//               cBuilderKeptTests'.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderRunner.pkg          // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists, vFolderExists, vFolderFormat
+Use RefactorFileIO.pkg          // rfFileSearch, tRFSearchResult - DFSourceReader
+Use SwsFileReader.pkg           // rfCanonicalPath, rfReadSwsJsonFile - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+Use cJsonObject.pkg             // cJsonObject
+
+Class cBuilderWorkspace is a cBuilderRunner
+
+    // The value of sKey in section sSection of an INI file's lines; "" when it is not there. Section and key in
+    // any case; a ";" comment line is skipped. Pure.
+    Function IniValue String[] ByRef asLines String sSection String sKey Returns String
+        String sLine sLow sCurrent
+        Integer iItem iPos
+
+        Move ("[" + Lowercase(sSection) + "]") to sSection
+        Move (Lowercase(sKey)) to sKey
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            Move (Lowercase(sLine)) to sLow
+            If (Left(sLine, 1) = "[") Begin
+                Move sLow to sCurrent
+            End
+            Else If (sCurrent = sSection and Left(sLine, 1) <> ";") Begin
+                Move (Pos("=", sLine)) to iPos
+                If (iPos > 0) Begin
+                    If (Trim(Left(sLow, (iPos - 1))) = sKey) Begin
+                        Function_Return (Trim(Mid(sLine, Length(sLine), (iPos + 1))))
+                    End
+                End
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The values of the keys in section sSection of an INI file's lines, in their order. Pure.
+    Function IniSectionValues String[] asLines String sSection Returns String[]
+        String[] asValues
+        String sLine sCurrent
+        Integer iItem iPos
+
+        Move ("[" + Lowercase(sSection) + "]") to sSection
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            If (Left(sLine, 1) = "[") Begin
+                Move (Lowercase(sLine)) to sCurrent
+            End
+            Else If (sCurrent = sSection and Left(sLine, 1) <> ";") Begin
+                Move (Pos("=", sLine)) to iPos
+                If (iPos > 0) Begin
+                    Move (Trim(Mid(sLine, Length(sLine), (iPos + 1)))) to asValues[SizeOfArray(asValues)]
+                End
+            End
+        Loop
+        Function_Return asValues
+    End_Function
+
+    // The next free key sPrefix<N> in section sSection - Project3 after Project0..Project2, Lib6 after Lib5 - or
+    // sPrefix<iFirst> when the section has none. Pure.
+    Function IniNextKey String[] asLines String sSection String sPrefix Integer iFirst Returns String
+        String sLine sLow sCurrent sKey sLowPrefix
+        Integer iItem iPos iNumber iNext
+        Boolean bNumber
+
+        Move ("[" + Lowercase(sSection) + "]") to sSection
+        Move (Lowercase(sPrefix)) to sLowPrefix
+        Move iFirst to iNext
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            Move (Lowercase(sLine)) to sLow
+            If (Left(sLine, 1) = "[") Begin
+                Move sLow to sCurrent
+            End
+            Else If (sCurrent = sSection) Begin
+                Move (Pos("=", sLow)) to iPos
+                If (iPos > 0) Begin
+                    Move (Trim(Left(sLow, (iPos - 1)))) to sKey
+                    // the Get form: IsWholeNumber is defined further down
+                    Get IsWholeNumber (Mid(sKey, Length(sKey), (Length(sPrefix) + 1))) to bNumber
+                    If (Left(sKey, Length(sLowPrefix)) = sLowPrefix and bNumber) Begin
+                        Move (Mid(sKey, Length(sKey), (Length(sLowPrefix) + 1))) to iNumber
+                        If (iNumber >= iNext) Begin
+                            Move (iNumber + 1) to iNext
+                        End
+                    End
+                End
+            End
+        Loop
+        Function_Return (sPrefix + String(iNext))
+    End_Function
+
+    // An INI file's lines with sKey=sValue in section sSection: the key's line changed when it is there (its name
+    // kept as written), else a line added after the section's last one; the section added at the end of the file when
+    // it is not there. Pure.
+    Function IniLinesWithValue String[] asLines String sSection String sKey String sValue Returns String[]
+        String sLine sLow sCurrent sWanted
+        Integer iItem iPos iEnd iLast
+
+        Move ("[" + Lowercase(sSection) + "]") to sWanted
+        Move -1 to iEnd
+        Move "" to sCurrent
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Trim(asLines[iItem])) to sLine
+            Move (Lowercase(sLine)) to sLow
+            If (Left(sLine, 1) = "[") Begin
+                Move sLow to sCurrent
+                If (sLow = sWanted) Begin
+                    Move (iItem + 1) to iEnd
+                End
+            End
+            Else If (sCurrent = sWanted) Begin
+                If (sLine <> "") Begin
+                    Move (iItem + 1) to iEnd
+                End
+                Move (Pos("=", sLine)) to iPos
+                If (iPos > 0 and Left(sLine, 1) <> ";") Begin
+                    If (Trim(Left(sLow, (iPos - 1))) = Lowercase(sKey)) Begin
+                        Move (Trim(Left(sLine, (iPos - 1))) + "=" + sValue) to asLines[iItem]
+                        Function_Return asLines
+                    End
+                End
+            End
+        Loop
+        If (iEnd >= 0) Begin
+            Function_Return (InsertInArray(asLines, iEnd, (sKey + "=" + sValue)))
+        End
+        // a new section: before the empty lines the file ends with (the line end after its last line)
+        Move (SizeOfArray(asLines)) to iLast
+        While (iLast > 0 and Trim(asLines[iLast - 1]) = "")
+            Decrement iLast
+        Loop
+        Move (InsertInArray(asLines, iLast, ("[" + sSection + "]"))) to asLines
+        Function_Return (InsertInArray(asLines, (iLast + 1), (sKey + "=" + sValue)))
+    End_Function
+
+    // An INI workspace file's lines (DataFlex 25 and earlier) with, when bAddProject, the test program among its
+    // [Projects] - by its name, as the others are: the compiler finds it on the source path - and, when sLibrary is
+    // not "", that library among its [Libraries] when none of them is DFUnit. What is there is kept. Pure.
+    Function IniSwsWithTestProgram String[] asSws Boolean bAddProject String sLibrary Returns String[]
+        String[] asValues
+        String sValue
+        Integer iItem
+        Boolean bThere
+
+        If (bAddProject) Begin
+            Move False to bThere
+            Get IniSectionValues asSws "Projects" to asValues
+            For iItem from 0 to (SizeOfArray(asValues) - 1)
+                Move (Replaces("/", asValues[iItem], "\")) to sValue
+                Move (Lowercase(Mid(sValue, Length(sValue), (RightPos("\", sValue) + 1)))) to sValue
+                If (sValue = Lowercase(CS_BuilderTestProgram)) Begin
+                    Move True to bThere
+                End
+            Loop
+            If (bThere = False) Begin
+                Get IniLinesWithValue asSws "Projects" (IniNextKey(Self, asSws, "Projects", "Project", 0)) CS_BuilderTestProgram to asSws
+            End
+        End
+        If (sLibrary <> "") Begin
+            Move False to bThere
+            Get IniSectionValues asSws "Libraries" to asValues
+            For iItem from 0 to (SizeOfArray(asValues) - 1)
+                If (Lowercase(asValues[iItem]) contains "dfunit") Begin
+                    Move True to bThere
+                End
+            Loop
+            If (bThere = False) Begin
+                Get IniLinesWithValue asSws "Libraries" (IniNextKey(Self, asSws, "Libraries", "Lib", 1)) sLibrary to asSws
+            End
+        End
+        Function_Return asSws
+    End_Function
+
+    // An INI workspace's .ws file lines (Programs\Config.ws) with each folder of asFolders - from the home folder,
+    // "\" or "/" - among its source folders, AppSrcPath=, when it is not there already. Pure.
+    Function IniWsWithSourceFolders String[] asWs String[] asFolders Returns String[]
+        String[] asNamed asLow
+        String sPath sFolder sLow
+        Integer iItem
+        Boolean bChanged
+
+        Get IniValue (&asWs) "Workspace" "AppSrcPath" to sPath
+        Move (StrSplitToArray(sPath, ";")) to asNamed
+        For iItem from 0 to (SizeOfArray(asNamed) - 1)
+            Move (Lowercase(Trim(asNamed[iItem]))) to sFolder
+            If (Left(sFolder, 2) = ".\") Begin
+                Move (Mid(sFolder, Length(sFolder), 3)) to sFolder
+            End
+            If (Right(sFolder, 1) = "\") Begin
+                Move (Left(sFolder, (Length(sFolder) - 1))) to sFolder
+            End
+            Move sFolder to asLow[SizeOfArray(asLow)]
+        Loop
+        Move False to bChanged
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Replaces("/", Trim(asFolders[iItem]), "\")) to sFolder
+            // compared as the folders named are: without ".\" before it or "\" after it
+            Move (Lowercase(sFolder)) to sLow
+            If (Left(sLow, 2) = ".\") Begin
+                Move (Mid(sLow, Length(sLow), 3)) to sLow
+            End
+            If (Right(sLow, 1) = "\") Begin
+                Move (Left(sLow, (Length(sLow) - 1))) to sLow
+            End
+            If (sLow <> "" and SearchArray(sLow, asLow) = -1) Begin
+                Move (If((Trim(sPath) = ""), sFolder, (sPath + ";" + sFolder))) to sPath
+                Move sLow to asLow[SizeOfArray(asLow)]
+                Move True to bChanged
+            End
+        Loop
+        If (bChanged = False) Begin
+            Function_Return asWs
+        End
+        Function_Return (IniLinesWithValue(Self, asWs, "Workspace", "AppSrcPath", sPath))
+    End_Function
+
+    // The DFUnit library file of DataFlex sVersion's workspaces, as the workspace file names it under [Libraries]
+    // (CS_BuilderDFUnitIniFolder + DFUnit-<release>.sws); "" for a release DFUnit has no such file for. Pure.
+    Function DFUnitIniLibrary String sVersion Returns String
+        Move (Trim(sVersion)) to sVersion
+        If (sVersion = "" or SearchArray(sVersion, (StrSplitToArray(CS_BuilderDFUnitIniVersions, ","))) = -1) Begin
+            Function_Return ""
+        End
+        Function_Return (CS_BuilderDFUnitIniFolder + "\DFUnit-" + sVersion + ".sws")
+    End_Function
+
+    { Visibility=Private }
+    Function LowercaseFolders String[] asFolders Returns String[]
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Lowercase(asFolders[iItem])) to asFolders[iItem]
+        Loop
+        Function_Return asFolders
+    End_Function
+
+    // The folders of a ";"-separated path list (AppSrcPath=.\AppSrc;.\Tests), full, each once, in order. Pure.
+    Procedure AddFolders String sList String sBase String[] ByRef asFolders
+        String[] asParts
+        String sFolder
+        Integer iItem
+
+        Move (StrSplitToArray(sList, ";")) to asParts
+        For iItem from 0 to (SizeOfArray(asParts) - 1)
+            Get FullFolder asParts[iItem] sBase to sFolder
+            If (sFolder <> "" and SearchArray(Lowercase(sFolder), (LowercaseFolders(Self, asFolders))) = -1) Begin
+                Move sFolder to asFolders[SizeOfArray(asFolders)]
+            End
+        Loop
+    End_Procedure
+
+    // The folders an INI-format workspace's .ws file (asWs, the file at sWsFile) names: Home= is taken from the
+    // .ws file's folder, the rest from Home. Pure.
+    Procedure ReadWsLines String[] ByRef asWs String sWsFile tBuilderWorkspace ByRef WS
+        String sWsFolder sHome
+
+        Move (Left(sWsFile, RightPos("\", sWsFile))) to sWsFolder
+        Get IniValue (&asWs) "Workspace" "Home" to sHome
+        If (sHome = "") Begin
+            Move ".." to sHome
+        End
+        Get FullFolder sHome sWsFolder to WS.sHome
+        Send AddFolders (IniValue(Self, &asWs, "Workspace", "AppSrcPath")) WS.sHome (&WS.asSourceFolders)
+        Send AddFolders (IniValue(Self, &asWs, "Workspace", "DDSrcPath")) WS.sHome (&WS.asSourceFolders)
+        Get FullFolder (IniValue(Self, &asWs, "Workspace", "ProgramPath")) WS.sHome to WS.sPrograms
+        Get FilelistPath (IniValue(Self, &asWs, "Workspace", "FileList")) WS.sHome to WS.sFilelist
+    End_Procedure
+
+    // The full path of a workspace's Filelist.cfg, from what its .sws or .ws file says (sNamed: "Data\Filelist.cfg",
+    // relative to sHome, or a full path); Data\Filelist.cfg when it says nothing. Pure.
+    Function FilelistPath String sNamed String sHome Returns String
+        Move (Trim(Replaces("/", sNamed, "\"))) to sNamed
+        If (sNamed = "") Begin
+            Move "Data\Filelist.cfg" to sNamed
+        End
+        If (Mid(sNamed, 1, 2) = ":" or Left(sNamed, 2) = "\\") Begin
+            Function_Return sNamed
+        End
+        Function_Return (rfCanonicalPath(vFolderFormat(sHome) + sNamed))
+    End_Function
+
+    // The source folder of a DataFlex 26 workspace whose .sws names none, as df-cli config takes it (measured
+    // 2026-12-30): AppSrc when the home folder sHome has one, else "." - the home folder itself, as in a library that
+    // keeps its packages there (DFAbout).
+    Function DefaultSourceFolder String sHome Returns String
+        If (vFolderExists(vFolderFormat(sHome) + "AppSrc")) Begin
+            Function_Return "AppSrc"
+        End
+        Function_Return "."
+    End_Function
+
+    // Whether the DataFlex 26 workspace file sSwsFile names its source folders ("appSrc" under "paths").
+    { Visibility=Private }
+    Function SwsNamesSourceFolder String sSwsFile Returns Boolean
+        Handle hoJson hoPaths hoAppSrc
+        Boolean bNamed
+        Integer iItem
+
+        Move False to bNamed
+        Get Create (RefClass(cJsonObject)) to hoJson
+        If (ParseString(hoJson, StrJoinFromArray(rfReadEncodedFileAsStringArray(sSwsFile), Character(10)))) Begin
+            If (JsonType(hoJson) = jsonTypeObject) Begin
+                For iItem from 0 to (MemberCount(hoJson) - 1)
+                    If (MemberNameByIndex(hoJson, iItem) = "paths") Begin
+                        Get MemberByIndex of hoJson iItem to hoPaths
+                    End
+                Loop
+            End
+        End
+        If (hoPaths <> 0) Begin
+            If (JsonType(hoPaths) = jsonTypeObject) Begin
+                For iItem from 0 to (MemberCount(hoPaths) - 1)
+                    If (MemberNameByIndex(hoPaths, iItem) = "appSrc") Begin
+                        Get MemberByIndex of hoPaths iItem to hoAppSrc
+                        Move (JsonType(hoAppSrc) = jsonTypeString or MemberCount(hoAppSrc) > 0) to bNamed
+                        Send Destroy of hoAppSrc
+                    End
+                Loop
+            End
+            Send Destroy of hoPaths
+        End
+        Send Destroy of hoJson
+        Function_Return bNamed
+    End_Function
+
+    // The workspace a .sws file describes. WS.sError says, in plain words, why it could not be read.
+    Function ReadWorkspace String sSwsFile Returns tBuilderWorkspace
+        tBuilderWorkspace WS
+        tSwsFile Sws
+        String[] asSws asWs
+        String sSwsFolder sWsFile sFirst sAppSrc sProject
+        Integer iItem iProject
+
+        Move (Trim(sSwsFile)) to sSwsFile
+        Move sSwsFile to WS.sSwsFile
+        Move (Mid(sSwsFile, Length(sSwsFile), (RightPos("\", sSwsFile) + 1))) to WS.sName
+        If (Lowercase(Right(WS.sName, 4)) = ".sws") Begin
+            Move (Left(WS.sName, (Length(WS.sName) - 4))) to WS.sName
+        End
+        If (sSwsFile = "" or vFilePathExists(sSwsFile) = False) Begin
+            Move ("The workspace file was not found: " + sSwsFile) to WS.sError
+            Function_Return WS
+        End
+        Move (Left(sSwsFile, RightPos("\", sSwsFile))) to sSwsFolder
+        Move (rfReadEncodedFileAsStringArray(sSwsFile)) to asSws
+        Move "" to sFirst
+        For iItem from 0 to (SizeOfArray(asSws) - 1)
+            If (sFirst = "") Begin
+                Move (Left(Trim(asSws[iItem]), 1)) to sFirst
+            End
+        Loop
+
+        If (sFirst = "{") Begin
+            // DataFlex 26: the paths are in the .sws, relative to its folder (missing ones are the defaults)
+            Move (rfReadSwsJsonFile(sSwsFile)) to Sws
+            If (Sws.sDfVersion = "") Begin
+                Move ("The workspace file could not be read: " + sSwsFile + " is not a DataFlex 26 workspace file (JSON).") to WS.sError
+                Function_Return WS
+            End
+            Move Sws.sDfVersion to WS.sDfVersion
+            Move (vFolderFormat(sSwsFolder)) to WS.sHome
+            // DFSourceReader answers AppSrc when the .sws names no source folder; DataFlex takes the home folder when
+            // there is no AppSrc folder (DefaultSourceFolder)
+            If (DefaultSourceFolder(Self, WS.sHome) = "." and SwsNamesSourceFolder(Self, sSwsFile) = False) Begin
+                Move (ResizeArray(Sws.Paths.asAppSrc, 1)) to Sws.Paths.asAppSrc
+                Move "." to Sws.Paths.asAppSrc[0]
+            End
+            For iItem from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
+                Send AddFolders Sws.Paths.asAppSrc[iItem] WS.sHome (&WS.asSourceFolders)
+            Loop
+            For iItem from 0 to (SizeOfArray(Sws.Paths.asDdSrc) - 1)
+                Send AddFolders Sws.Paths.asDdSrc[iItem] WS.sHome (&WS.asSourceFolders)
+            Loop
+            // A program in a folder of its own under AppSrc ("Grids/Grids.src"): its folder is source too - the
+            // compiler finds a program's own files there
+            For iItem from 0 to (SizeOfArray(Sws.Paths.asAppSrc) - 1)
+                Get FullFolder Sws.Paths.asAppSrc[iItem] WS.sHome to sAppSrc
+                For iProject from 0 to (SizeOfArray(Sws.aProjects) - 1)
+                    Move (Replaces("/", Trim(Sws.aProjects[iProject].sName), "\")) to sProject
+                    If (RightPos("\", sProject) > 0 and sAppSrc <> "") Begin
+                        If (vFilePathExists(sAppSrc + sProject)) Begin
+                            Send AddFolders (Left(sProject, (RightPos("\", sProject) - 1))) sAppSrc (&WS.asSourceFolders)
+                        End
+                    End
+                Loop
+            Loop
+            If (SizeOfArray(Sws.Paths.asPrograms) > 0) Begin
+                Get FullFolder Sws.Paths.asPrograms[0] WS.sHome to WS.sPrograms
+            End
+            Get FilelistPath Sws.Paths.sFileList WS.sHome to WS.sFilelist
+        End
+        Else Begin
+            // Earlier releases: the .sws names a .ws file, which holds the paths - and the release it is for
+            Move True to WS.bIni
+            Get IniValue (&asSws) "Properties" "Version" to WS.sDfVersion
+            Get IniValue (&asSws) "WorkspacePaths" "ConfigFile" to sWsFile
+            If (sWsFile = "") Begin
+                Move ("The workspace file could not be read: " + sSwsFile + " names no configuration file (ConfigFile= under [WorkspacePaths]).") to WS.sError
+                Function_Return WS
+            End
+            Move (Trim(Replaces("/", sWsFile, "\"))) to sWsFile
+            If (Mid(sWsFile, 1, 2) <> ":" and Left(sWsFile, 2) <> "\\") Begin
+                Move (rfCanonicalPath(sSwsFolder + sWsFile)) to sWsFile
+            End
+            If (vFilePathExists(sWsFile) = False) Begin
+                Move ("The workspace's configuration file was not found: " + sWsFile) to WS.sError
+                Function_Return WS
+            End
+            Move sWsFile to WS.sWsFile
+            Move (rfReadEncodedFileAsStringArray(sWsFile)) to asWs
+            Send ReadWsLines (&asWs) sWsFile (&WS)
+        End
+
+        If (SizeOfArray(WS.asSourceFolders) = 0) Begin
+            Move ("The workspace names no source folder (AppSrc): " + sSwsFile) to WS.sError
+        End
+        Function_Return WS
+    End_Function
+
+    // Whether a file's extension is one of CS_BuilderSourceTypes. Pure.
+    Function IsSourceFile String sFile Returns Boolean
+        String sExt
+        Integer iPos
+
+        Move (RightPos(".", sFile)) to iPos
+        If (iPos = 0 or iPos < RightPos("\", sFile)) Begin
+            Function_Return False
+        End
+        Move (Lowercase(Mid(sFile, Length(sFile), (iPos + 1)))) to sExt
+        Function_Return (SearchArray(sExt, (StrSplitToArray(CS_BuilderSourceTypes, ","))) <> -1)
+    End_Function
+
+    // The source files in the workspace's source folders (not their subfolders: the compiler does not look there
+    // either), full paths, sorted, each once.
+    Function SourceFiles tBuilderWorkspace WS Returns String[]
+        tRFSearchResult[] aFound
+        String[] asFiles asLow
+        String sFile
+        Integer iItem iInner
+
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            Move (rfFileSearch((WS.asSourceFolders[iItem] + "*.*"), DIRMODE_FILES_ONLY, False)) to aFound
+            For iInner from 0 to (SizeOfArray(aFound) - 1)
+                Move (WS.asSourceFolders[iItem] + aFound[iInner].sFilename) to sFile
+                If (IsSourceFile(Self, sFile) and SearchArray(Lowercase(sFile), asLow) = -1) Begin
+                    Move sFile to asFiles[SizeOfArray(asFiles)]
+                    Move (Lowercase(sFile)) to asLow[SizeOfArray(asLow)]
+                End
+            Loop
+        Loop
+        Function_Return (SortArray(asFiles))
+    End_Function
+
+    // Where a run writes: <workspace home>\DFUnitTests\ - the same folder every time. Pure.
+    Function StubFolder String sHome Returns String
+        Function_Return (vFolderFormat(sHome) + CS_BuilderFolder + "\")
+    End_Function
+
+    // Where Write test stubs writes the stubs: <workspace home>\DFUnitTests\Stubs\. Kept tests: a stub stays there
+    // until it is filled in (PromoteFilledStubs). Pure.
+    Function NewStubsFolder String sHome Returns String
+        Function_Return (StubFolder(Self, sHome) + CS_BuilderStubsFolder + "\")
+    End_Function
+
+    // Whether the workspace WS keeps its tests in DFUnitTests: its Stubs folder (NewStubsFolder) is among its source
+    // folders, so the test program compiles the stubs there - they are not to be cleared. Pure.
+    Function KeepsTests tBuilderWorkspace WS Returns Boolean
+        String sStubs
+        Integer iItem
+        Move (Lowercase(NewStubsFolder(Self, WS.sHome))) to sStubs
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            If (Lowercase(vFolderFormat(WS.asSourceFolders[iItem])) = sStubs) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // Where a workspace that keeps its tests in the builder's folder keeps them: <workspace home>\DFUnitTests\ -
+    // every working test file; the stubs not filled in yet in its Stubs subfolder (NewStubsFolder). Never cleared.
+    // Pure.
+    Function KeptTestsFolder String sHome Returns String
+        Function_Return (StubFolder(Self, sHome))
+    End_Function
+
+    // The kept tests' folder as the workspace file names it among its source folders: from the home folder. Pure.
+    Function KeptTestsSwsPath Returns String
+        Function_Return CS_BuilderFolder
+    End_Function
+
+    // The kept tests' Stubs folder as the workspace file names it among its source folders. Pure.
+    Function StubsSwsPath Returns String
+        Function_Return (CS_BuilderFolder + "/" + CS_BuilderStubsFolder)
+    End_Function
+
+    // Whether AddKeptTestsToSws would add a source folder to the workspace file: the kept tests' folder
+    // (KeptTestsFolder) or its Stubs folder is not among WS's source folders yet. Pure.
+    Function KeptFoldersMissing tBuilderWorkspace WS Returns Boolean
+        String sFolder sStubs sHas
+        Integer iItem
+        Boolean bHasFolder bHasStubs
+
+        Move (Lowercase(KeptTestsFolder(Self, WS.sHome))) to sFolder
+        Move (Lowercase(NewStubsFolder(Self, WS.sHome))) to sStubs
+        Move False to bHasFolder
+        Move False to bHasStubs
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            Move (Lowercase(vFolderFormat(WS.asSourceFolders[iItem]))) to sHas
+            If (sHas = sFolder) Begin
+                Move True to bHasFolder
+            End
+            If (sHas = sStubs) Begin
+                Move True to bHasStubs
+            End
+        Loop
+        Function_Return ((bHasFolder and bHasStubs) = False)
+    End_Function
+
+    // Whether a source file the builder writes into the workspace WS gets a UTF-8 byte order mark, as the Studio of
+    // DataFlex 25 and later writes its files: only when the workspace's .sws says 25 or later (sDfVersion). An earlier
+    // DataFlex reads the mark as text - 19.1 stops at line 1 - and a .sws that does not say is taken to be earlier.
+    // Pure.
+    Function SourceBom tBuilderWorkspace WS Returns Boolean
+        String sMajor
+        Integer iItem
+        Move (Trim(WS.sDfVersion)) to sMajor
+        If (Pos(".", sMajor) > 0) Begin
+            Move (Left(sMajor, (Pos(".", sMajor) - 1))) to sMajor
+        End
+        // digits only: "25", not "" or "x"
+        If (sMajor = "" or Length(sMajor) > 4) Begin
+            Function_Return False
+        End
+        For iItem from 1 to (Length(sMajor))
+            If (Pos(Mid(sMajor, 1, iItem), "0123456789") = 0) Begin
+                Function_Return False
+            End
+        Loop
+        Function_Return ((Integer(sMajor)) >= 25)
+    End_Function
+
+    // A DataFlex source file the builder makes - a stub file, the test program, its root fixture - into sFile, CRLF:
+    // in UTF-8 with a byte order mark for DataFlex 25 and later (SourceBom), as the Studio writes it; for an earlier
+    // DataFlex as it always was, in the code page and without a mark. False when not written.
+    Function WriteSourceLines tBuilderWorkspace WS String sFile String[] asLines Returns Boolean
+        Boolean bOk
+        If (SourceBom(Self, WS)) Begin
+            Get WriteTextKeepingForm sFile asLines True (Character(13) + Character(10)) to bOk
+        End
+        Else Begin
+            Get WriteLines sFile asLines to bOk
+        End
+        Function_Return bOk
+    End_Function
+
+    // Where SetUpTestProgram writes the test program and its test files: <workspace home>\DFUnitTests\, the
+    // builder's own folder (StubFolder), where kept tests live too. A run clears only its Stubs folder and the
+    // report, never a test file there. Pure.
+    Function TestFolder String sHome Returns String
+        Function_Return (vFolderFormat(sHome) + CS_BuilderTestFolder + "\")
+    End_Function
+
+    // JSON text without spaces (jpWhitespace_Plain), laid out as the Studio writes a .sws: a member or an element a
+    // line, 4 spaces a level, "name": value; an empty {} or [] stays as it is. Lines end in LF, the last one too. Pure.
+    Function JsonIndented String sJson Returns String
+        String sOut sChar sNext
+        Integer iItem iLen iLevel
+        Boolean bInString bEscaped
+
+        Move "" to sOut
+        Move 0 to iLevel
+        Move False to bInString
+        Move False to bEscaped
+        Move (Length(sJson)) to iLen
+        Move 1 to iItem
+        While (iItem <= iLen)
+            Move (Mid(sJson, 1, iItem)) to sChar
+            If (bInString) Begin
+                Move (sOut + sChar) to sOut
+                If (bEscaped) Begin
+                    Move False to bEscaped
+                End
+                Else If (sChar = "\") Begin
+                    Move True to bEscaped
+                End
+                Else If (sChar = '"') Begin
+                    Move False to bInString
+                End
+            End
+            Else If (sChar = '"') Begin
+                Move True to bInString
+                Move (sOut + sChar) to sOut
+            End
+            Else If (sChar = "{" or sChar = "[") Begin
+                Move (Mid(sJson, 1, (iItem + 1))) to sNext
+                If ((sChar = "{" and sNext = "}") or (sChar = "[" and sNext = "]")) Begin
+                    Move (sOut + sChar + sNext) to sOut
+                    Increment iItem
+                End
+                Else Begin
+                    Increment iLevel
+                    Move (sOut + sChar + Character(10) + Repeat(" ", (iLevel * 4))) to sOut
+                End
+            End
+            Else If (sChar = "}" or sChar = "]") Begin
+                Decrement iLevel
+                Move (sOut + Character(10) + Repeat(" ", (iLevel * 4)) + sChar) to sOut
+            End
+            Else If (sChar = ",") Begin
+                Move (sOut + "," + Character(10) + Repeat(" ", (iLevel * 4))) to sOut
+            End
+            Else If (sChar = ":") Begin
+                Move (sOut + ": ") to sOut
+            End
+            Else If (sChar <> " " and sChar <> Character(9) and sChar <> Character(10) and sChar <> Character(13)) Begin
+                Move (sOut + sChar) to sOut
+            End
+            Increment iItem
+        Loop
+        Function_Return (sOut + Character(10))
+    End_Function
+
+    // A new JSON array of hoItem's elements - or of hoItem itself, when it is a single value (a path may be given
+    // either way); empty when hoItem is 0. The caller destroys it.
+    { Visibility=Private }
+    Function JsonArrayOf Handle hoItem Returns Handle
+        Handle hoArray hoElement
+        Integer iItem iType
+
+        Get Create (RefClass(cJsonObject)) to hoArray
+        Send InitializeJsonType of hoArray jsonTypeArray
+        If (hoItem <> 0) Begin
+            Get JsonType of hoItem to iType
+            If (iType = jsonTypeArray) Begin
+                For iItem from 0 to (MemberCount(hoItem) - 1)
+                    Get MemberByIndex of hoItem iItem to hoElement
+                    Send AddMember of hoArray hoElement
+                    Send Destroy of hoElement
+                Loop
+            End
+            Else If (iType <> jsonTypeNull) Begin
+                Send AddMember of hoArray hoItem
+            End
+        End
+        Function_Return hoArray
+    End_Function
+
+    // Whether an element of a JSON array, as JSON text, contains sLowText (lowercase). Pure.
+    { Visibility=Private }
+    Function JsonArrayHas Handle hoArray String sLowText Returns Boolean
+        Handle hoElement
+        String sText
+        Integer iItem
+
+        For iItem from 0 to (MemberCount(hoArray) - 1)
+            Get MemberByIndex of hoArray iItem to hoElement
+            Get Stringify of hoElement to sText
+            Send Destroy of hoElement
+            If (Lowercase(sText) contains sLowText) Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The dependencies, with the DFUnit library added when it is not there (by its repository or its .sws name).
+    { Visibility=Private }
+    Function JsonDependencies Handle hoItem Returns Handle
+        Handle hoArray hoDep
+
+        Get JsonArrayOf hoItem to hoArray
+        If (JsonArrayHas(Self, hoArray, "library-dfunit") = False and JsonArrayHas(Self, hoArray, "dfunit-library") = False) Begin
+            Get Create (RefClass(cJsonObject)) to hoDep
+            Send InitializeJsonType of hoDep jsonTypeObject
+            Send SetMemberValue of hoDep "source"  jsonTypeString CS_BuilderDFUnitSource
+            Send SetMemberValue of hoDep "sws"     jsonTypeString CS_BuilderDFUnitSws
+            Send SetMemberValue of hoDep "version" jsonTypeString CS_BuilderDFUnitVersion
+            Send AddMember of hoArray hoDep
+            Send Destroy of hoDep
+        End
+        Function_Return hoArray
+    End_Function
+
+    // The source folders (appSrc), with sAdd - a path from the home folder, "/" or "\" - added when it is not there.
+    // None named means sDefault (DefaultSourceFolder), which has to be named once another folder is.
+    { Visibility=Private }
+    Function JsonAppSrc Handle hoItem String sAdd String sDefault Returns Handle
+        Handle hoArray hoElement
+        String sPath
+        Integer iItem
+        Boolean bFound
+
+        Get JsonArrayOf hoItem to hoArray
+        If (MemberCount(hoArray) = 0) Begin
+            Send AddMemberValue of hoArray jsonTypeString sDefault
+        End
+        Move False to bFound
+        For iItem from 0 to (MemberCount(hoArray) - 1)
+            Get MemberByIndex of hoArray iItem to hoElement
+            If (JsonType(hoElement) = jsonTypeString) Begin
+                Get JsonValue of hoElement to sPath
+                Move (Lowercase(Trim(Replaces("/", sPath, "\")))) to sPath
+                If (Left(sPath, 2) = ".\") Begin
+                    Move (Mid(sPath, Length(sPath), 3)) to sPath
+                End
+                If (Right(sPath, 1) = "\") Begin
+                    Move (Left(sPath, (Length(sPath) - 1))) to sPath
+                End
+                If (sPath = Lowercase(Replaces("/", sAdd, "\"))) Begin
+                    Move True to bFound
+                End
+            End
+            Send Destroy of hoElement
+        Loop
+        If (bFound = False) Begin
+            Send AddMemberValue of hoArray jsonTypeString sAdd
+        End
+        Function_Return hoArray
+    End_Function
+
+    // The paths object, its members kept in their order, with appSrc as JsonAppSrc makes it, sAdd in it.
+    { Visibility=Private }
+    Function JsonPaths Handle hoItem String sAdd String sDefault Returns Handle
+        Handle hoPaths hoMember hoAppSrc
+        String sMember
+        Integer iItem
+        Boolean bAppSrc
+
+        Get Create (RefClass(cJsonObject)) to hoPaths
+        Send InitializeJsonType of hoPaths jsonTypeObject
+        Move False to bAppSrc
+        If (hoItem <> 0) Begin
+            If (JsonType(hoItem) = jsonTypeObject) Begin
+                For iItem from 0 to (MemberCount(hoItem) - 1)
+                    Get MemberNameByIndex of hoItem iItem to sMember
+                    Get Member of hoItem sMember to hoMember
+                    If (sMember = "appSrc") Begin
+                        Get JsonAppSrc hoMember sAdd sDefault to hoAppSrc
+                        Send SetMember of hoPaths sMember hoAppSrc
+                        Send Destroy of hoAppSrc
+                        Move True to bAppSrc
+                    End
+                    Else Begin
+                        Send SetMember of hoPaths sMember hoMember
+                    End
+                    Send Destroy of hoMember
+                Loop
+            End
+        End
+        If (bAppSrc = False) Begin
+            Get JsonAppSrc 0 sAdd sDefault to hoAppSrc
+            Send SetMember of hoPaths "appSrc" hoAppSrc
+            Send Destroy of hoAppSrc
+        End
+        Function_Return hoPaths
+    End_Function
+
+    // The projects, with the test program added as a test project when it is not there.
+    { Visibility=Private }
+    Function JsonProjects Handle hoItem Returns Handle
+        Handle hoArray hoProject
+
+        Get JsonArrayOf hoItem to hoArray
+        If (JsonArrayHas(Self, hoArray, ('"' + Lowercase(CS_BuilderTestProgram) + '"')) = False) Begin
+            Get Create (RefClass(cJsonObject)) to hoProject
+            Send InitializeJsonType of hoProject jsonTypeObject
+            Send SetMemberValue of hoProject "name"        jsonTypeString CS_BuilderTestProgram
+            Send SetMemberValue of hoProject "testProject" jsonTypeBoolean True
+            Send AddMember of hoArray hoProject
+            Send Destroy of hoProject
+        End
+        Function_Return hoArray
+    End_Function
+
+    // A DataFlex 26 workspace file's JSON, changed: when bTestProgram, the test folder among the source folders and
+    // UnitTests.src among the projects - as a test project; when bAddDFUnit, the DFUnit library among the
+    // dependencies. What is there is kept, in its order; what is there already is not added twice. Returns "" - and
+    // sError says why - when sJson is no JSON object. sDefault: the source folder it has when it names none
+    // (DefaultSourceFolder). Pure.
+    Function SwsChanged String sJson String sDefault Boolean bTestProgram Boolean bAddDFUnit String ByRef sError Returns String
+        String sOut
+        Get SwsChangedFor sJson sDefault (If(bTestProgram, CS_BuilderTestFolder, "")) bTestProgram bAddDFUnit (&sError) to sOut
+        Function_Return sOut
+    End_Function
+
+    // A DataFlex 26 workspace file's JSON with the source folder sPath - from the home folder, "/" or "\" - among
+    // its source folders, when it is not there; the rest as it is. "" - and sError says why - when sJson is no JSON
+    // object. sDefault as SwsChanged's. Pure.
+    Function SwsWithSourceFolder String sJson String sDefault String sPath String ByRef sError Returns String
+        String sOut
+        Get SwsChangedFor sJson sDefault sPath False False (&sError) to sOut
+        Function_Return sOut
+    End_Function
+
+    // SwsChanged and SwsWithSourceFolder: sSourceFolder ("" = none) added to the source folders, the test program to
+    // the projects when bAddProject, DFUnit to the dependencies when bAddDFUnit. Pure.
+    { Visibility=Private }
+    Function SwsChangedFor String sJson String sDefault String sSourceFolder Boolean bAddProject Boolean bAddDFUnit String ByRef sError Returns String
+        Handle hoJson hoNew hoItem hoChanged
+        String sMember sOut
+        Integer iItem
+        Boolean bOk bDeps bPaths bProjects
+
+        Move "" to sError
+        Get Create (RefClass(cJsonObject)) to hoJson
+        Get ParseString of hoJson sJson to bOk
+        If (bOk) Begin
+            Move (JsonType(hoJson) = jsonTypeObject) to bOk
+        End
+        If (bOk = False) Begin
+            Send Destroy of hoJson
+            Move "The workspace file is not a DataFlex 26 workspace file (JSON), so it was not changed." to sError
+            Function_Return ""
+        End
+
+        Get Create (RefClass(cJsonObject)) to hoNew
+        Send InitializeJsonType of hoNew jsonTypeObject
+        Move False to bDeps
+        Move False to bPaths
+        Move False to bProjects
+        For iItem from 0 to (MemberCount(hoJson) - 1)
+            Get MemberNameByIndex of hoJson iItem to sMember
+            Get Member of hoJson sMember to hoItem
+            Move 0 to hoChanged
+            If (sMember = "dependencies" and bAddDFUnit) Begin
+                Get JsonDependencies hoItem to hoChanged
+                Move True to bDeps
+            End
+            Else If (sMember = "paths" and sSourceFolder <> "") Begin
+                Get JsonPaths hoItem sSourceFolder sDefault to hoChanged
+                Move True to bPaths
+            End
+            Else If (sMember = "projects" and bAddProject) Begin
+                Get JsonProjects hoItem to hoChanged
+                Move True to bProjects
+            End
+            If (hoChanged <> 0) Begin
+                Send SetMember of hoNew sMember hoChanged
+                Send Destroy of hoChanged
+            End
+            Else Begin
+                Send SetMember of hoNew sMember hoItem
+            End
+            Send Destroy of hoItem
+        Loop
+        If (bDeps = False and bAddDFUnit) Begin
+            Get JsonDependencies 0 to hoChanged
+            Send SetMember of hoNew "dependencies" hoChanged
+            Send Destroy of hoChanged
+        End
+        If (bPaths = False and sSourceFolder <> "") Begin
+            Get JsonPaths 0 sSourceFolder sDefault to hoChanged
+            Send SetMember of hoNew "paths" hoChanged
+            Send Destroy of hoChanged
+        End
+        If (bProjects = False and bAddProject) Begin
+            Get JsonProjects 0 to hoChanged
+            Send SetMember of hoNew "projects" hoChanged
+            Send Destroy of hoChanged
+        End
+
+        Set pbEscapeForwardSlash of hoNew to False   // "DataFlex-dev/Web UI#1.0" stays as written
+        Set peWhiteSpace of hoNew to jpWhitespace_Plain
+        Get Stringify of hoNew to sOut
+        Send Destroy of hoNew
+        Send Destroy of hoJson
+        Function_Return (JsonIndented(Self, sOut))
+    End_Function
+
+    // SwsChanged for a test program in a workspace with an AppSrc folder: the test folder, UnitTests.src and - when
+    // bAddDFUnit - DFUnit. Pure.
+    Function SwsWithTestProgram String sJson Boolean bAddDFUnit String ByRef sError Returns String
+        Function_Return (SwsChanged(Self, sJson, "AppSrc", True, bAddDFUnit, &sError))
+    End_Function
+
+End_Class

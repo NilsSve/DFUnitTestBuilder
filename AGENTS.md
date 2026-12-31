@@ -15,11 +15,11 @@ test stubs for them, and can set up a DFUnit test program for a workspace that h
 
 This section is for an AI coding tool asked to fill in the test stubs DFUnitTestBuilder wrote for **another**
 workspace - the one the user works on, not this repository. Since 1.1.0 the program writes these instructions into
-that workspace too, beside the stubs: `AGENTS.md` (made by `AgentLines` in `cTestBuilder.pkg`, with that workspace's
+that workspace too, beside the stubs: `AGENTS.md` (made by `AgentLines` in `cBuilderAgentFiles.pkg`, with that workspace's
 methods and commands) and a `CLAUDE.md` that brings it in. Read that file first when it is there; change the two
 together.
 
-Where they are: after Set up test program, in `<workspace>\UnitTests\` (`o<File>-Tests.pkg`, already `Use`d by
+Where they are: after Set up test program, in `<workspace>\DFUnitTests\` (`o<File>-Tests.pkg`, already `Use`d by
 `oUnit_Tests.pkg`); after Write test stubs, in `<workspace>\DFUnitTests\Stubs\`, with `TestCoverageReport.txt` in
 `<workspace>\DFUnitTests\`. The report names each method's file and line, and why it is risky - read it first.
 
@@ -57,13 +57,42 @@ below.
 | File (AppSrc\) | What it is |
 | --- | --- |
 | `cTestCoverage.pkg` | The pure core: finds the methods in source lines, measures them (lines, decisions, callers), ranks the untested ones, writes a test stub. No file I/O - the caller hands it the lines. |
-| `cTestBuilder.pkg` | The engine: reads a workspace (`ReadWorkspace`, JSON or INI `.sws`), `Analyze`, the report, `WriteStubs`, and `SetUpTestProgram` - the test program's files, the `.sws` change (`SwsChanged`, with a `.bak`), DFUnit's state (`DFUnitState`) and its install by df-cli (`InstallPackages`, `EnsureDFUnit`). |
-| `BuilderBatch.pkg` | `/batch` and `/batch /program`: the command line, the console, the exit codes. |
-| `oTestBuilder.vw` | The window's one view: Analyze, Write test stubs, Set up test program, Fill in with Claude Code, Run tests, Open in Studio, and their questions. |
+| `cTestBuilder.pkg` | The engine's outermost class, and the one the rest of the program uses: `SetUpTestProgram`. It is built on the chain of classes below - one job each, one file each. |
+| `BuilderConstants.h.pkg` | The engine's structs, constants and file names. |
+| `BuilderBatch.pkg` | `/batch` and `/batch /program`: the command line (`BuilderReadArguments`), the output, the exit codes. |
+| `cBuilderSteps.pkg` | What is known of the workspace shown, and what follows from it: which step is next, the buttons' captions, the Instructions line, the choices, what the AI tool is asked for. No window, no question - so it has tests. |
+| `cBuilderAISession.pkg` | The AI tool step 3 started: while it works, when it ends, when another workspace shows by then, and when the builder was closed before it ended. No window, no question either. |
+| `cBuilderSettings.pkg` | The settings: the user's (`Data\Settings.json`) and each workspace's. |
+| `oTestBuilder.vw` | The window's one view: its controls, the questions it asks, and the steps - which call the classes above. |
+| `Builder*Dialog.dg` | The windows Show methods, Found bugs, Stubs left and the result of Write test stubs. |
+| `BuilderRunPanel.pkg` | The small window that shows while the program compiles, runs tests or analyzes. |
+| `cBuilderDialog.pkg`, `cBuilderGrid.pkg`, `cBuilderWebControls.pkg` | The program's own dialog, list, field and combo classes. |
 | `BuilderTheme.pkg` | Light / Dark / Follow Windows (RDCFlexTron). |
 | `DFUnitTestBuilder.src` | The program: the menu, toolbar and theme, then the view. `/batch` runs before any window is built. |
-| `UnitTests.src`, `oUnit_Tests.pkg`, `o*-Tests.pkg` | This program's own DFUnit tests. A new test file gets a `Use` line in `oUnit_Tests.pkg`. |
+| `UnitTests.src` | This program's own DFUnit test program. Its tests are in `DFUnitTests\`: `oUnit_Tests.pkg` and the `o*-Tests.pkg` files. A new test file gets a `Use` line in `oUnit_Tests.pkg`. |
 
+The engine's classes, from the lowest up. A class may call its own methods and those of the classes above it in this
+table, never one further down:
+
+| Class (AppSrc\, `<class>.pkg`) | Its job |
+| --- | --- |
+| `cBuilderFiles` | Reads and writes text, byte and record files. |
+| `cBuilderRunner` | Runs a program hidden and ends it when it must (`RunShown`); finds git and the AI tools on the PATH. |
+| `cBuilderWorkspace` | `ReadWorkspace`: a JSON or INI `.sws`, and the changes to it as text (`SwsChanged`). |
+| `cBuilderDFUnit` | DFUnit's state in a workspace (`DFUnitState`) and its install by df-cli (`InstallPackages`, `EnsureDFUnit`). |
+| `cBuilderTestProgram` | The test program's own files, its command lines and test groups, and the line that records coverage. |
+| `cBuilderStubFiles` | The stubs still with a TODO, those an AI tool left, and the lists of methods that need no test. |
+| `cBuilderMoreTests` | Which tested methods need more tests, and the record of the rounds. |
+| `cBuilderAnalysis` | `Analyze`: reads the source files, and ranks the methods no test calls. |
+| `cBuilderTestResults` | Reads DFUnit's results file, finds each failed test in its file, and says it in plain words. |
+| `cBuilderReport` | The report, the overview, and the lists of methods. |
+| `cBuilderStubWriter` | `WriteStubs` and `SaveRun`: the stub files and the report file. |
+| `cBuilderKeptTests` | A workspace that keeps its tests in `DFUnitTests`: filled-in stubs moved up, the root fixture's `Use` lines. |
+| `cBuilderAITools` | The AI tools: their names, command lines, and the texts about one that still works. |
+| `cBuilderAgentFiles` | `AGENTS.md` and `CLAUDE.md` for the AI tool (`AgentLines`), the prompts, and its summary (`AIDone.txt`). |
+| `cBuilderDatabase` | The tests' own connections file, and trying it. |
+| `cBuilderTestRunner` | `BuildTestProgram`, `RunTestProgram`, and `Filelist.cfg` copied before and put back after. |
+| `cTestBuilder` | `SetUpTestProgram`. |
 `Help\About.html` is compiled into the program as a resource (`res_AboutFile`): rebuild after editing it.
 `Tools\Make-Release.ps1` makes the download zip.
 
@@ -96,7 +125,8 @@ Build `UnitTests.src` and run it from its output folder, without a window:
 UnitTests64.exe -c -o results.xml
 ```
 
-Exit code 0 = all passed. The tests that write files work in a temporary folder of their own and remove it. Before
+Exit code 0 = all passed. A decision the window makes belongs in `cBuilderSteps` or `cBuilderAISession`, where a test can
+reach it, not in `oTestBuilder.vw`. The tests that write files work in a temporary folder of their own and remove it. Before
 handing work back: both programs compile, and the tests pass.
 
 For a change to Set up test program or the stubs, also try it end to end on a **copy** of a real workspace (the
@@ -131,12 +161,15 @@ and run it with `-c`. Never on someone's own workspace without asking.
   `CS_BuilderAgentsMark` is ever replaced. Claude Code is started in a console window (`cmd /k`), never in the
   background: it asks before each change, and the user answers there.
 - **`/batch` exit codes are a contract** (build servers read them): 0 done, 1 workspace not read, 2 not written,
-  3 bad command line, 4 `/program` not set up, 5 set up but DFUnit not installed. Add, don't renumber.
+  3 bad command line (also a word the program does not know), 4 `/program` not set up, 5 set up but DFUnit not installed. Add, don't renumber.
+  Its output goes to the console, or - as UTF-8 - to the file or program it is sent to (`> run.txt`).
 - **Icons**: `Set Icon` / `psImage` find an image at run time only on the workspace's `Bitmaps` path, never in
   `DfPkg\`. The program's own icon is `Bitmaps\UnitTesting.ico`.
 - **`DfPkg\` is the package manager's**: its files are hard links into a cache shared by every workspace on the
   machine. Never edit them; change the library in its own repository and move the version in the `.sws`.
 - **DataFlex compiles top to bottom**: a function used in an expression must be defined above it in the class.
+  A call to an object that does not have the method compiles, when any class of the program has one of that name: it
+  fails only when it runs (`Step2Caption(Self)` in the view, for `Step2Caption(oSteps)`).
   `iExit` is a reserved word.
 - After a change to the `.sws`, the Studio needs the workspace closed and opened again.
 
@@ -146,6 +179,7 @@ and run it with `-c`. Never on someone's own workspace without asking.
   saved starts with the UTF-8 byte order mark it writes: commit it with the mark (2026-12-13). A new source file
   starts with the mark too. Markdown files are LF, without a mark.
 - Comments and every text a user sees: plain words, whole sentences.
+- Every source file starts with the header block (`$Module type`, `$Module name`, `$Author`, `Created`, `Description`).
 - No one-letter variable names (`tBuilderResult R`, `Integer i`): at least two or three characters that say what
   it holds - `Analysis`, `Failure`, `iItem`.
 - No customer names, server names or passwords anywhere - the repository is public.

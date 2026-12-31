@@ -1,0 +1,660 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderRunner.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Runs a program hidden, with the run panel showing how long it takes, and ends it when the user stops
+//               it, when it takes too long, or when it waits on a message box Windows does not show. A program it
+//               started ends with the builder. The texts about a run are here too, and the git and AI tool programs
+//               it finds on the PATH.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderFiles.pkg           // the class this one is built on
+Use vWin32fh.pkg                // vCreateDirectory, vFilePathExists, vFolderExists, ...
+Use RefactorFileIO.pkg          // rfDeleteFile - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadToolOutputLines - DFSourceReader
+Use cRDCAsyncProcess.pkg        // cRDCAsyncProcess - RDCToolsLib
+
+// What RunShown tells the run panel (BuilderRunPanel.pkg) while a compile or a test run goes
+Register_Procedure ShowRunProgress Integer iWaitedMs Integer iPerMille String sTime
+// ... and, while the tests run, which test runs and for how long (from DFUnit's progress file, RunShown)
+Register_Procedure ShowTestProgress String sTest String sTestTime String sStuck
+// ... and what it asks the panel: whether the user clicked its cross to stop the run
+Register_Function StopAsked Returns Boolean
+
+// RunShown's answer when the user stopped the run
+Define CI_BuilderRunStopped for -3
+// ... and when the program stopped on a message box Windows did not show (BuilderHiddenBoxText): psRunHiddenBox has its text
+Define CI_BuilderRunHiddenBox for -4
+// How many seconds the same hidden box must stay before the program counts as stopped on it
+Define CI_BuilderHiddenBoxSeconds for 5
+
+// ---- A program the builder started ends with the builder ----------------------------------------------------------
+// A Windows job object that ends every program in it when its last handle closes. The builder keeps the only handle,
+// and Windows closes that when the builder ends - by its Exit button, from the Task Manager or by a crash - so a
+// compile or a test run never goes on without it (Nils 2026-12-30: the builder was closed during a long test run,
+// and UnitTests64.exe ran on). What those programs start themselves is in the job too.
+External_Function Builder_CreateJobObject "CreateJobObjectW" Kernel32.dll Pointer lpAttributes Pointer lpName Returns Handle
+External_Function Builder_SetInformationJobObject "SetInformationJobObject" Kernel32.dll ;
+    Handle hJob Integer eInfoClass Pointer lpInfo DWord dwLength Returns Integer
+External_Function Builder_AssignProcessToJobObject "AssignProcessToJobObject" Kernel32.dll ;
+    Handle hJob Handle hProcess Returns Integer
+External_Function Builder_TerminateJobObject "TerminateJobObject" Kernel32.dll Handle hJob Integer iExitCode Returns Integer
+
+Define CI_BuilderJobExtendedLimits for 9    // JobObjectExtendedLimitInformation
+
+Global_Variable Handle ghBuilderJob
+Move 0 to ghBuilderJob
+
+// A new job object that ends its programs when it is closed; 0 when Windows did not make one.
+Function BuilderNewJob Global Returns Handle
+    Handle hJob
+    UChar[] ucaLimits
+    Integer iSize iSet iVoid
+    Move (Builder_CreateJobObject(0, 0)) to hJob
+    If (hJob = 0) Begin
+        Function_Return 0
+    End
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, all zero but its LimitFlags, the DWord at byte 16:
+    // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, hex 2000
+    Move 112 to iSize
+    If (SizeOfType(Handle) = 8) Begin
+        Move 144 to iSize
+    End
+    Move (ResizeArray(ucaLimits, iSize, 0)) to ucaLimits
+    Move 32 to ucaLimits[17]
+    Move (Builder_SetInformationJobObject(hJob, CI_BuilderJobExtendedLimits, AddressOf(ucaLimits), iSize)) to iSet
+    If (iSet = 0) Begin
+        Move (CloseHandleEf(hJob)) to iVoid
+        Function_Return 0
+    End
+    Function_Return hJob
+End_Function
+
+// The running program hProcess ends when the builder does. False when Windows refused: it then runs as before.
+Function BuilderEndsWithUs Global Handle hProcess Returns Boolean
+    If (ghBuilderJob = 0) Begin
+        Move (BuilderNewJob()) to ghBuilderJob
+    End
+    If (ghBuilderJob = 0 or hProcess = 0) Begin
+        Function_Return False
+    End
+    Function_Return (Builder_AssignProcessToJobObject(ghBuilderJob, hProcess) <> 0)
+End_Function
+
+// ---- A message box of a program that runs hidden ---------------------------------------------------------------------
+// The tests run with their window hidden, and Windows then hides the first window the program shows - also when that is
+// DataFlex's box about an error. Nobody can click its OK, so the program waits for ever (Nils 2026-12-30: DFAbout's test
+// program, error 4415, looked like a loop).
+External_Function Builder_GetWindowThreadProcessId "GetWindowThreadProcessId" User32.dll Handle hWindow Pointer lpProcessId Returns DWord
+External_Function Builder_IsWindowVisible "IsWindowVisible" User32.dll Handle hWindow Returns Integer
+External_Function Builder_FindWindowEx "FindWindowExW" User32.dll ;
+    Handle hParent Handle hAfter Pointer lpClass Pointer lpCaption Returns Handle
+External_Function Builder_GetWindowText "GetWindowTextW" User32.dll Handle hWindow Pointer lpText Integer iMax Returns Integer
+
+// The caption of the window hWindow, or the text of a text control in a box, its lines joined with a space.
+Function BuilderWindowText Global Handle hWindow Returns String
+    UShort[] usaText
+    WString wsText
+    String sText
+    Integer iChars
+    Move (ResizeArray(usaText, 4000, 0)) to usaText
+    Move (Builder_GetWindowText(hWindow, AddressOf(usaText), 3999)) to iChars
+    If (iChars < 1) Begin
+        Function_Return ""
+    End
+    Move (PointerToWString(AddressOf(usaText))) to wsText
+    Move wsText to sText
+    Move (Replaces(Character(10), Replaces(Character(13), sText, " "), " ")) to sText
+    While (sText contains "  ")
+        Move (Replaces("  ", sText, " ")) to sText
+    Loop
+    Function_Return (Trim(sText))
+End_Function
+
+// The text of a message box the running program hProcess has open and Windows does not show: "<caption>: <text>"; ""
+// when it has none. A box is a dialog (window class #32770) with a button and a text.
+Function BuilderHiddenBoxText Global Handle hProcess Returns String
+    WString wsDialog wsButton wsStatic
+    Handle hBox hItem
+    DWord dwProcess dwOwner dwVoid
+    String sText sPart
+
+    Move (GetProcessIdEf(hProcess)) to dwProcess
+    If (dwProcess = 0) Begin
+        Function_Return ""
+    End
+    Move "#32770" to wsDialog
+    Move "Button" to wsButton
+    Move "Static" to wsStatic
+    Move (Builder_FindWindowEx(0, 0, AddressOf(wsDialog), 0)) to hBox
+    While (hBox <> 0)
+        Move 0 to dwOwner
+        Move (Builder_GetWindowThreadProcessId(hBox, AddressOf(dwOwner))) to dwVoid
+        If (dwOwner = dwProcess and Builder_IsWindowVisible(hBox) = 0) Begin
+            If (Builder_FindWindowEx(hBox, 0, AddressOf(wsButton), 0) <> 0) Begin
+                Move "" to sText
+                Move (Builder_FindWindowEx(hBox, 0, AddressOf(wsStatic), 0)) to hItem
+                While (hItem <> 0)
+                    Move (BuilderWindowText(hItem)) to sPart
+                    If (sPart <> "") Begin
+                        Move (Trim(sText + " " + sPart)) to sText
+                    End
+                    Move (Builder_FindWindowEx(hBox, hItem, AddressOf(wsStatic), 0)) to hItem
+                Loop
+                If (sText <> "") Begin
+                    Function_Return (BuilderWindowText(hBox) + ": " + sText)
+                End
+            End
+        End
+        Move (Builder_FindWindowEx(0, hBox, AddressOf(wsDialog), 0)) to hBox
+    Loop
+    Function_Return ""
+End_Function
+
+Class cBuilderRunner is a cBuilderFiles
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // The window that shows how a compile or a test run goes (BuilderRunPanel.pkg), sent ShowRunProgress while
+        // RunShown waits; 0: none (the batch run, the tests)
+        Property Handle phoRunPanel 0
+        Property Integer piRunSeconds 0
+        // The progress file RunShown reads while the tests run (RunProgressFile; "" for a compile, say), and the last
+        // line it read there ("" when none): "<number><tab><count><tab><full name>" of the test that runs
+        Property String psRunProgressFile ""
+        Property String psRunProgressLine ""
+        // The user stopped the last program RunShown ran, with the cross of the run panel
+        Property Boolean pbRunStopped False
+        // The text of the hidden message box the last program RunShown ran stopped on (CI_BuilderRunHiddenBox); "" when none
+        Property String psRunHiddenBox ""
+    End_Procedure
+
+    // The folders an AI tool's program is looked for in: the PATH, then where npm puts it (%APPDATA%\npm), where
+    // Claude Code's installer does (%USERPROFILE%\.local\bin) and Antigravity's (%LOCALAPPDATA%\agy\bin).
+    Function AIToolFolders Returns String[]
+        String sPath sProfile sAppData sLocal
+        String[] asFolders
+
+        Get_Environment "PATH" to sPath
+        Move (StrSplitToArray(sPath, ";")) to asFolders
+        Get_Environment "APPDATA" to sAppData
+        If (Trim(sAppData) <> "") Begin
+            Move (vFolderFormat(Trim(sAppData)) + "npm") to asFolders[SizeOfArray(asFolders)]
+        End
+        Get_Environment "USERPROFILE" to sProfile
+        If (Trim(sProfile) <> "") Begin
+            Move (vFolderFormat(Trim(sProfile)) + ".local\bin") to asFolders[SizeOfArray(asFolders)]
+        End
+        // where Antigravity's installer puts agy
+        Get_Environment "LOCALAPPDATA" to sLocal
+        If (Trim(sLocal) <> "") Begin
+            Move (vFolderFormat(Trim(sLocal)) + "agy\bin") to asFolders[SizeOfArray(asFolders)]
+        End
+        Function_Return asFolders
+    End_Function
+
+    // An AI tool's program file, sProgram + .exe, .cmd or .bat (npm installs a .cmd), found in one of AIToolFolders;
+    // "" when this computer does not have it.
+    Function AIToolFile String sProgram Returns String
+        String sFolder
+        String[] asFolders asExtensions
+        Integer iItem iExtension
+
+        If (sProgram = "") Begin
+            Function_Return ""
+        End
+        Get AIToolFolders to asFolders
+        Move ".exe" to asExtensions[0]
+        Move ".cmd" to asExtensions[1]
+        Move ".bat" to asExtensions[2]
+        For iItem from 0 to (SizeOfArray(asFolders) - 1)
+            Move (Trim(Replaces('"', asFolders[iItem], ""))) to sFolder
+            If (sFolder <> "") Begin
+                Move (vFolderFormat(sFolder)) to sFolder
+                For iExtension from 0 to (SizeOfArray(asExtensions) - 1)
+                    If (vFilePathExists(sFolder + sProgram + asExtensions[iExtension])) Begin
+                        Function_Return (sFolder + sProgram + asExtensions[iExtension])
+                    End
+                Loop
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // True when sFolder is in a git repository: it, or a folder above it, has .git (a folder, or a file in a
+    // worktree). Then what an AI coding tool changes can be seen and undone.
+    Function InGitRepository String sFolder Returns Boolean
+        Integer iPos
+        Move (vFolderFormat(Trim(sFolder))) to sFolder
+        While (sFolder <> "")
+            If (vFolderExists(sFolder + ".git")) Begin
+                Function_Return True
+            End
+            Move (Left(sFolder, (Length(sFolder) - 1))) to sFolder
+            Move (RightPos("\", sFolder)) to iPos
+            If (iPos = 0) Begin
+                Move "" to sFolder
+            End
+            Else Begin
+                Move (Left(sFolder, iPos)) to sFolder
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The lines of a tool's output file worth showing: those that name an error, else its last ones; at most 15,
+    // each indented.
+    Function ToolOutputShown String sOutput Returns String[]
+        String[] asOutput asAll asErrors asShown
+        Integer iItem
+
+        Move (rfReadToolOutputLines(sOutput)) to asOutput
+        For iItem from 0 to (SizeOfArray(asOutput) - 1)
+            If (Trim(asOutput[iItem]) <> "") Begin
+                Move ("    " + Trim(asOutput[iItem])) to asAll[SizeOfArray(asAll)]
+                // an error, and the "While compiling <file>:" line that names the file of the errors under it
+                // not DfCompConsole's summary ("Total Errors   : 1") nor the files it reads ("Including file:
+                // ErrorSystem.pkg"): the error lines say it
+                If ((Lowercase(asOutput[iItem]) contains "error" and Left(Lowercase(Trim(asOutput[iItem])), 6) <> "total " and Left(Lowercase(Trim(asOutput[iItem])), 10) <> "including " and Left(Lowercase(Trim(asOutput[iItem])), 6) <> "using ") or Left(Lowercase(Trim(asOutput[iItem])), 15) = "while compiling") Begin
+                    Move ("    " + Trim(asOutput[iItem])) to asErrors[SizeOfArray(asErrors)]
+                End
+            End
+        Loop
+        If (SizeOfArray(asErrors) > 0) Begin
+            Move asErrors to asAll
+        End
+        For iItem from (If((SizeOfArray(asAll) > 15), (SizeOfArray(asAll) - 15), 0)) to (SizeOfArray(asAll) - 1)
+            Move asAll[iItem] to asShown[SizeOfArray(asShown)]
+        Loop
+        Function_Return asShown
+    End_Function
+
+    // iSecs seconds as hours, minutes and seconds, "HH:MM:SS": 75 is "00:01:15"; 100 hours or more keep all their
+    // digits. Less than 0 counts as 0. Pure.
+    Function DurationText Integer iSecs Returns String
+        Integer iHours iMinutes
+        If (iSecs < 0) Begin
+            Move 0 to iSecs
+        End
+        Move (iSecs / 3600) to iHours
+        Move ((iSecs - (iHours * 3600)) / 60) to iMinutes
+        Move (iSecs - (iHours * 3600) - (iMinutes * 60)) to iSecs
+        Function_Return (Right(("0" + String(iHours)), If((iHours > 99), Length(String(iHours)), 2)) + ":" + ;
+            Right(("0" + String(iMinutes)), 2) + ":" + Right(("0" + String(iSecs)), 2))
+    End_Function
+
+    // How long a step has run, for the run panel: "00:00:35", and with the time it took the last time, iExpectedSecs
+    // (0: not known), "00:00:35 - the last time it took 00:01:15" (until 2026-12-29 in seconds: "35 s"). Pure.
+    Function RunProgressText Integer iSecs Integer iExpectedSecs Returns String
+        If (iExpectedSecs <= 0) Begin
+            Function_Return (DurationText(Self, iSecs))
+        End
+        Function_Return (DurationText(Self, iSecs) + " - the last time it took " + DurationText(Self, iExpectedSecs))
+    End_Function
+
+    // How far the run panel's bar is, in thousandths: iWaitedMs against the iExpectedSecs the step took the last
+    // time, never past 990 - a step that runs longer than last time is not done. -1 when there is no last time
+    // (iExpectedSecs 0). Pure.
+    Function RunProgressPerMille Integer iWaitedMs Integer iExpectedSecs Returns Integer
+        Integer iPerMille
+        If (iExpectedSecs <= 0) Begin
+            Function_Return -1
+        End
+        Move (iWaitedMs / iExpectedSecs) to iPerMille
+        If (iPerMille > 990) Begin
+            Move 990 to iPerMille
+        End
+        Function_Return iPerMille
+    End_Function
+
+    // The progress file the test program writes while its tests run (DFUnit 0.1.6, --progress): before each test one
+    // line, "<number><tab><count><tab><full name>". In the builder's folder under the user's temp folder - never in
+    // the workspace. (A DFUnit before 0.1.6 passes over the option, and writes no file: the panel then shows the time
+    // only.)
+    Function RunProgressFile Returns String
+        String sFolder
+        Integer iVoid
+
+        Get vGetTempPath to sFolder
+        Move (vFolderFormat(sFolder) + "DFUnitTestBuilder\") to sFolder
+        If (vFolderExists(sFolder) = 0) Begin
+            Move (vCreateDirectory(sFolder)) to iVoid
+        End
+        Function_Return (sFolder + "test-progress.txt")
+    End_Function
+
+    // Part iPart of a progress line (RunProgressFile): 0 the number of the test that runs (0: none yet), 1 the number of
+    // tests, 2 the test's full name. "" when the line has no such part. Pure.
+    Function ProgressPart String sLine Integer iPart Returns String
+        String[] asParts
+        Move (StrSplitToArray(sLine, Character(9))) to asParts
+        If (iPart >= SizeOfArray(asParts)) Begin
+            Function_Return ""
+        End
+        Function_Return asParts[iPart]
+    End_Function
+
+    // What the run panel says of a progress line: "Test 312 of 1006: Test Easter Sunday 2026" - the test's own name,
+    // the last part of its full name. "Starting the tests (1006 tests)" before the first one, "" without a line. Pure.
+    Function RunTestText String sLine Returns String
+        Integer iNumber iCount iPos
+        String sName
+
+        If (Trim(sLine) = "") Begin
+            Function_Return ""
+        End
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to iCount
+        If (iNumber < 1) Begin
+            Function_Return ("Starting the tests (" + String(iCount) + " tests)")
+        End
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        Move (RightPos(" / ", sName)) to iPos
+        If (iPos > 0) Begin
+            Move (Right(sName, (Length(sName) - iPos - 2))) to sName
+        End
+        Function_Return ("Test " + String(iNumber) + " of " + String(iCount) + ": " + sName)
+    End_Function
+
+    // How far the run panel's bar is by a progress line, in thousandths: the tests done (those before the one that
+    // runs) against the number of tests. -1 when the line does not say. Pure.
+    Function ProgressPerMille String sLine Returns Integer
+        Integer iNumber iCount
+        If (Trim(sLine) = "") Begin
+            Function_Return -1
+        End
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to iCount
+        If (iCount <= 0) Begin
+            Function_Return -1
+        End
+        If (iNumber < 1) Begin
+            Function_Return 0
+        End
+        Function_Return (((iNumber - 1) * 1000) / iCount)
+    End_Function
+
+    // How long the test that runs has run, for the run panel: "" for less than 10 seconds - most tests take less -
+    // then "This test has run for 25 s." and "This test has run for 2 min 5 s.". Pure.
+    Function TestTimeText Integer iSecs Returns String
+        If (iSecs < 10) Begin
+            Function_Return ""
+        End
+        If (iSecs < 60) Begin
+            Function_Return ("This test has run for " + String(iSecs) + " s.")
+        End
+        Function_Return ("This test has run for " + String(iSecs / 60) + " min " + String(Mod(iSecs, 60)) + " s.")
+    End_Function
+
+    // The run panel's warning, once the test that runs has run for a minute: "" before that. Pure.
+    Function TestStuckText Integer iSecs Returns String
+        If (iSecs < 60) Begin
+            Function_Return ""
+        End
+        Function_Return "It may be waiting for an answer in a message box, or be stuck in a loop."
+    End_Function
+
+    // The report line of a test run that was ended after iMinutes; sLine the last progress line (RunProgressFile),
+    // "" when there is none - the test program then did not say which test ran. Pure.
+    Function TimedOutText Integer iMinutes String sLine Returns String
+        Integer iNumber
+        String sCount sName
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to sCount
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        If (Trim(sLine) = "" or iNumber < 1 or sName = "") Begin
+            Function_Return ("The tests were still running after " + String(iMinutes) + " minutes, and were ended. A test may be waiting for an answer in a message box, or be stuck in a loop: run the tests in the Studio ('Open in Studio') to see which test it is.")
+        End
+        Function_Return ("The tests were still running after " + String(iMinutes) + " minutes, and were ended, at test " + String(iNumber) + " of " + sCount + ": " + sName + ;
+            ". That test may be waiting for an answer in a message box, or be stuck in a loop: run it in the Studio ('Open in Studio') to see what it does.")
+    End_Function
+
+    // The report line of a test run the user stopped; sLine the last progress line (RunProgressFile), "" when there
+    // is none. Pure.
+    Function StoppedText String sLine Returns String
+        Integer iNumber
+        String sCount sName sText
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to sCount
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        Move "You stopped the tests" to sText
+        If (Trim(sLine) <> "" and iNumber >= 1 and sName <> "") Begin
+            Move (sText + " at test " + String(iNumber) + " of " + sCount + ": " + sName) to sText
+        End
+        Function_Return (sText + ". This run has no results. The stopped test could not clean up, so its test files or test data may still be there.")
+    End_Function
+
+    // The report line of a test program that stopped on a message box Windows did not show, the box's own text on the line
+    // after it; sLine the last progress line (RunProgressFile), "" when there is none. Pure.
+    Function HiddenBoxText String sLine Returns String
+        Integer iNumber
+        String sCount sName
+        Move (ProgressPart(Self, sLine, 0)) to iNumber
+        Move (ProgressPart(Self, sLine, 1)) to sCount
+        Move (ProgressPart(Self, sLine, 2)) to sName
+        If (Trim(sLine) = "" or iNumber < 1 or sName = "") Begin
+            Function_Return "The test program showed a message box that cannot be seen on the screen, before its first test. It waited for an answer, so it was ended. The message:"
+        End
+        Function_Return ("Test " + String(iNumber) + " of " + sCount + " (" + sName + ") showed a message box that cannot be seen on the screen. The test program waited for an answer, so it was ended. The message:")
+    End_Function
+
+    // The progress file's line (sFile, RunProgressFile), "" when there is none yet. The test program writes the file
+    // again before each test - empty first, then the new line - so it can be read half-written, or shorter than it
+    // was a moment before: only the bytes read are looked at (rfReadToolOutputLines went past its array there - it
+    // measures the file first, then reads it - error 4509, 2026-12-26), and only a line with its line end is taken:
+    // without one it is cut short, and is read again the next second.
+    Function RunProgressFileLine String sFile Returns String
+        UChar[] ucaBytes
+        Integer iCount iEnd
+        String sLine
+
+        // Opened by Windows with full sharing - the test program may be writing it this very moment - and the bytes
+        // read come back (none when it is not there): no DataFlex channel, which could raise an error then
+        Move (rfReadFileSliceBytes(sFile, 0, 4096)) to ucaBytes
+        Move (SizeOfArray(ucaBytes)) to iCount
+        Move 0 to iEnd
+        While (iEnd < iCount and ucaBytes[iEnd] <> 13 and ucaBytes[iEnd] <> 10)
+            Increment iEnd
+        Loop
+        If (iEnd >= iCount or iEnd = 0) Begin
+            Function_Return ""
+        End
+        Get rfUtf8BytesRangeToString (&ucaBytes) 0 iEnd to sLine
+        Function_Return sLine
+    End_Function
+
+    // sProgram sParams run in sWorkDir as RDCRunProgramBounded runs it - no console window, ended after
+    // iTimeoutSecs - and while it runs, every 200 ms the run panel (phoRunPanel, when there is one) is told how long
+    // it has run, against iExpectedSecs. With psRunProgressFile set (a test run), the panel is also told, once a
+    // second, which test runs and for how long - from the line the test program writes there - and the bar goes by
+    // the tests done; the last line read is left in psRunProgressLine. A test run (psRunProgressFile set) gets a
+    // console window of its own that stays hidden (RDCToolsLib 1.0.27, pbHiddenConsole): a test that writes to the
+    // console and reads it back needs one, and the builder has none for the test program to attach to - without it,
+    // such a test was skipped (DUF's DUFConsoleWriteLn test, 2026-12-26). Returns the child's exit code, or
+    // CI_RDCRunToolFailedToStart / CI_RDCRunToolTimedOut; the seconds it ran are left in piRunSeconds. BLOCKING: only
+    // the panel is kept painted. When the builder ends first, the program ends with it (BuilderEndsWithUs).
+    // When the user clicks the panel's cross (StopAsked), the program is ended, pbRunStopped is True and
+    // CI_BuilderRunStopped comes back (Nils 2026-12-30).
+    // When the program has had the same hidden message box open for CI_BuilderHiddenBoxSeconds (BuilderHiddenBoxText), it
+    // is ended, psRunHiddenBox has the box's text and CI_BuilderRunHiddenBox comes back.
+    Function RunShown String sProgram String sParams String sWorkDir Integer iTimeoutSecs Integer iExpectedSecs Returns Integer
+        Handle hoProc hoPanel
+        Boolean bOk bRunning bStopped bInJob
+        Integer iWaitedMs iLimitMs iEndMs iChildExit iVoid iLineSinceMs iTestSecs iPerMille
+        String sProgressFile sProgressLine sLine sBox sBoxBefore
+        Integer iBoxSecs
+        Boolean bHiddenBox
+
+        Set piRunSeconds to 0
+        Set pbRunStopped to False
+        Set psRunHiddenBox to ""
+        Move "" to sBoxBefore
+        Move 0 to iBoxSecs
+        Move False to bHiddenBox
+        Set psRunProgressLine to ""
+        Get psRunProgressFile to sProgressFile
+        Move "" to sProgressLine
+        Move 0 to iLineSinceMs
+        Get phoRunPanel to hoPanel
+        If (iTimeoutSecs < 1) Begin
+            Move 1 to iTimeoutSecs
+        End
+        Move (iTimeoutSecs * 1000) to iLimitMs
+        If (Trim(sWorkDir) = "") Begin
+            Move "." to sWorkDir
+        End
+        Get Create (RefClass(cRDCAsyncProcess)) to hoProc
+        Set pbHiddenConsole of hoProc to (sProgressFile <> "")
+        Get StartProcess of hoProc sProgram sParams sWorkDir False to bOk
+        If (bOk = False) Begin
+            Send CleanUp of hoProc
+            Send Destroy of hoProc
+            Function_Return CI_RDCRunToolFailedToStart
+        End
+        Move (BuilderEndsWithUs(phProcess(hoProc))) to bInJob
+
+        Move 0 to iWaitedMs
+        Move True to bRunning
+        Move False to bStopped
+        While (bRunning = True and bStopped = False and bHiddenBox = False and iWaitedMs < iLimitMs)
+            Move (SleepEf(200)) to iVoid
+            Move (iWaitedMs + 200) to iWaitedMs
+            // Once a second: the test that runs, and since when - the line stays the same while one test runs
+            If (sProgressFile <> "" and Mod(iWaitedMs, 1000) = 0) Begin
+                Get RunProgressFileLine sProgressFile to sLine
+                If (sLine <> "" and sLine <> sProgressLine) Begin
+                    Move sLine to sProgressLine
+                    Move iWaitedMs to iLineSinceMs
+                    Set psRunProgressLine to sLine
+                End
+                If (hoPanel <> 0 and sProgressLine <> "") Begin
+                    Move ((iWaitedMs - iLineSinceMs) / 1000) to iTestSecs
+                    Send ShowTestProgress of hoPanel (RunTestText(Self, sProgressLine)) (TestTimeText(Self, iTestSecs)) (TestStuckText(Self, iTestSecs))
+                End
+            End
+            If (hoPanel <> 0) Begin
+                Move (RunProgressPerMille(Self, iWaitedMs, iExpectedSecs)) to iPerMille
+                If (ProgressPerMille(Self, sProgressLine) >= 0) Begin
+                    Move (ProgressPerMille(Self, sProgressLine)) to iPerMille
+                End
+                Send ShowRunProgress of hoPanel iWaitedMs iPerMille (RunProgressText(Self, (iWaitedMs / 1000), iExpectedSecs))
+                Get StopAsked of hoPanel to bStopped
+            End
+            // Once a second: a message box nobody can see, and so nobody can answer
+            If (Mod(iWaitedMs, 1000) = 0) Begin
+                Move (BuilderHiddenBoxText(phProcess(hoProc))) to sBox
+                Move (If((sBox <> "" and sBox = sBoxBefore), (iBoxSecs + 1), 0)) to iBoxSecs
+                Move sBox to sBoxBefore
+                Move (iBoxSecs >= CI_BuilderHiddenBoxSeconds) to bHiddenBox
+            End
+            Get IsProcessRunning of hoProc to bRunning
+        Loop
+        Set piRunSeconds to ((iWaitedMs + 500) / 1000)
+
+        If (bRunning = True) Begin
+            // The job ends the program and all it started, at once: RunShown runs one program at a time, so no other is
+            // in it. KillProcess starts taskkill, which took five seconds (2026-12-30).
+            If (bInJob = True) Begin
+                Move (Builder_TerminateJobObject(ghBuilderJob, 1)) to iVoid
+            End
+            Else Begin
+                Send KillProcess of hoProc 1
+            End
+            // Neither waits for the end: the caller puts files back that the program may still hold open
+            Move 0 to iEndMs
+            While (bRunning = True and iEndMs < 5000)
+                Move (SleepEf(50)) to iVoid
+                Move (iEndMs + 50) to iEndMs
+                Get IsProcessRunning of hoProc to bRunning
+            Loop
+            Send CleanUp of hoProc
+            Send Destroy of hoProc
+            If (bStopped = True) Begin
+                Set pbRunStopped to True
+                Function_Return CI_BuilderRunStopped
+            End
+            If (bHiddenBox = True) Begin
+                Set psRunHiddenBox to sBoxBefore
+                Function_Return CI_BuilderRunHiddenBox
+            End
+            Function_Return CI_RDCRunToolTimedOut
+        End
+        Get ProcessExitCode of hoProc to iChildExit
+        Send CleanUp of hoProc
+        Send Destroy of hoProc
+        Function_Return iChildExit
+    End_Function
+
+    // The files of asFiles (full paths) that git ignores in the repository of sHome, lowercase - asked of git itself
+    // (git check-ignore), so every .gitignore rule counts, in any folder. Empty outside a git repository, without
+    // git on this computer, or when it fails: then no file is left out.
+    Function GitIgnoredFiles String sHome String[] asFiles Returns String[]
+        String[] asPaths asOutput asOut asNone
+        String sTemp sComSpec sInput sOutput sParams sLine
+        Integer iItem iGitExit
+        Boolean bOk bVoid
+
+        If (SizeOfArray(asFiles) = 0 or InGitRepository(Self, sHome) = False) Begin
+            Function_Return asNone
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-ignore-in.txt") to sInput
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-ignore-out.txt") to sOutput
+        // --no-index: a file .gitignore names counts even when it was committed before the rule (DfRefactor's
+        // LegacyCode.pkg, the Test Bench's input). git reads them with forward slashes and LF line ends - a CR would be part of the name - and writes back
+        // each ignored one as it was given
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            Move (Replaces("\", asFiles[iItem], "/")) to asPaths[iItem]
+        Loop
+        // without a BOM: git would take it as part of the first name
+        Get WriteTextKeepingForm sInput asPaths False (Character(10)) to bOk
+        If (bOk = False) Begin
+            Function_Return asNone
+        End
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c "git -C "' + vFolderFormat(sHome) + '." check-ignore --no-index --stdin < "' + sInput + '" > "' + sOutput + '" 2>nul"') to sParams
+        // exit code 0: some are ignored, 1: none, anything else: git failed or is not there
+        Move (RunShown(Self, Trim(sComSpec), sParams, sHome, 30, 0)) to iGitExit
+        If (iGitExit = 0) Begin
+            Move (rfReadToolOutputLines(sOutput)) to asOutput
+            For iItem from 0 to (SizeOfArray(asOutput) - 1)
+                Move (Trim(asOutput[iItem])) to sLine
+                If (sLine <> "") Begin
+                    Move (Lowercase(Replaces("/", sLine, "\"))) to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+        End
+        Move (rfDeleteFile(sInput)) to bVoid
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Function_Return asOut
+    End_Function
+
+    // asFiles without the files git ignores (GitIgnoredFiles). Returns how many were left out.
+    Function WithoutIgnoredFiles String sHome String[] ByRef asFiles Returns Integer
+        String[] asIgnored asKept
+        Integer iItem
+        Get GitIgnoredFiles sHome asFiles to asIgnored
+        If (SizeOfArray(asIgnored) = 0) Begin
+            Function_Return 0
+        End
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            If (SearchArray(Lowercase(asFiles[iItem]), asIgnored) = -1) Begin
+                Move asFiles[iItem] to asKept[SizeOfArray(asKept)]
+            End
+        Loop
+        Move (SizeOfArray(asFiles) - SizeOfArray(asKept)) to iItem
+        Move asKept to asFiles
+        Function_Return iItem
+    End_Function
+
+End_Class

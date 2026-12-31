@@ -1,0 +1,467 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderAnalysis.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Analyze reads every source file of the workspace and ranks the methods no test calls
+//               (cTestCoverage). Libraries the workspace uses are not read: their code is someone else's to test.
+//               The old builder folder and the code that takes the source folders as one folder are found here too.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderMoreTests.pkg       // the class this one is built on
+Use vWin32fh.pkg                // vFOF_ALLOWUNDO, vFOF_NOCONFIRMATION, vFOF_SILENT, ...
+Use RefactorFileIO.pkg          // rfDeleteFile, rfFileSearchRecursive, tRFSearchResult - DFSourceReader
+Use DFSourceReader.pkg          // srCodeOnlyLine, srScanSourceFile, tLineInfo - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderAnalysis is a cBuilderMoreTests
+
+    // A line of code's words, to look for names in: lowercase, every bracket, operator, comma, quote and ";" a
+    // space, single spaces, and a space at each end - " get psappsrcpath of phoworkspace self to sfolder ". A
+    // struct's member ("ws.sappsrc") stays one word. Pure.
+    Function FolderListWords String sCode Returns String
+        String sMarks
+        Integer iItem
+
+        Move (Lowercase(Replaces(Character(9), sCode, " "))) to sCode
+        Move ("()[]{}+-*/=<>&,;!" + Character(34) + Character(39)) to sMarks
+        For iItem from 1 to (Length(sMarks))
+            Move (Replaces(Mid(sMarks, 1, iItem), sCode, " ")) to sCode
+        Loop
+        While (sCode contains "  ")
+            Move (Replaces("  ", sCode, " ")) to sCode
+        Loop
+        Function_Return (" " + Trim(sCode) + " ")
+    End_Function
+
+    // The first word of a statement's words (FolderListWords). Pure.
+    Function FolderListFirstWord String sWords Returns String
+        Move (Trim(sWords)) to sWords
+        Function_Return (Left(sWords, (Pos(" ", (sWords + " ")) - 1)))
+    End_Function
+
+    // The variable a Get or a Move statement puts its value into - the first word after its last " to " - from its
+    // words (FolderListWords); "" for any other statement. Pure.
+    Function FolderListTarget String sWords Returns String
+        String sTarget
+        Integer iTo
+
+        If ((Left(sWords, 5) <> " get ") and (Left(sWords, 6) <> " move ")) Begin
+            Function_Return ""
+        End
+        Move (RightPos(" to ", sWords)) to iTo
+        If (iTo = 0) Begin
+            Function_Return ""
+        End
+        Move (Trim(Mid(sWords, Length(sWords), (iTo + 4)))) to sTarget
+        If (Pos(" ", sTarget) > 0) Begin
+            Move (Left(sTarget, (Pos(" ", sTarget) - 1))) to sTarget
+        End
+        Function_Return sTarget
+    End_Function
+
+    // Whether a statement's words (FolderListWords) take a list of folders apart: PathAtIndex, CountOfPaths or
+    // StrSplitToArray. Pure.
+    Function TakesFolderListApart String sWords Returns Boolean
+        Function_Return ((sWords contains " pathatindex ") or (sWords contains " countofpaths ") or (sWords contains " strsplittoarray "))
+    End_Function
+
+    // Whether a statement's words (FolderListWords) start or end a method, an object or a class: a variable is
+    // followed no further (FolderListUseLines). Pure.
+    Function IsFolderListScopeEdge String sWords Returns Boolean
+        String sFirst
+        Get FolderListFirstWord sWords to sFirst
+        Function_Return ((sFirst = "procedure") or (sFirst = "function") or (sFirst = "end_procedure") or (sFirst = "end_function") or ;
+            (sFirst = "object") or (sFirst = "end_object") or (sFirst = "class") or (sFirst = "end_class"))
+    End_Function
+
+    // The lines of a file's code asCode, from 1, that take the workspace's list of source folders as one folder:
+    // psAppSrcPath read, and the list not taken apart (TakesFolderListApart) - neither in the same statement nor,
+    // when a Get or a Move puts it into a variable, with that variable in a statement below it, up to the method's
+    // end (CI_BuilderNearbyLines lines at most). With one source folder psAppSrcPath is that folder; once the builder
+    // adds one (AddKeptTestsToSws, SetUpTestProgram) it is every folder, separated by ";", and psAppSrcPath + "\" + a
+    // file name points nowhere. A statement continued with ";" counts on its first line. Code only: comments, strings
+    // and macro code are not read, nor the property's own declaration or a Set of it. Pure.
+    Function FolderListUseLines String[] ByRef asCode Returns Integer[]
+        tLineInfo[] aInfo
+        Integer[] aiLines
+        String[] asWords
+        Boolean[] abGoesOn
+        String sCode sWords sFirst sTarget sBelow
+        Integer iItem iLast iStart iNext iUntil
+        Boolean bApart
+
+        // Most files never name it: one look at the whole file first
+        If ((Lowercase(StrJoinFromArray(asCode, " ")) contains "psappsrcpath") = False) Begin
+            Function_Return aiLines
+        End
+        // Each line's words - none for a line with no code - and whether its statement goes on on the next line
+        Move (srScanSourceFile(&asCode)) to aInfo
+        Move (SizeOfArray(aInfo) - 1) to iLast
+        For iItem from 0 to iLast
+            Move "" to asWords[iItem]
+            Move False to abGoesOn[iItem]
+            If (aInfo[iItem].eKind = LK_Code and aInfo[iItem].eMacro = MC_None and aInfo[iItem].bBlockOpenIn = False) Begin
+                Move (Trim(Replaces(Character(9), srCodeOnlyLine(asCode[iItem]), " "))) to sCode
+                Move (FolderListWords(Self, sCode)) to asWords[iItem]
+                Move (Right(sCode, 1) = ";") to abGoesOn[iItem]
+            End
+        Loop
+
+        Move 0 to iItem
+        While (iItem <= iLast)
+            // The statement that starts here, its lines joined
+            Move iItem to iStart
+            Move asWords[iItem] to sWords
+            While (abGoesOn[iItem] and iItem < iLast)
+                Increment iItem
+                Move (sWords + asWords[iItem]) to sWords
+            Loop
+            Increment iItem
+            Get FolderListFirstWord sWords to sFirst
+            Move True to bApart
+            If ((sWords contains " psappsrcpath ") and TakesFolderListApart(Self, sWords) = False) Begin
+                Move False to bApart
+                // The property declared, or set: no read
+                If ((sFirst = "procedure") or (sFirst = "function") or (sFirst = "property") or (Left(sWords, 18) = " set psappsrcpath ")) Begin
+                    Move True to bApart
+                End
+            End
+            // Read into a variable: is that variable taken apart below, in the same method?
+            If (bApart = False) Begin
+                Get FolderListTarget sWords to sTarget
+                If (sTarget <> "" and sTarget <> "psappsrcpath") Begin
+                    Move iItem to iNext
+                    Move (iItem + CI_BuilderNearbyLines) to iUntil
+                    If (iUntil > (iLast + 1)) Begin
+                        Move (iLast + 1) to iUntil
+                    End
+                    Move "" to sBelow
+                    While (iNext < iUntil)
+                        Move (sBelow + asWords[iNext]) to sBelow
+                        If (abGoesOn[iNext]) Begin
+                            Increment iNext
+                        End
+                        Else If (IsFolderListScopeEdge(Self, sBelow)) Begin
+                            Move iUntil to iNext
+                        End
+                        Else If ((sBelow contains (" " + sTarget + " ")) and TakesFolderListApart(Self, sBelow)) Begin
+                            Move True to bApart
+                            Move iUntil to iNext
+                        End
+                        Else Begin
+                            Move "" to sBelow
+                            Increment iNext
+                        End
+                    Loop
+                End
+            End
+            If (bApart = False) Begin
+                Move (iStart + 1) to aiLines[SizeOfArray(aiLines)]
+            End
+        Loop
+        Function_Return aiLines
+    End_Function
+
+    // What a step that adds the source folders sAdded ("DFUnitTests") to the workspace file says first, when the
+    // workspace's code takes its list of source folders as one folder (Analysis.aFolderListUses): the places, as
+    // file:line from the home folder - CI_BuilderFolderListShown of them, the rest counted - and why they break.
+    // None when there are none. Pure.
+    Function FolderListWarningLines tBuilderResult Analysis String sAdded Returns String[]
+        String[] asOut
+        Integer iItem iCount
+
+        Move (SizeOfArray(Analysis.aFolderListUses)) to iCount
+        If (iCount = 0) Begin
+            Function_Return asOut
+        End
+        Move ("Warning: code in this workspace takes its list of source folders as one folder - psAppSrcPath, with no PathAtIndex or CountOfPaths - in " + If((iCount = 1), "one place:", (String(iCount) + " places:"))) to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (iCount - 1)
+            If (iItem < CI_BuilderFolderListShown) Begin
+                Move ("    " + ShownPath(phoCoverage(Self), Analysis.aFolderListUses[iItem].sFile, Analysis.WS.sHome) + ":" + String(Analysis.aFolderListUses[iItem].iLine)) to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        If (iCount > CI_BuilderFolderListShown) Begin
+            Move ("    ... and " + String(iCount - CI_BuilderFolderListShown) + " more") to asOut[SizeOfArray(asOut)]
+        End
+        Move ('psAppSrcPath returns every source folder of the workspace, separated by ";". With ' + sAdded + " added there is more than one, and a path made of psAppSrcPath and a file name points nowhere. To fix it, take the first folder: Get PathAtIndex of (phoWorkspace(ghoApplication)) sPaths 1 to sFolder. The builder adds its folders at the end, so the first one stays the same.") to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // Every method of the workspace's source files, which a test calls (the coverage files in the Programs folder,
+    // but for a stub not filled in yet), and the ones worth a test that none calls, riskiest first. With no coverage
+    // file, no method is called.
+    Function Analyze tBuilderWorkspace WS Returns tBuilderResult
+        tBuilderResult Analysis
+        tCoverageMethod[] aNone
+        tBuilderFolderListUse FolderUse
+        tBuilderSwitchedOff[] aOff
+        String[] asCode asCalled asRefLines asFileTests asTestWords asTestFileOf asMoreDone asNotNames asNotWhy asClasses asBases
+        String sMoreRecord sNotTested
+        Handle hoCoverage hoPanel
+        Integer[] aiFolderUses
+        Integer iFile iFiles iN iItem iNot
+
+        Move WS to Analysis.WS
+        If (WS.sError <> "") Begin
+            Function_Return Analysis
+        End
+        Get phoCoverage to hoCoverage
+        Get CalledNames of hoCoverage WS.sPrograms (&Analysis.aCoverageFiles) to asCalled
+        Get SourceFiles WS to Analysis.asFiles
+        // A file git ignores is not part of the code - a test bench's output, rewritten at each run, or a scratch file:
+        // no stub for it, and none of its methods in a list (2026-12-12: TestBench's RefactoredCode.pkg got new stubs
+        // after every TestBench run)
+        Get WithoutIgnoredFiles WS.sHome (&Analysis.asFiles) to Analysis.iIgnored
+        // A stub still to fill in calls its method too: that is no test of it
+        Get WithoutPending asCalled (PendingStubNames(Self, Analysis.asFiles)) to asCalled
+        Get phoRunPanel to hoPanel
+        Move (SizeOfArray(Analysis.asFiles)) to iFiles
+
+        // Pass 1: every file's methods, measured, and its code lines for the caller count - but for a generated file
+        For iFile from 0 to (iFiles - 1)
+            // the run panel, when there is one: the files read are most of the bar
+            If (hoPanel <> 0 and Mod(iFile, 10) = 0) Begin
+                Send ShowRunProgress of hoPanel 0 ((iFile * 800) / iFiles) ("Reading file " + String(iFile + 1) + " of " + String(iFiles))
+            End
+            Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iFile])) to asCode
+            If (IsGeneratedFile(Self, &asCode)) Begin
+                Increment Analysis.iGenerated
+            End
+            Else Begin
+                Get ScanFileAndClasses of hoCoverage (&asCode) Analysis.asFiles[iFile] (&asCalled) (&Analysis.aMethods) (&asRefLines) (&asClasses) (&asBases) to iN
+                If (iN < 0) Begin
+                    Increment Analysis.iTestFiles
+                    // its tests' words, for MoreTests - read now, while the file is
+                    Move (TestWords(Self, &asCode)) to asFileTests
+                    For iItem from 0 to (SizeOfArray(asFileTests) - 1)
+                        Move asFileTests[iItem] to asTestWords[SizeOfArray(asTestWords)]
+                        Move Analysis.asFiles[iFile] to asTestFileOf[SizeOfArray(asTestFileOf)]
+                    Loop
+                    // its tests DFUnit does not run - no { Published = True }: the report names them
+                    Move (SwitchedOffTests(Self, &asCode)) to aOff
+                    For iItem from 0 to (SizeOfArray(aOff) - 1)
+                        Move Analysis.asFiles[iFile] to aOff[iItem].sFile
+                        Move aOff[iItem] to Analysis.aSwitchedOff[SizeOfArray(Analysis.aSwitchedOff)]
+                    Loop
+                End
+                // Where the code - a test's too - takes the source folders as one folder: a folder the builder adds
+                // to the workspace file breaks it (2026-12-14: DFRefactor's TestBench, after DFUnitTests was added)
+                Move (FolderListUseLines(Self, &asCode)) to aiFolderUses
+                For iItem from 0 to (SizeOfArray(aiFolderUses) - 1)
+                    Move Analysis.asFiles[iFile] to FolderUse.sFile
+                    Move aiFolderUses[iItem] to FolderUse.iLine
+                    Move FolderUse to Analysis.aFolderListUses[SizeOfArray(Analysis.aFolderListUses)]
+                Loop
+            End
+        Loop
+        // A window class's methods - a form's, a button's, a container's - are hard to test, as a view's are; a Grid's,
+        // List's or TreeView's rank lower. Known once every file is read: a class can be based on one in another file.
+        Send ApplyWindowClasses of hoCoverage (&Analysis.aMethods) asClasses asBases
+        // Pass 2: how many places call each method; then the untested logic methods, riskiest first
+        If (hoPanel <> 0) Begin
+            Send ShowRunProgress of hoPanel 0 800 ("Counting where each of the " + String(SizeOfArray(Analysis.aMethods)) + " methods is called")
+        End
+        Send CountCallers of hoCoverage (&Analysis.aMethods) (&asRefLines)
+        Move aNone to Analysis.aRisk
+        // the methods no unit test can run, as NotUnitTested.txt says, with why: off the lists, and not counted as
+        // worth a test (2026-12-13: such a method got a stub, and the stub became a test that only skipped itself)
+        Get NotTestedFile WS to sNotTested
+        Get NotTestedEntries sNotTested (&asNotWhy) to asNotNames
+        For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+            Move -1 to iNot
+            If (SizeOfArray(asNotNames) > 0 and Analysis.aMethods[iItem].bCalled = False and Analysis.aMethods[iItem].eGroup <> CG_Trivial) Begin
+                Move (SearchArray(Lowercase(Analysis.aMethods[iItem].sName), asNotNames)) to iNot
+            End
+            If (iNot >= 0) Begin
+                Move Analysis.aMethods[iItem] to Analysis.aNotTested[SizeOfArray(Analysis.aNotTested)]
+                Move asNotWhy[iNot] to Analysis.asNotTestedWhy[SizeOfArray(Analysis.asNotTestedWhy)]
+            End
+            If (Analysis.aMethods[iItem].eGroup = CG_Logic and iNot >= 0) Begin
+                // on no list but its own
+            End
+            Else If (Analysis.aMethods[iItem].eGroup = CG_Logic) Begin
+                Increment Analysis.iLogic
+                If (Analysis.aMethods[iItem].bCalled) Begin
+                    Increment Analysis.iLogicCalled
+                End
+                Else Begin
+                    Move Analysis.aMethods[iItem] to Analysis.aRisk[SizeOfArray(Analysis.aRisk)]
+                End
+            End
+            Else If (Analysis.aMethods[iItem].eGroup = CG_UI) Begin
+                Increment Analysis.iUI
+                If (Analysis.aMethods[iItem].bCalled) Begin
+                    Increment Analysis.iUICalled
+                End
+            End
+            Else Begin
+                Increment Analysis.iTrivial
+            End
+        Loop
+        Move (SortArray(Analysis.aRisk, hoCoverage, (RefFunc(CompareRisk)))) to Analysis.aRisk
+        // Pass 3: the tested methods that decide more than their tests try
+        If (hoPanel <> 0) Begin
+            Send ShowRunProgress of hoPanel 0 950 "Comparing the tests with the methods' branches"
+        End
+        Get MoreTests (&Analysis.aMethods) (&asTestWords) (&asTestFileOf) to Analysis.aMore
+        // ...but for those an Add more tests round has had: the list is a guess (branches against tests by name), and
+        // a round that adds tests for a method leaves it where it was - the next round gets the next ones
+        // (2026-12-12: the same ten came back after every round)
+        Get MoreRecordFile WS to sMoreRecord
+        If (sMoreRecord <> "") Begin
+            // a method of the last round counts as done only once more tests call it (2026-12-12: a round that wrote
+            // nothing had its ten methods recorded all the same, and one that wrote tests for 4 of them all 10). A
+            // method a round leaves alone comes back in the next one; its name in the record leaves it out.
+            Get SettleMoreTestsRound sMoreRecord asTestFileOf (&Analysis.aMore) (&Analysis.asMoreReleased) to iItem
+            Get StubsRecordNames sMoreRecord to asMoreDone
+            Get WithoutMoreDone (&Analysis.aMore) asMoreDone to Analysis.iMoreDone
+        End
+        // ...and of those, the ones worth a round: step 3 suggests Add more tests for them, and a round gets them
+        Move (MoreWorthTheRounds(Self, Analysis.aMore)) to Analysis.aMoreRounds
+        // the builder's folder of version 1.2 and earlier, left behind: whether anything in it is still needed
+        Get OldBuilderFolder WS.sHome to Analysis.sOldFolder
+        If (Analysis.sOldFolder <> "") Begin
+            Get OldFolderWhyKept WS Analysis.sOldFolder (TestProcedureNames(Self, Analysis.asFiles)) to Analysis.sOldFolderKept
+        End
+        // the methods whose stub was deleted: no step writes them a stub again, so they do not count as needing a test
+        // (2026-12-18: "64% tested" beside "nothing more for the builder to do" made no sense)
+        Move WS to Analysis.WS
+        Get StubFolder WS.sHome to sMoreRecord
+        Get DeletedStubNames Analysis sMoreRecord to Analysis.asDeleted
+        Move (SizeOfArray(Analysis.asDeleted)) to Analysis.iDeleted
+        Function_Return Analysis
+    End_Function
+
+    // The builder's folder of version 1.2 and earlier, <home>\DFUnitTestBuilder\, when it is there: the folder was
+    // renamed DFUnitTests on 2026-12-10, and the old one stays behind with its stubs and report (2026-12-17: one of
+    // 12-06 held 8 stubs, never filled in, beside a DFUnitTests folder with the workspace's tests). "" when not.
+    Function OldBuilderFolder String sHome Returns String
+        String sOld
+        If (sHome = "") Begin
+            Function_Return ""
+        End
+        Move (vFolderFormat(sHome) + CS_BuilderOldFolder + "\") to sOld
+        If (vPathIsDirectory(Left(sOld, (Length(sOld) - 1))) = False) Begin
+            Function_Return ""
+        End
+        Function_Return sOld
+    End_Function
+
+    // Why a file of the old folder sFile, whose lines are asLines, is needed; "" when it is not. Not needed: the report
+    // (CS_BuilderReportFile), the AGENTS.md and CLAUDE.md the builder wrote (CS_BuilderAgentsMark), and a test file each
+    // of whose tests is not filled in - a stub the builder wrote, a TODO still in it - or has a test of its name in the
+    // workspace's tests, asKept (TestProcedureNames: lowercase, without Test_). A stub merged into a test file under a
+    // number (Test_Tax2) is there as Tax. Any other file is needed: the builder did not write it. Pure.
+    Function OldFileWhyKept String sFile String[] ByRef asLines String[] asKept Returns String
+        String sName sLow sTest sFirst
+        Integer iItem iTests
+        Boolean bStub bTodo
+
+        Move (Lowercase(Mid(sFile, Length(sFile), (RightPos("\", sFile) + 1)))) to sName
+        Move "" to sFirst
+        If (SizeOfArray(asLines) > 0) Begin
+            Move asLines[0] to sFirst
+        End
+        If (sName = Lowercase(CS_BuilderReportFile)) Begin
+            Function_Return ""
+        End
+        If (sName = Lowercase(CS_BuilderAgentsFile) or sName = Lowercase(CS_BuilderClaudeFile)) Begin
+            If (Left(sFirst, Length(CS_BuilderAgentsMark)) = CS_BuilderAgentsMark) Begin
+                Function_Return ""
+            End
+            Function_Return "the builder did not write it"
+        End
+        If (Right(sName, 4) <> ".pkg") Begin
+            Function_Return "the builder did not write it"
+        End
+        // "// Unit test stubs for AppSrc\cX.pkg, written by DFUnitTestBuilder 2026-12-06."
+        Move (Lowercase(sFirst) contains "written by dfunittestbuilder") to bStub
+        Move "" to sTest
+        Move 0 to iTests
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            Move (Lowercase(Trim(Replaces(Character(9), asLines[iItem], " ")))) to sLow
+            If (Left(sLow, 15) = "procedure test_") Begin
+                Move (Trim(Mid(sLow, Length(sLow), 16))) to sTest
+                If (Pos(" ", sTest) > 0) Begin
+                    Move (Left(sTest, (Pos(" ", sTest) - 1))) to sTest
+                End
+                Move False to bTodo
+                Increment iTests
+            End
+            Else If (sTest <> "" and Left(sLow, 13) = "end_procedure") Begin
+                If ((bStub and bTodo) = False and SearchArray(sTest, asKept) = -1) Begin
+                    Function_Return ("Test_" + Mid(sTest, Length(sTest), 1) + If(bStub, " is filled in", " is not a stub the builder wrote") + ", and the workspace's tests have no test of its name")
+                End
+                Move "" to sTest
+            End
+            Else If (sTest <> "" and (asLines[iItem] contains "TODO")) Begin
+                Move True to bTodo
+            End
+        Loop
+        If (iTests = 0 and bStub = False) Begin
+            Function_Return "the builder did not write it"
+        End
+        Function_Return ""
+    End_Function
+
+    // Why the old folder sOld is needed, in a few words with the file it is about; "" when nothing in it is: the
+    // workspace file names it, or a folder in it, among its source folders - its tests are compiled from there - or a
+    // file in it, in any folder, is needed (OldFileWhyKept; asKept: the workspace's test procedures). Only then is it
+    // offered for removal: between 2026-12-09 and 12-10 the workspace's own tests were kept in its Tests folder.
+    Function OldFolderWhyKept tBuilderWorkspace WS String sOld String[] asKept Returns String
+        tRFSearchResult[] aFiles
+        String[] asLines
+        String sLowOld sWhy
+        Integer iItem
+
+        Move (Lowercase(vFolderFormat(sOld))) to sLowOld
+        For iItem from 0 to (SizeOfArray(WS.asSourceFolders) - 1)
+            If (Left(Lowercase(vFolderFormat(WS.asSourceFolders[iItem])), Length(sLowOld)) = sLowOld) Begin
+                Function_Return ("the workspace file names " + ShownPath(phoCoverage(Self), WS.asSourceFolders[iItem], WS.sHome) + " among its source folders")
+            End
+        Loop
+        Move (rfFileSearchRecursive((vFolderFormat(sOld) + "*.*"), DIRMODE_FILES_ONLY, False)) to aFiles
+        For iItem from 0 to (SizeOfArray(aFiles) - 1)
+            Move (rfReadEncodedFileAsStringArray(aFiles[iItem].sFilename)) to asLines
+            Get OldFileWhyKept aFiles[iItem].sFilename (&asLines) asKept to sWhy
+            If (sWhy <> "") Begin
+                Function_Return (ShownPath(phoCoverage(Self), aFiles[iItem].sFilename, WS.sHome) + ": " + sWhy)
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // The old folder sOld, and all in it, removed: to the Recycle Bin (pbRecycle), else deleted - its files, then its
+    // folders, the deepest first. True when it is gone.
+    Function RemoveOldFolder String sOld Returns Boolean
+        tRFSearchResult[] aFound
+        Integer iItem iFailed
+        Boolean bOk
+
+        Move (vFolderFormat(sOld)) to sOld
+        If (pbRecycle(Self)) Begin
+            // the folder itself, without its last "\": SHFileOperation takes the whole tree
+            Get FileOperation of oShellFileOperations (Left(sOld, (Length(sOld) - 1))) "" vFO_DELETE (vFOF_SILENT ior vFOF_NOCONFIRMATION ior vFOF_ALLOWUNDO ior vFOF_NOERRORUI) to iFailed
+        End
+        Else Begin
+            Move (rfFileSearchRecursive((sOld + "*.*"), DIRMODE_FILES_ONLY, False)) to aFound
+            For iItem from 0 to (SizeOfArray(aFound) - 1)
+                Move (rfDeleteFile(aFound[iItem].sFilename)) to bOk
+            Loop
+            // rfFileSearchRecursive lists a folder's subfolders before the folder
+            Move (rfFileSearchRecursive((sOld + "*.*"), DIRMODE_DIRECTORIES_ONLY, False)) to aFound
+            For iItem from 0 to (SizeOfArray(aFound) - 1)
+                Move (vRemoveDirectory(aFound[iItem].sFilename)) to iFailed
+            Loop
+            Move (vRemoveDirectory(Left(sOld, (Length(sOld) - 1)))) to iFailed
+        End
+        Function_Return (vPathIsDirectory(Left(sOld, (Length(sOld) - 1))) = False)
+    End_Function
+
+End_Class

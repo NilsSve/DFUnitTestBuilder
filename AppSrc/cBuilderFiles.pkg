@@ -1,0 +1,379 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderFiles.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : Reads and writes text, byte and record files, a source file keeping its own form (byte order mark,
+//               line breaks), and puts folder names in one form. Makes phoCoverage, the cTestCoverage object every
+//               part asks.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use VDFBase.pkg
+Use BuilderConstants.h.pkg      // the shared constants and structs
+Use cTestCoverage.pkg           // cTestCoverage - phoCoverage
+Use vWin32fh.pkg                // vFilePathExists, vFolderFormat
+Use RefactorFileIO.pkg          // rfFileSearch, rfFileSizeLive, tRFSearchResult - DFSourceReader
+Use SwsFileReader.pkg           // rfCanonicalPath - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray, rfWriteEncodedFileFromStringArray, rfWriteEncodedFileFromStringArrayEx, ... - DFSourceReader
+
+Class cBuilderFiles is a cObject
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        Property Handle phoCoverage 0
+    End_Procedure
+
+    Procedure End_Construct_Object
+        Handle hoCoverage
+        Forward Send End_Construct_Object
+        Get Create (RefClass(cTestCoverage)) to hoCoverage
+        Set phoCoverage to hoCoverage
+    End_Procedure
+
+    // Whether sText is a whole number of digits, at least one. Pure.
+    Function IsWholeNumber String sText Returns Boolean
+        Integer iItem
+        If (sText = "") Begin
+            Function_Return False
+        End
+        For iItem from 1 to (Length(sText))
+            If (Pos(Mid(sText, 1, iItem), "0123456789") = 0) Begin
+                Function_Return False
+            End
+        Loop
+        Function_Return True
+    End_Function
+
+    // sPath as a full path, ending in "\": a relative path (".\AppSrc", "..\Data", "AppSrc") is taken from sBase.
+    // "/" counts as "\". "" stays "". Pure.
+    Function FullFolder String sPath String sBase Returns String
+        Move (Trim(Replaces("/", sPath, "\"))) to sPath
+        If (sPath = "") Begin
+            Function_Return ""
+        End
+        If (Mid(sPath, 1, 2) <> ":" and Left(sPath, 2) <> "\\") Begin
+            Move (vFolderFormat(sBase) + sPath) to sPath
+        End
+        If (Left(sPath, 2) = "\\") Begin
+            // a network path: rfCanonicalPath knows drive paths only
+            Function_Return (vFolderFormat(sPath))
+        End
+        Function_Return (vFolderFormat(rfCanonicalPath(sPath)))
+    End_Function
+
+    // Lines to a file, in the code page DataFlex source files use; False when it could not be written.
+    Function WriteLines String sFile String[] asLines Returns Boolean
+        Boolean bOk
+        Get rfWriteEncodedFileFromStringArray (&asLines) sFile C_NewLine False to bOk
+        Function_Return bOk
+    End_Function
+
+    // A record's lines (CS_BuilderStubsRecord, CS_BuilderMoreRecord) into sFile, ending in a line break as a text file
+    // a git diff reads does - WriteLines leaves the last line without one, as the Studio writes its source files.
+    // False when not written.
+    Function WriteRecordLines String sFile String[] asLines Returns Boolean
+        Boolean bOk
+        Get rfWriteEncodedFileFromStringArrayEx (&asLines) sFile C_NewLine False True to bOk
+        Function_Return bOk
+    End_Function
+
+    // The file named by a Use line sLine - "Use oX-Tests.pkg  // ..." - without its folder, lowercase; "" when sLine
+    // is no Use line. Pure.
+    Function UsedFileName String sLine Returns String
+        String sName
+        Move (Trim(Replaces(Character(9), sLine, " "))) to sName
+        If (Lowercase(Left(sName, 4)) <> "use ") Begin
+            Function_Return ""
+        End
+        Move (Trim(Mid(sName, Length(sName), 5))) to sName
+        If (Pos(" ", sName) > 0) Begin
+            Move (Left(sName, (Pos(" ", sName) - 1))) to sName
+        End
+        Move (Replaces('"', sName, "")) to sName
+        Move (Replaces("/", sName, "\")) to sName
+        If (RightPos("\", sName) > 0) Begin
+            Move (Mid(sName, Length(sName), (RightPos("\", sName) + 1))) to sName
+        End
+        Function_Return (Lowercase(sName))
+    End_Function
+
+    // The files the file sFile Uses (UsedFileName), lowercase, added to asUsed; none when it is not there. Pure, but
+    // for reading the file.
+    Procedure UsedNamesIn String sFile String[] ByRef asUsed
+        String[] asCode
+        String sName
+        Integer iItem
+        If (sFile = "" or vFilePathExists(sFile) = 0) Begin
+            Procedure_Return
+        End
+        Move (rfReadEncodedFileAsStringArray(sFile)) to asCode
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Get UsedFileName asCode[iItem] to sName
+            If (sName <> "") Begin
+                Move (Lowercase(sName)) to asUsed[SizeOfArray(asUsed)]
+            End
+        Loop
+    End_Procedure
+
+    // The file sFile's last-write time as text; "" when it is not there. Pure, but for reading the folder.
+    Function FileWriteTime String sFile Returns String
+        tRFSearchResult[] aFound
+        Move (rfFileSearch(sFile, DIRMODE_FILES_ONLY, True)) to aFound
+        If (SizeOfArray(aFound) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (String(aFound[0].dtLastWriteDateTime))
+    End_Function
+
+    // Whether the bytes ucData are well-formed UTF-8 - plain ASCII is too. A file in the Windows or OEM code page
+    // with any letter past ASCII (an e acute as the one byte 233) is not: the byte after such a letter is no
+    // continuation byte. Each byte is read into an Integer first: a UChar of 128 or more reads as negative in an
+    // expression. Pure.
+    Function IsWellFormedUtf8 UChar[] ucData Returns Boolean
+        Integer iItem iSize iByte iFollow iNext
+        Move (SizeOfArray(ucData)) to iSize
+        Move 0 to iItem
+        While (iItem < iSize)
+            Move ucData[iItem] to iByte
+            If (iByte < 0) Begin
+                Move (iByte + 256) to iByte
+            End
+            If (iByte < 128) Begin
+                Move 0 to iFollow
+            End
+            Else If (iByte >= 194 and iByte <= 223) Begin
+                Move 1 to iFollow
+            End
+            Else If (iByte >= 224 and iByte <= 239) Begin
+                Move 2 to iFollow
+            End
+            Else If (iByte >= 240 and iByte <= 244) Begin
+                Move 3 to iFollow
+            End
+            Else Begin
+                Function_Return False
+            End
+            If ((iItem + iFollow) >= iSize) Begin
+                Function_Return False
+            End
+            While (iFollow > 0)
+                Increment iItem
+                Move ucData[iItem] to iNext
+                If (iNext < 0) Begin
+                    Move (iNext + 256) to iNext
+                End
+                If (iNext < 128 or iNext > 191) Begin
+                    Function_Return False
+                End
+                Decrement iFollow
+            Loop
+            Increment iItem
+        Loop
+        Function_Return True
+    End_Function
+
+    // The lines of the text file sFile, for a change that keeps its form: bBom gets whether it starts with the UTF-8
+    // BOM, sBreak its line end (CR LF, or LF). sBreak is "" when the file is not there, or is not UTF-8 (with or
+    // without a BOM) - a file in the Windows or OEM code page: such a file is not to be changed (WriteTextKeepingForm).
+    // A file without a BOM counts as UTF-8 when its bytes are well-formed UTF-8 (2026-12-12: a test file with one
+    // e acute in a comment, UTF-8 without a BOM, was refused, so a filled-in stub could not be merged into it).
+    Function TextLinesKeepingForm String sFile Boolean ByRef bBom String ByRef sBreak Returns String[]
+        UChar[] ucData
+        String[] asLines
+        String sText
+
+        Move False to bBom
+        Move "" to sBreak
+        If (vFilePathExists(sFile) = 0) Begin
+            Function_Return asLines
+        End
+        Get ReadBytes sFile to ucData
+        Move (SizeOfArray(ucData) >= 3 and ucData[0] = 239 and ucData[1] = 187 and ucData[2] = 191) to bBom
+        If (bBom = False and IsWellFormedUtf8(Self, ucData) = False) Begin
+            Function_Return asLines
+        End
+        Move (rfUtf8BytesToString(rfStripUtf8Bom(ucData))) to sText
+        Move (If((sText contains (Character(13) + Character(10))), (Character(13) + Character(10)), Character(10))) to sBreak
+        Move (StrSplitToArray(Replaces(Character(13), sText, ""), Character(10))) to asLines
+        Function_Return asLines
+    End_Function
+
+    // The lines asLines into sFile, joined by sBreak, in UTF-8 - with the BOM when bBom. False when not written.
+    Function WriteTextKeepingForm String sFile String[] asLines Boolean bBom String sBreak Returns Boolean
+        UChar[] ucData
+        Boolean bOk
+        Move (rfStringToUtf8Bytes(StrJoinFromArray(asLines, sBreak))) to ucData
+        If (bBom) Begin
+            Move (InsertInArray(ucData, 0, 191)) to ucData
+            Move (InsertInArray(ucData, 0, 187)) to ucData
+            Move (InsertInArray(ucData, 0, 239)) to ucData
+        End
+        Get WriteBytes sFile ucData to bOk
+        Function_Return bOk
+    End_Function
+
+    // A text file the builder writes for people and AI tools to read - AGENTS.md, CLAUDE.md, the report - into sFile:
+    // UTF-8 without a byte order mark, CRLF. Not a source file: no DataFlex reads it. False when not written.
+    Function WriteTextLines String sFile String[] asLines Returns Boolean
+        Boolean bOk
+        Get WriteTextKeepingForm sFile asLines False (Character(13) + Character(10)) to bOk
+        Function_Return bOk
+    End_Function
+
+    // The name a line declares as a procedure or a function ("Procedure Test_Tax" - test_tax), lowercase; "" for any
+    // other line. Pure.
+    Function ProcedureName String sLine Returns String
+        String sLow
+        Move (Lowercase(Trim(Replaces(Character(9), sLine, " ")))) to sLow
+        If (Left(sLow, 10) = "procedure ") Begin
+            Move (Trim(Mid(sLow, Length(sLow), 11))) to sLow
+        End
+        Else If (Left(sLow, 9) = "function ") Begin
+            Move (Trim(Mid(sLow, Length(sLow), 10))) to sLow
+        End
+        Else Begin
+            Function_Return ""
+        End
+        If (Pos(" ", sLow) > 0) Begin
+            Move (Left(sLow, (Pos(" ", sLow) - 1))) to sLow
+        End
+        Function_Return sLow
+    End_Function
+
+    // The indent of a line: its spaces and tabs before the code, as they are. Pure.
+    Function LineIndent String sLine Returns String
+        Integer iItem
+        Move 1 to iItem
+        While (iItem <= Length(sLine) and (Mid(sLine, 1, iItem) = " " or Mid(sLine, 1, iItem) = Character(9)))
+            Increment iItem
+        Loop
+        Function_Return (Left(sLine, (iItem - 1)))
+    End_Function
+
+    // A file's bytes, as they are; none when it cannot be read.
+    { Visibility=Private }
+    Function ReadBytes String sFile Returns UChar[]
+        UChar[] ucData
+        Integer iCh
+
+        If (vFilePathExists(sFile) = False) Begin
+            Function_Return ucData
+        End
+        Move (Seq_New_Channel()) to iCh
+        If (iCh < 0) Begin
+            Function_Return ucData
+        End
+        Direct_Input channel iCh ("binary:" + sFile)
+        Read_Block channel iCh ucData -1
+        Close_Input channel iCh
+        Send Seq_Release_Channel iCh
+        Function_Return ucData
+    End_Function
+
+    // Bytes to a file, as they are; False when it could not be written.
+    { Visibility=Private }
+    Function WriteBytes String sFile UChar[] ucData Returns Boolean
+        Integer iCh
+
+        Move (Seq_New_Channel()) to iCh
+        If (iCh < 0) Begin
+            Function_Return False
+        End
+        Direct_Output channel iCh ("binary:" + sFile)
+        If (SeqEof) Begin
+            Send Seq_Release_Channel iCh
+            Function_Return False
+        End
+        Write channel iCh ucData
+        Close_Output channel iCh
+        Send Seq_Release_Channel iCh
+        Function_Return (vFilePathExists(sFile))
+    End_Function
+
+    // The backup's name: <workspace>.sws.bak, or .bak2, .bak3 ... when that is taken. Never an existing file.
+    { Visibility=Private }
+    Function BackupName String sSwsFile Returns String
+        String sBackup
+        Integer iNumber
+
+        Move (sSwsFile + ".bak") to sBackup
+        Move 1 to iNumber
+        While (vFilePathExists(sBackup))
+            Increment iNumber
+            Move (sSwsFile + ".bak" + String(iNumber)) to sBackup
+        Loop
+        Function_Return sBackup
+    End_Function
+
+    // sText's place in asList, the letter case left aside; -1 when it is not there. Pure.
+    Function SearchTextNoCase String sText String[] asList Returns Integer
+        Integer iItem
+        Move (Lowercase(sText)) to sText
+        For iItem from 0 to (SizeOfArray(asList) - 1)
+            If (Lowercase(asList[iItem]) = sText) Begin
+                Function_Return iItem
+            End
+        Loop
+        Function_Return -1
+    End_Function
+
+    // sText broken at spaces into lines of at most iWidth characters - a word longer than iWidth gets a line of its
+    // own. Empty for an empty sText. Pure.
+    Function WrappedLines String sText Integer iWidth Returns String[]
+        String[] asWords asOut
+        String sLine
+        Integer iItem
+
+        Move (StrSplitToArray(Trim(sText), " ")) to asWords
+        Move "" to sLine
+        For iItem from 0 to (SizeOfArray(asWords) - 1)
+            If (sLine = "") Begin
+                Move asWords[iItem] to sLine
+            End
+            Else If ((Length(sLine) + 1 + Length(asWords[iItem])) <= iWidth) Begin
+                Move (sLine + " " + asWords[iItem]) to sLine
+            End
+            Else Begin
+                Move (RTrim(sLine)) to asOut[SizeOfArray(asOut)]
+                Move asWords[iItem] to sLine
+            End
+        Loop
+        If (sLine <> "") Begin
+            Move (RTrim(sLine)) to asOut[SizeOfArray(asOut)]
+        End
+        Function_Return asOut
+    End_Function
+
+    // sText wrapped (WrappedLines) to fit CI_BuilderWrapWidth after sLabel: the first line starts with sLabel, the
+    // others with as many spaces, so the text lines up. Empty for an empty sText. Pure.
+    Function LabelledLines String sLabel String sText Returns String[]
+        String[] asOut
+        Integer iItem
+
+        Get WrappedLines (Trim(sText)) (CI_BuilderWrapWidth - Length(sLabel)) to asOut
+        For iItem from 0 to (SizeOfArray(asOut) - 1)
+            Move (If((iItem = 0), sLabel, Repeat(" ", Length(sLabel))) + asOut[iItem]) to asOut[iItem]
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // Whether two files differ, by their size and the time they were last written. (A copy keeps the time of the
+    // file it was copied from; a file written to gets a new one.)
+    Function FilesDiffer String sFile1 String sFile2 Returns Boolean
+        tRFSearchResult[] aFile1 aFile2
+
+        Move (rfFileSearch(sFile1, 0, True)) to aFile1
+        Move (rfFileSearch(sFile2, 0, True)) to aFile2
+        If (SizeOfArray(aFile1) = 0 or SizeOfArray(aFile2) = 0) Begin
+            Function_Return (SizeOfArray(aFile1) <> SizeOfArray(aFile2))
+        End
+        If (rfFileSizeLive(sFile1) <> rfFileSizeLive(sFile2)) Begin
+            Function_Return True
+        End
+        Function_Return (aFile1[0].dtLastWriteDateTime <> aFile2[0].dtLastWriteDateTime)
+    End_Function
+
+End_Class

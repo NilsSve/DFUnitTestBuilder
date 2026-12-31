@@ -1,0 +1,788 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderTestProgram.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : The test program's own files (UnitTests.src, its .cfg, manifest and root fixture), its command
+//               lines, its test groups, and the line that makes it record coverage.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderDFUnit.pkg          // the class this one is built on
+Use vWin32fh.pkg                // vFilePathExists
+Use RefactorFileIO.pkg          // rfFileSearch, tRFSearchResult - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderTestProgram is a cBuilderDFUnit
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // The connections file the tests log in with (dfconnid=<file>, ConnectionArgument): "" = none, they log in nowhere
+        Property String psConnectionsFile ""
+    End_Procedure
+
+    // How many methods get a stub: iTop, but no more than there are. Pure.
+    Function TopCount tBuilderResult Analysis Integer iTop Returns Integer
+        If (iTop > SizeOfArray(Analysis.aRisk)) Begin
+            Move (SizeOfArray(Analysis.aRisk)) to iTop
+        End
+        If (iTop < 0) Begin
+            Move 0 to iTop
+        End
+        Function_Return iTop
+    End_Function
+
+    // The root fixture of the test program sProgram: the first file it Uses - among the workspace's sources - that
+    // declares a cTestFixture object at its left margin; "" when there is none.
+    Function RootFixtureFile tBuilderResult Analysis String sProgram Returns String
+        String[] asProgram asCode
+        String sName sLine
+        Integer iItem iFile iLine
+
+        Move (rfReadEncodedFileAsStringArray(sProgram)) to asProgram
+        For iItem from 0 to (SizeOfArray(asProgram) - 1)
+            Get UsedFileName asProgram[iItem] to sName
+            If (sName <> "") Begin
+                For iFile from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+                    If (Lowercase(Right(Analysis.asFiles[iFile], (Length(sName) + 1))) = ("\" + sName)) Begin
+                        Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iFile])) to asCode
+                        For iLine from 0 to (SizeOfArray(asCode) - 1)
+                            Move (Lowercase(asCode[iLine])) to sLine
+                            If (Left(sLine, 7) = "object " and (sLine contains " is a ctestfixture")) Begin
+                                Function_Return Analysis.asFiles[iFile]
+                            End
+                        Loop
+                    End
+                Loop
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // True when SetUpTestProgram can set up a test program in the workspace sSwsFile: a DataFlex 26 workspace, its
+    // .sws file in JSON, or one of a release DFUnit has a library file for (DFUnitIniLibrary: 25.0, say), an INI .sws -
+    // it gets DFUnit as a library. Any other gets stubs only - '2. Write test stubs'.
+    Function CanSetUpTestProgram String sSwsFile Returns Boolean
+        tBuilderWorkspace WS
+        // reading a file that is not there shows a "Filename missing" box: asked first
+        If (vFilePathExists(sSwsFile) = False) Begin
+            Function_Return False
+        End
+        Get ReadWorkspace sSwsFile to WS
+        If (WS.sError <> "") Begin
+            Function_Return False
+        End
+        If (WS.bIni) Begin
+            Function_Return (DFUnitIniLibrary(Self, WS.sDfVersion) <> "")
+        End
+        Function_Return True
+    End_Function
+
+    // The workspace's DFUnit test program: the first program (.src) read that makes a cDFUnitTestApplication; ""
+    // when there is none.
+    Function ExistingTestProgram tBuilderResult Analysis Returns String
+        String[] asCode
+        Integer iItem iInner
+
+        For iItem from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+            If (Lowercase(Right(Analysis.asFiles[iItem], 4)) = ".src") Begin
+                Move (rfReadEncodedFileAsStringArray(Analysis.asFiles[iItem])) to asCode
+                For iInner from 0 to (SizeOfArray(asCode) - 1)
+                    If ((Lowercase(asCode[iInner]) contains "cdfunittestapplication") and Left(Trim(asCode[iInner]), 2) <> "//") Begin
+                        Function_Return Analysis.asFiles[iItem]
+                    End
+                Loop
+            End
+        Loop
+        Function_Return ""
+    End_Function
+
+    // Another workspace file in the folder of Analysis's own whose workspace has a test program (ExistingTestProgram), full
+    // path: a library's tests can be in a workspace file of their own, so that the one others install does not name them
+    // (DFAboutDev26.0.sws beside RDC-DFAbout-Library.sws, Nils 2026-12-30). A DataFlex 26 one before one of an earlier
+    // release. "" when there is none, and when Analysis's workspace has a test program itself.
+    Function OtherTestWorkspace tBuilderResult Analysis Returns String
+        tBuilderResult Other EmptyResult
+        tRFSearchResult[] aFound
+        String sFolder sFile sIni
+        Integer iItem
+
+        If (Analysis.WS.sSwsFile = "" or Analysis.WS.sError <> "" or ExistingTestProgram(Self, Analysis) <> "") Begin
+            Function_Return ""
+        End
+        Move "" to sIni
+        Move (Left(Analysis.WS.sSwsFile, RightPos("\", Analysis.WS.sSwsFile))) to sFolder
+        Move (rfFileSearch((sFolder + "*.sws"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move (sFolder + aFound[iItem].sFilename) to sFile
+            If (Lowercase(Right(sFile, 4)) = ".sws" and Lowercase(sFile) <> Lowercase(Analysis.WS.sSwsFile)) Begin
+                Move EmptyResult to Other
+                Get ReadWorkspace sFile to Other.WS
+                If (Other.WS.sError = "") Begin
+                    Move (SourceFiles(Self, Other.WS)) to Other.asFiles
+                    If (ExistingTestProgram(Self, Other) <> "") Begin
+                        If (Other.WS.bIni = False) Begin
+                            Function_Return sFile
+                        End
+                        If (sIni = "") Begin
+                            Move sFile to sIni
+                        End
+                    End
+                End
+            End
+        Loop
+        Function_Return sIni
+    End_Function
+
+    // The files the iTop riskiest methods are in, as a Use line names them (the file name), each once, in the order
+    // of their riskiest method. An include file (.inc) is left out: the file that includes it is the one to Use. Pure.
+    Function FilesUnderTest tBuilderResult Analysis Integer iTop Returns String[]
+        String[] asUses asLow
+        String sBase
+        Integer iItem
+
+        Get TopCount Analysis iTop to iTop
+        For iItem from 0 to (iTop - 1)
+            Move (Mid(Analysis.aRisk[iItem].sFile, Length(Analysis.aRisk[iItem].sFile), (RightPos("\", Analysis.aRisk[iItem].sFile) + 1))) to sBase
+            If (Lowercase(Right(sBase, 4)) <> ".inc" and SearchArray(Lowercase(sBase), asLow) = -1) Begin
+                Move sBase to asUses[SizeOfArray(asUses)]
+                Move (Lowercase(sBase)) to asLow[SizeOfArray(asLow)]
+            End
+        Loop
+        Function_Return asUses
+    End_Function
+
+    // The test program, UnitTests.src: DataFlex's classes (DFAllEnt.pkg), DFUnit, recording the methods the tests
+    // call (--coverage), the files under test (asUses), and the root fixture. sName is the workspace's name, sWritten the date. Pure.
+    Function TestProgramLines String sName String[] asUses String sWritten Returns String[]
+        String[] asOut
+        Integer iItem
+
+        Move ("// UnitTests.src - the unit-test program of " + sName + ", written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move "// Running it, from the Programs folder:" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe                    the test-runner window" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe -c                 unattended: the results on the console, then exit 0 (all passed)" to asOut[SizeOfArray(asOut)]
+        Move "//                                        or -1 (a test failed)" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe -c -o result.xml   the same, plus JUnit XML for a build server" to asOut[SizeOfArray(asOut)]
+        Move "//     UnitTests64.exe -c --coverage UnitTests.coverage.txt" to asOut[SizeOfArray(asOut)]
+        Move "//                                        also the methods the tests called: DFUnitTestBuilder reads them" to asOut[SizeOfArray(asOut)]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move ("// A new test file: put it in this folder, and add a Use line for it to " + CS_BuilderTestRoot + ". A new file under test:") to asOut[SizeOfArray(asOut)]
+        Move "// add a Use line for it below." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        // 2026-12-18: code under test that relies on the program's Use DFAllEnt.pkg - a Set Changed_Value, a
+        // tooltip controller property - did not compile: "4306 Forward reference not resolved"
+        Move "// DataFlex's classes, as the workspace's programs Use them: code under test can rely on them without a" to asOut[SizeOfArray(asOut)]
+        Move "// Use line of its own" to asOut[SizeOfArray(asOut)]
+        Move "Use DFAllEnt.pkg" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// The tests record which methods they call (--coverage)" to asOut[SizeOfArray(asOut)]
+        Move "Define DFUNIT_ENABLE_COVERAGE for 1" to asOut[SizeOfArray(asOut)]
+        Move "Use DFUnit.pkg" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// First: the application object opens the workspace - its data files among it - before the code under test" to asOut[SizeOfArray(asOut)]
+        Move "// opens a table (a data dictionary's Open)." to asOut[SizeOfArray(asOut)]
+        Move "Object oApplication is a cApplication" to asOut[SizeOfArray(asOut)]
+        Move ('    Set psProduct to "' + sName + ' Unit Tests"') to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// The code under test" to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (SizeOfArray(asUses) - 1)
+            Move ("Use " + asUses[iItem]) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Object oTestApplication is a cDFUnitTestApplication" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    // Every test fixture hangs off this one file." to asOut[SizeOfArray(asOut)]
+        Move ("    Use " + CS_BuilderTestRoot) to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "// Reads the command line, then shows the test-runner window or runs the tests on the console and exits." to asOut[SizeOfArray(asOut)]
+        Move "Send AutoRun of ghoTestApplication" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The test program's project file, UnitTests.cfg, beside it: x64, and the "64" suffix its comments name
+    // (UnitTests64.exe). Without one the Studio wrote its own at the first compile, but looked for UnitTests.exe -
+    // "The program file cannot be found" - when the program was up to date. The manifest is a fixed file beside it
+    // (TestManifestLines), embedded: df-cli never writes one, whatever BuildManifestFile says - it embeds the file it
+    // finds on the source path and fails without one ("manifest file cannot be found in makepath"; measured
+    // 2026-12-18). BuildManifestFile=0 is for the Studio, which writes the manifest itself when it is 1. As DFUnit's
+    // own template. Pure.
+    Function TestConfigLines Returns String[]
+        String[] asOut
+        Move "[Application]" to asOut[0]
+        Move "BuildManifestFile=0" to asOut[SizeOfArray(asOut)]
+        Move "EmbedManifestFile=1" to asOut[SizeOfArray(asOut)]
+        Move "DPIAware=1" to asOut[SizeOfArray(asOut)]
+        Move "CompilerWarnings=1" to asOut[SizeOfArray(asOut)]
+        Move "[Compiler]" to asOut[SizeOfArray(asOut)]
+        Move "Platform=x64" to asOut[SizeOfArray(asOut)]
+        Move "64BitSuffix=64" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The test program's manifest, UnitTests64.exe.manifest, a fixed file beside it (TestConfigLines embeds it):
+    // the new common controls and DPI awareness - DFUnit's own template, word for word but its comment. Pure.
+    Function TestManifestLines Returns String[]
+        String[] asOut
+        Move '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' to asOut[0]
+        Move "<!-- UnitTests64.exe.manifest - the manifest of the test program, embedded by UnitTests.cfg (EmbedManifestFile=1)" to asOut[SizeOfArray(asOut)]
+        Move "     and kept with the source: df-cli never writes a manifest - it embeds this file, and stops when there is none." to asOut[SizeOfArray(asOut)]
+        Move "     BuildManifestFile=0 keeps the Studio from writing its own. Written by DFUnitTestBuilder, as DFUnit's template. -->" to asOut[SizeOfArray(asOut)]
+        Move '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">' to asOut[SizeOfArray(asOut)]
+        Move '    <assemblyIdentity version="1.0.0.0" processorArchitecture="*" name="DAW.DataFlex.UnitTests.src" type="win32" />' to asOut[SizeOfArray(asOut)]
+        Move '    <description>UnitTests.src</description>' to asOut[SizeOfArray(asOut)]
+        Move '    <dependency>' to asOut[SizeOfArray(asOut)]
+        Move '        <dependentAssembly>' to asOut[SizeOfArray(asOut)]
+        Move '            <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*" />' to asOut[SizeOfArray(asOut)]
+        Move '        </dependentAssembly>' to asOut[SizeOfArray(asOut)]
+        Move '    </dependency>' to asOut[SizeOfArray(asOut)]
+        Move '    <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">' to asOut[SizeOfArray(asOut)]
+        Move '        <security>' to asOut[SizeOfArray(asOut)]
+        Move '            <requestedPrivileges>' to asOut[SizeOfArray(asOut)]
+        Move '                <requestedExecutionLevel level="asInvoker" uiAccess="false" />' to asOut[SizeOfArray(asOut)]
+        Move '            </requestedPrivileges>' to asOut[SizeOfArray(asOut)]
+        Move '        </security>' to asOut[SizeOfArray(asOut)]
+        Move '    </trustInfo>' to asOut[SizeOfArray(asOut)]
+        Move '    <application xmlns="urn:schemas-microsoft-com:asm.v3">' to asOut[SizeOfArray(asOut)]
+        Move '        <windowsSettings xmlns:ws="http://schemas.microsoft.com/SMI/2005/WindowsSettings">' to asOut[SizeOfArray(asOut)]
+        Move '            <ws:dpiAware>true</ws:dpiAware>' to asOut[SizeOfArray(asOut)]
+        Move '        </windowsSettings>' to asOut[SizeOfArray(asOut)]
+        Move '    </application>' to asOut[SizeOfArray(asOut)]
+        Move '</assembly>' to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // The root fixture, oUnit_Tests.pkg: a Use line for each test file (asFixtures). Pure.
+    Function TestRootLines String sName String[] asFixtures String sWritten Returns String[]
+        String[] asOut
+        Integer iItem
+
+        Move ("// " + CS_BuilderTestRoot + " - the root fixture of " + sName + "'s unit tests, written by DFUnitTestBuilder " + sWritten + ".") to asOut[0]
+        Move "//" to asOut[SizeOfArray(asOut)]
+        Move "// One Use line per test file in this folder. Setup and TearDown here run around every test of every fixture" to asOut[SizeOfArray(asOut)]
+        Move "// below, so state that must be reset between tests belongs here." to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Use DFUnit\Fixturing\Fixture.pkg" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "Object oWorkspace_Tests is a cTestFixture" to asOut[SizeOfArray(asOut)]
+        Move ('    Set psTestFixtureName to "' + sName + '"') to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    Procedure Setup" to asOut[SizeOfArray(asOut)]
+        Move "    End_Procedure" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    Procedure TearDown" to asOut[SizeOfArray(asOut)]
+        Move "    End_Procedure" to asOut[SizeOfArray(asOut)]
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "    // *** Test files below - one Use line per test file: ***" to asOut[SizeOfArray(asOut)]
+        For iItem from 0 to (SizeOfArray(asFixtures) - 1)
+            Move ("    Use " + asFixtures[iItem]) to asOut[SizeOfArray(asOut)]
+        Loop
+        Move "" to asOut[SizeOfArray(asOut)]
+        Move "End_Object" to asOut[SizeOfArray(asOut)]
+        Function_Return asOut
+    End_Function
+
+    // Whether the test program of the workspace WS compiles with df-cli: a JSON workspace, and an INI one of
+    // DataFlex 26 or later (Version=26.0) - df-cli reads both (measured 2026-12-21), and DataFlex 26 has no
+    // DfCompConsole.exe. An INI workspace of an earlier release compiles with that release's DfCompConsole. Pure.
+    Function CompilesWithDfCli tBuilderWorkspace WS Returns Boolean
+        String sMajor
+        Integer iItem
+        If (WS.bIni = False) Begin
+            Function_Return True
+        End
+        Move (Trim(WS.sDfVersion)) to sMajor
+        If (Pos(".", sMajor) > 0) Begin
+            Move (Left(sMajor, (Pos(".", sMajor) - 1))) to sMajor
+        End
+        // digits only: "26", not "" or "x"
+        If (sMajor = "" or Length(sMajor) > 4) Begin
+            Function_Return False
+        End
+        For iItem from 1 to (Length(sMajor))
+            If (Pos(Mid(sMajor, 1, iItem), "0123456789") = 0) Begin
+                Function_Return False
+            End
+        Loop
+        Function_Return ((Integer(sMajor)) >= 26)
+    End_Function
+
+    // The program that compiles the workspace's test program sProgram: df-cli of this program's DataFlex for a
+    // DataFlex 26 workspace, JSON or INI (CompilesWithDfCli, DfCliFile); for an INI one of an earlier release, the
+    // console compiler of its own release, DfCompConsole.exe - its Bin64 folder's, or Bin's when the test program is
+    // 32-bit (TestProgramIs32Bit). "" when it is not there.
+    Function CompilerFile tBuilderWorkspace WS String sProgram Returns String
+        String sRoot
+        Boolean b32Bit
+        If (CompilesWithDfCli(Self, WS)) Begin
+            Function_Return (DfCliFile(Self))
+        End
+        Get DataFlexRootOf WS.sDfVersion to sRoot
+        If (sRoot = "") Begin
+            Function_Return ""
+        End
+        Get TestProgramIs32Bit sProgram to b32Bit
+        If (b32Bit = False and vFilePathExists(sRoot + "Bin64\DfCompConsole.exe")) Begin
+            Function_Return (sRoot + "Bin64\DfCompConsole.exe")
+        End
+        If (b32Bit and vFilePathExists(sRoot + "Bin\DfCompConsole.exe")) Begin
+            Function_Return (sRoot + "Bin\DfCompConsole.exe")
+        End
+        Function_Return ""
+    End_Function
+
+    // The command line that compiles the test program sProgram with sCompiler (CompilerFile): df-cli build-file
+    // (BuildArguments), or for an INI workspace of an earlier release DfCompConsole with the program and -x and the workspace file - as
+    // measured 2026-12-18: exit code 0, or 1 with an "ERROR: ... OF FILE: <file>" line per error. Pure, but for
+    // reading the .cfg.
+    Function CompileCommandLine tBuilderResult Analysis String sProgram String sCompiler Returns String
+        String sArguments
+        If (CompilesWithDfCli(Self, Analysis.WS) = False) Begin
+            Function_Return ('"' + sCompiler + '" "' + sProgram + '" -x"' + Analysis.WS.sSwsFile + '"')
+        End
+        Get BuildArguments Analysis sProgram to sArguments
+        Function_Return ('"' + sCompiler + '" ' + sArguments)
+    End_Function
+
+    // Whether the test program sProgram is 32-bit: its .cfg beside it says Platform=x86. 2026-12-17: a workspace
+    // whose programs are 32-bit (COM controls) has a 32-bit test program, UnitTests.exe with UnitTests.exe.manifest;
+    // compiled 64-bit anyway, it looked for UnitTests64.exe.manifest and failed to link.
+    Function TestProgramIs32Bit String sProgram Returns Boolean
+        String[] asLines
+        String sBreak sLine
+        Boolean bBom
+        Integer iLine
+        If (Lowercase(Right(sProgram, 4)) <> ".src") Begin
+            Function_Return False
+        End
+        Get TextLinesKeepingForm (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") (&bBom) (&sBreak) to asLines
+        For iLine from 0 to (SizeOfArray(asLines) - 1)
+            Move (Lowercase(Replaces(" ", asLines[iLine], ""))) to sLine
+            If (sLine = "platform=x86") Begin
+                Function_Return True
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // The test program's name without its folder and .src: UnitTests. Pure.
+    Function TestProgramBase String sProgram Returns String
+        String sBase
+        Move (Mid(sProgram, Length(sProgram), (RightPos("\", sProgram) + 1))) to sBase
+        If (Lowercase(Right(sBase, 4)) = ".src") Begin
+            Move (Left(sBase, (Length(sBase) - 4))) to sBase
+        End
+        Function_Return sBase
+    End_Function
+
+    // The test program's compiled file in the Programs folder: <name>64.exe (UnitTests.cfg's 64BitSuffix), or
+    // <name>.exe when it is 32-bit (TestProgramIs32Bit).
+    Function TestProgramExe String sProgram Returns String
+        If (TestProgramIs32Bit(Self, sProgram)) Begin
+            Function_Return (TestProgramBase(Self, sProgram) + ".exe")
+        End
+        Function_Return (TestProgramBase(Self, sProgram) + "64.exe")
+    End_Function
+
+    // The arguments for df-cli that compile the test program sProgram into the Programs folder: build-file, the
+    // workspace, the program's .cfg when it has one, and the 64-bit toolchain - the 32-bit one when the .cfg says
+    // Platform=x86 (TestProgramIs32Bit). Pure, but for reading the .cfg.
+    Function BuildArguments tBuilderResult Analysis String sProgram Returns String
+        String sCfg sOutDir
+        Move (Left(sProgram, (Length(sProgram) - 4)) + ".cfg") to sCfg
+        // No "\" before a closing quote: on a command line \" is a quote character, not the end of the argument
+        Move Analysis.WS.sPrograms to sOutDir
+        If (Right(sOutDir, 1) = "\") Begin
+            Move (Left(sOutDir, (Length(sOutDir) - 1))) to sOutDir
+        End
+        Function_Return ('build-file "' + sProgram + '" --workspace "' + Analysis.WS.sSwsFile + '"' + If((vFilePathExists(sCfg) <> 0), (' --cfg "' + sCfg + '"'), "") + ' --toolchain 26.0.0+windows-' + If(TestProgramIs32Bit(Self, sProgram), "32", "64") + ' --output-dir "' + sOutDir + '"')
+    End_Function
+
+    // The test program's results file, <name>.results.xml, beside it in the Programs folder (a file name). Pure.
+    Function TestResultsName String sProgram Returns String
+        Function_Return (TestProgramBase(Self, sProgram) + ".results.xml")
+    End_Function
+
+    // The argument that hands the test program the connections file chosen for the tests (psConnectionsFile):
+    // ' "dfconnid=<file>"', or "" when none is chosen - the test program then logs in nowhere. Pure.
+    Function ConnectionArgument Returns String
+        If (Trim(psConnectionsFile(Self)) = "") Begin
+            Function_Return ""
+        End
+        Function_Return (' "dfconnid=' + Trim(psConnectionsFile(Self)) + '"')
+    End_Function
+
+    // The arguments that run the tests of the test program sProgram: on the console with no window (-c), the
+    // results written as JUnit XML (TestResultsName), and with bCoverage the methods called written for the
+    // coverage. Without it no --coverage: a test program compiled without DFUNIT_ENABLE_COVERAGE (RecordsCoverage)
+    // ends at once with exit code -1 when it is given one, and writes no results. Pure.
+    Function RunArguments String sProgram Boolean bCoverage Returns String
+        String sBase
+        Get TestProgramBase sProgram to sBase
+        If (bCoverage = False) Begin
+            Function_Return ("-c -o " + sBase + ".results.xml")
+        End
+        Function_Return ("-c -o " + sBase + ".results.xml --coverage " + sBase + ".coverage.txt")
+    End_Function
+
+    // The argument that runs the tests of the groups asGroups too, groups that run only when asked for:
+    // ' --include-group "a;b"', or "" without groups. In quotes: a name with a space ("sql server", DUF's group) was
+    // two arguments, and the group did not run (2026-12-27). Pure.
+    Function GroupArguments String[] asGroups Returns String
+        If (SizeOfArray(asGroups) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return (' --include-group "' + StrJoinFromArray(asGroups, ";") + '"')
+    End_Function
+
+    // The DFUnit test groups that run only when asked for, in the lines asCode, as they are written, each once whatever
+    // its letter case (DFUnit's own match leaves the case aside), sorted: when a
+    // line sets pbTestGroupOnRequest to True, the names its lines set psTestGroup to. (A fixture class does both in
+    // its Construct_Object - DFRefactor's cDatabaseTestFixture: "database".) A line commented out does not count.
+    // Pure.
+    Function OnRequestGroupsIn String[] asCode Returns String[]
+        String[] asGroups asNames asNone
+        String sLine sName
+        Integer iItem iEnd
+        Boolean bOnRequest
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Move (Trim(Replaces(Character(9), asCode[iItem], " "))) to sLine
+            If (Pos("//", sLine) > 0) Begin
+                Move (Trim(Left(sLine, (Pos("//", sLine) - 1)))) to sLine
+            End
+            While (sLine contains "  ")
+                Move (Replaces("  ", sLine, " ")) to sLine
+            Loop
+            If (Lowercase(sLine) = "set pbtestgrouponrequest to true") Begin
+                Move True to bOnRequest
+            End
+            Else If (Lowercase(Left(sLine, 20)) = "set pstestgroup to " + '"' or Lowercase(Left(sLine, 20)) = "set pstestgroup to '") Begin
+                Move (Mid(sLine, (Length(sLine) - 20), 21)) to sName
+                Move (Pos(Mid(sLine, 1, 20), sName)) to iEnd
+                If (iEnd > 1) Begin
+                    Move (Trim(Left(sName, (iEnd - 1)))) to sName
+                    If (sName <> "" and SearchTextNoCase(Self, sName, asNames) = -1) Begin
+                        Move sName to asNames[SizeOfArray(asNames)]
+                    End
+                End
+            End
+        Loop
+        If (bOnRequest = False) Begin
+            Function_Return asNone
+        End
+        Move (SortArray(asNames)) to asGroups
+        Function_Return asGroups
+    End_Function
+
+    // The test groups that run only when asked for (OnRequestGroupsIn) in the .pkg files of the test program
+    // sProgram's folder, the kept tests' folder and its Stubs folder (KeptTestsFolder, NewStubsFolder) - where a test
+    // fixture class is. As they are written, each once whatever its letter case, sorted. None when the workspace's DFUnit has no test groups
+    // (DFUnitHasGroups).
+    Function OnRequestTestGroups tBuilderResult Analysis String sProgram Returns String[]
+        tRFSearchResult[] aFiles
+        String[] asFolders asGroups asFound asNone
+        Integer iFolder iFile iGroup
+        If (Analysis.WS.sHome = "" or DFUnitHasGroups(Self, Analysis) = False) Begin
+            Function_Return asNone
+        End
+        Get TestFixtureFolders Analysis sProgram to asFolders
+        For iFolder from 0 to (SizeOfArray(asFolders) - 1)
+            Move (rfFileSearch(asFolders[iFolder] + "*.pkg", DIRMODE_FILES_ONLY, False)) to aFiles
+            For iFile from 0 to (SizeOfArray(aFiles) - 1)
+                Get OnRequestGroupsIn (rfReadEncodedFileAsStringArray(asFolders[iFolder] + aFiles[iFile].sFilename)) to asFound
+                For iGroup from 0 to (SizeOfArray(asFound) - 1)
+                    If (SearchTextNoCase(Self, asFound[iGroup], asGroups) = -1) Begin
+                        Move asFound[iGroup] to asGroups[SizeOfArray(asGroups)]
+                    End
+                Loop
+            Loop
+        Loop
+        Function_Return (SortArray(asGroups))
+    End_Function
+
+    // Where a test fixture class and its fixtures are: the test program sProgram's folder, the kept tests' folder
+    // and its Stubs folder (KeptTestsFolder, NewStubsFolder), each once. Pure.
+    Function TestFixtureFolders tBuilderResult Analysis String sProgram Returns String[]
+        String[] asTry asFolders
+        Integer iItem
+        If (sProgram <> "") Begin
+            Move (Left(sProgram, RightPos("\", sProgram))) to asTry[SizeOfArray(asTry)]
+        End
+        Move (KeptTestsFolder(Self, Analysis.WS.sHome)) to asTry[SizeOfArray(asTry)]
+        Move (NewStubsFolder(Self, Analysis.WS.sHome)) to asTry[SizeOfArray(asTry)]
+        For iItem from 0 to (SizeOfArray(asTry) - 1)
+            If (SearchArray(Lowercase(asTry[iItem]), asFolders) = -1) Begin
+                Move (Lowercase(asTry[iItem])) to asFolders[SizeOfArray(asFolders)]
+            End
+        Loop
+        Function_Return asFolders
+    End_Function
+
+    // A line of code without its comment, tabs and doubled spaces, lowercase - to compare. Pure.
+    Function PlainCodeLine String sLine Returns String
+        Move (Trim(Replaces(Character(9), sLine, " "))) to sLine
+        If (Pos("//", sLine) > 0) Begin
+            Move (Trim(Left(sLine, (Pos("//", sLine) - 1)))) to sLine
+        End
+        While (sLine contains "  ")
+            Move (Replaces("  ", sLine, " ")) to sLine
+        Loop
+        Function_Return (Lowercase(sLine))
+    End_Function
+
+    // The classes the lines asCode declare ("Class cX is a cY"), lowercase. Pure.
+    Function ClassesDeclaredIn String[] asCode Returns String[]
+        String[] asClasses
+        String sLine
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Get PlainCodeLine asCode[iItem] to sLine
+            If (Left(sLine, 6) = "class " and Pos(" is a ", sLine) > 7) Begin
+                Move (Trim(Mid(sLine, (Pos(" is a ", sLine) - 7), 7))) to asClasses[SizeOfArray(asClasses)]
+            End
+        Loop
+        Function_Return asClasses
+    End_Function
+
+    // The objects the lines asCode declare of one of the classes asClasses ("Object oX is a cY"), lowercase. Pure.
+    Function ObjectsOfClassesIn String[] asCode String[] asClasses Returns String[]
+        String[] asObjects
+        String sLine sClass
+        Integer iItem iIsA
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Get PlainCodeLine asCode[iItem] to sLine
+            Move (Pos(" is a ", sLine)) to iIsA
+            If (Left(sLine, 7) = "object " and iIsA > 8) Begin
+                Move (Trim(Mid(sLine, (Length(sLine) - iIsA - 5), (iIsA + 6)))) to sClass
+                If (Pos(" ", sClass) > 0) Begin
+                    Move (Left(sClass, (Pos(" ", sClass) - 1))) to sClass
+                End
+                If (SearchArray(sClass, asClasses) <> -1) Begin
+                    Move (Trim(Mid(sLine, (iIsA - 8), 8))) to asObjects[SizeOfArray(asObjects)]
+                End
+            End
+        Loop
+        Function_Return asObjects
+    End_Function
+
+    // The fixtures in the lines asCode that are in the test group sGroup (lowercase): the objects of one of the classes
+    // asClasses - classes that set the group (DFRefactor's cDatabaseTestFixture) - and the objects that set psTestGroup
+    // to it themselves (DUF's oSqlServer_Tests, 2026-12-27). For each, lowercase, its name and the psTestFixtureName it
+    // sets: the results file names a fixture by that name when it has one ("DUF / SQL Server"). Pure.
+    Function FixtureObjectsIn String[] asCode String[] asClasses String sGroup Returns String[]
+        String[] asFixtures asNames asTitles
+        Boolean[] abInGroup
+        String sLine sClass sValue
+        Integer iItem iIsA iTop iStop
+        Move (Lowercase(sGroup)) to sGroup
+        For iItem from 0 to (SizeOfArray(asCode))
+            If (iItem < SizeOfArray(asCode)) Begin
+                Get PlainCodeLine asCode[iItem] to sLine
+            End
+            Else Begin
+                Move "end_object" to sLine
+            End
+            Move (SizeOfArray(asNames) - 1) to iTop
+            Move (Pos(" is a ", sLine)) to iIsA
+            If (Left(sLine, 7) = "object " and iIsA > 8) Begin
+                Move (Trim(Mid(sLine, (Length(sLine) - iIsA - 5), (iIsA + 6)))) to sClass
+                If (Pos(" ", sClass) > 0) Begin
+                    Move (Left(sClass, (Pos(" ", sClass) - 1))) to sClass
+                End
+                Move (Trim(Mid(sLine, (iIsA - 8), 8))) to asNames[iTop + 1]
+                Move "" to asTitles[iTop + 1]
+                Move (SearchArray(sClass, asClasses) <> -1) to abInGroup[iTop + 1]
+            End
+            Else If (iTop >= 0 and Left(sLine, 19) = "set pstestgroup to ") Begin
+                Move (Trim(Replaces("'", Replaces('"', Mid(sLine, (Length(sLine) - 19), 20), ""), ""))) to sValue
+                If (sValue = sGroup) Begin
+                    Move True to abInGroup[iTop]
+                End
+            End
+            Else If (iTop >= 0 and Left(sLine, 25) = "set pstestfixturename to ") Begin
+                Move (Trim(Replaces("'", Replaces('"', Mid(sLine, (Length(sLine) - 25), 26), ""), ""))) to asTitles[iTop]
+            End
+            Else If (iTop >= 0 and Left(sLine, 10) = "end_object") Begin
+                // An End_Object ends the innermost object; the end of the lines (iItem = SizeOfArray(asCode)) ends all
+                // that are still open
+                Move iTop to iStop
+                If (iItem = SizeOfArray(asCode)) Begin
+                    Move 0 to iStop
+                End
+                While (iTop >= iStop)
+                    If (abInGroup[iTop]) Begin
+                        Move asNames[iTop] to asFixtures[SizeOfArray(asFixtures)]
+                        If (asTitles[iTop] <> "") Begin
+                            Move asTitles[iTop] to asFixtures[SizeOfArray(asFixtures)]
+                        End
+                    End
+                    Move (ResizeArray(asNames, iTop)) to asNames
+                    Move (ResizeArray(asTitles, iTop)) to asTitles
+                    Move (ResizeArray(abInGroup, iTop)) to abInGroup
+                    Move (iTop - 1) to iTop
+                Loop
+            End
+        Loop
+        Function_Return asFixtures
+    End_Function
+
+    // The fixtures of the test group sGroup that runs only when asked for, lowercase, in the .pkg files of
+    // TestFixtureFolders: FixtureObjectsIn, with the classes declared in a file that puts them in that group
+    // (OnRequestGroupsIn) - DFRefactor's cDatabaseTestFixture. (A fixture nested inside one of them is in the group too,
+    // but is not found here.)
+    Function GroupFixtureNames tBuilderResult Analysis String sProgram String sGroup Returns String[]
+        tRFSearchResult[] aFiles
+        String[] asFolders asPaths asCode asClasses asFound asFixtures
+        Integer iFolder iFile iItem
+        Get TestFixtureFolders Analysis sProgram to asFolders
+        For iFolder from 0 to (SizeOfArray(asFolders) - 1)
+            Move (rfFileSearch(asFolders[iFolder] + "*.pkg", DIRMODE_FILES_ONLY, False)) to aFiles
+            For iFile from 0 to (SizeOfArray(aFiles) - 1)
+                Move (asFolders[iFolder] + aFiles[iFile].sFilename) to asPaths[SizeOfArray(asPaths)]
+            Loop
+        Loop
+        For iFile from 0 to (SizeOfArray(asPaths) - 1)
+            Move (rfReadEncodedFileAsStringArray(asPaths[iFile])) to asCode
+            If (SearchTextNoCase(Self, sGroup, OnRequestGroupsIn(Self, asCode)) <> -1) Begin
+                Get ClassesDeclaredIn asCode to asFound
+                For iItem from 0 to (SizeOfArray(asFound) - 1)
+                    Move asFound[iItem] to asClasses[SizeOfArray(asClasses)]
+                Loop
+            End
+        Loop
+        For iFile from 0 to (SizeOfArray(asPaths) - 1)
+            Get FixtureObjectsIn (rfReadEncodedFileAsStringArray(asPaths[iFile])) asClasses sGroup to asFound
+            For iItem from 0 to (SizeOfArray(asFound) - 1)
+                Move asFound[iItem] to asFixtures[SizeOfArray(asFixtures)]
+            Loop
+        Loop
+        Function_Return asFixtures
+    End_Function
+
+    // Whether one of the lines asCode is "Define DFUNIT_ENABLE_COVERAGE for 1" - the line that makes a DFUnit test
+    // program record the methods its tests call. Case and spacing do not matter; a line commented out does not
+    // count. Any value counts: DFUnit asks #IFDEF DFUNIT_ENABLE_COVERAGE, so "for 0" turns it on too (until
+    // 2026-12-17 a "for 0" line counted as off, and the tests then ran without --coverage). Pure.
+    Function HasCoverageDefine String[] asCode Returns Boolean
+        String sLine
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(asCode) - 1)
+            Move (Uppercase(Trim(Replaces(Character(9), asCode[iItem], " ")))) to sLine
+            If (Left(sLine, 7) = "DEFINE ") Begin
+                While (sLine contains "  ")
+                    Move (Replaces("  ", sLine, " ")) to sLine
+                Loop
+                If (Left(sLine, 29) = "DEFINE DFUNIT_ENABLE_COVERAGE" and (Length(sLine) = 29 or Mid(sLine, 1, 30) = " ")) Begin
+                    Function_Return True
+                End
+            End
+        Loop
+        Function_Return False
+    End_Function
+
+    // Whether the test program sProgram records coverage: its source has the line HasCoverageDefine looks for.
+    // True too when the source cannot be read - the test programs this program writes have the line - so only a
+    // test program that is there without it is run without --coverage.
+    Function RecordsCoverage String sProgram Returns Boolean
+        String[] asCode
+        If (vFilePathExists(sProgram) = 0) Begin
+            Function_Return True
+        End
+        Move (rfReadEncodedFileAsStringArray(sProgram)) to asCode
+        Function_Return (HasCoverageDefine(Self, asCode))
+    End_Function
+
+    // The lines asLines of a test program with "Define DFUNIT_ENABLE_COVERAGE for 1" added on the line above its Use
+    // of DFUnit.pkg, at that line's indent - where DFUnit's own documentation puts it. Empty when nothing is to be
+    // added: there is no Use of DFUnit.pkg, or a line names DFUNIT_ENABLE_COVERAGE already - one commented out too,
+    // as someone took it out then. Pure.
+    Function LinesWithCoverageDefine String[] asLines Returns String[]
+        String[] asOut
+        String sLine sIndent sName
+        Integer iItem iUse
+
+        Move -1 to iUse
+        For iItem from 0 to (SizeOfArray(asLines) - 1)
+            If (Uppercase(asLines[iItem]) contains "DFUNIT_ENABLE_COVERAGE") Begin
+                Function_Return asOut
+            End
+            If (iUse = -1) Begin
+                Get UsedFileName asLines[iItem] to sName
+                If (sName = "dfunit.pkg" or sName = "dfunit") Begin
+                    Move iItem to iUse
+                End
+            End
+        Loop
+        If (iUse = -1) Begin
+            Function_Return asOut
+        End
+        // its indent: the spaces and tabs it starts with (a tab counted as one space has the same length)
+        Move asLines[iUse] to sLine
+        Move (Left(sLine, (Length(sLine) - Length(Ltrim(Replaces(Character(9), sLine, " ")))))) to sIndent
+        Move (InsertInArray(asLines, iUse, (sIndent + "Define DFUNIT_ENABLE_COVERAGE for 1"))) to asOut
+        Function_Return asOut
+    End_Function
+
+    // Whether the coverage line (LinesWithCoverageDefine) can be added to the test program sProgram: a file in
+    // UTF-8 - with or without a BOM (TextLinesKeepingForm) - that Uses DFUnit.pkg and names DFUNIT_ENABLE_COVERAGE
+    // nowhere. Pure, but for reading the file.
+    Function CanAddCoverageDefine String sProgram Returns Boolean
+        String[] asOld
+        String sBreak
+        Boolean bBom
+        Get TextLinesKeepingForm sProgram (&bBom) (&sBreak) to asOld
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        Function_Return (SizeOfArray(LinesWithCoverageDefine(Self, asOld)) > 0)
+    End_Function
+
+    // The coverage line (LinesWithCoverageDefine) added to the test program sProgram, its BOM and line ends kept;
+    // asLog says so. False when nothing was added (CanAddCoverageDefine).
+    Function AddCoverageDefine String sProgram String[] ByRef asLog Returns Boolean
+        String[] asOld asNew
+        String sBreak
+        Boolean bBom bOk
+        Get TextLinesKeepingForm sProgram (&bBom) (&sBreak) to asOld
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        Get LinesWithCoverageDefine asOld to asNew
+        If (SizeOfArray(asNew) = 0) Begin
+            Function_Return False
+        End
+        Get WriteTextKeepingForm sProgram asNew bBom sBreak to bOk
+        If (bOk) Begin
+            Move ("Added the line 'Define DFUNIT_ENABLE_COVERAGE for 1' to " + sProgram + ", above 'Use DFUnit.pkg': from this run on, the tests record which methods they call.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return bOk
+    End_Function
+
+    // The test program of the analysis when it records no coverage (RecordsCoverage) although the workspace's DFUnit
+    // can (CI_DFUnitKindRDC) - one written by hand, or before DFUnit could: every method then counts as not tested,
+    // also those its tests call (2026-12-17: a test program of 2026-11-12, 80 tests passing, 0 methods tested). ""
+    // when there is none, or it records coverage. Pure, but for reading the files.
+    Function TestProgramWithoutCoverage tBuilderResult Analysis Returns String
+        String sProgram
+        Get ExistingTestProgram Analysis to sProgram
+        If (sProgram = "" or vFilePathExists(sProgram) = 0) Begin
+            Function_Return ""
+        End
+        If (RecordsCoverage(Self, sProgram)) Begin
+            Function_Return ""
+        End
+        If (DFUnitKind(Self, Analysis) <> CI_DFUnitKindRDC) Begin
+            Function_Return ""
+        End
+        Function_Return sProgram
+    End_Function
+
+End_Class

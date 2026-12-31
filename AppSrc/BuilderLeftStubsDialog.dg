@@ -1,33 +1,44 @@
-﻿// BuilderLeftStubsDialog.dg - the stubs the AI tool was given to fill in, and left (LeftStubsOf): each one's method,
-// test file, and why it was left - the // Left: line above it, else the note at the top of its file. Such a stub
-// needs a change in the code under test, or no test at all, and only the user can decide which. For the stubs chosen
-// in the list - one, or several with Shift+click or Ctrl+click:
-//   'No test' lists their methods in NotUnitTested.txt, each with its reason, and deletes the stubs - a stub file in
-//   the Stubs folder that has no stub left goes to the Recycle Bin;
-//   'Try with the AI tool again' is for after a change in the code under test: their // Left: lines go, and the next
-//   '3. Fill in stubs' counts them and has the AI tool try them again.
-// 'Show in Explorer' opens the folder of the chosen stub's file, the file selected.
+﻿//****************************************************************************
+// $Module type: Dialog
+// $Module name: BuilderLeftStubsDialog.dg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-25
 //
-// A FlexTron dialog like BuilderFoundBugsDialog.dg: the list a CodeJock grid, the box under it a native edit, the
-// buttons framework buttons (cFTWebButton) on a grid host of 8 px columns (cFTGridHost). 2026-12-25: until then the
-// Instructions line only said the AI tool had left stubs, and '3. Fill in stubs' gave it the same stubs again.
+// Description : The stubs the AI tool was given to fill in, and left (LeftStubsOf): each one's method, test file, and why
+//               it was left - the // Left: line above it, else the note at the top of its file. Such a stub needs a
+//               change in the code under test, or no test at all, and only the user can decide which. For the stubs
+//               chosen in the list - one, or several with Shift+click or Ctrl+click:
+//               'No test' lists their methods in NotUnitTested.txt, each with its reason, and deletes the stubs - a stub
+//               file in the Stubs folder that has no stub left goes to the Recycle Bin;
+//               'Try with the AI tool again' is for after a change in the code under test: their // Left: lines go, and
+//               the next '3. Fill in stubs' counts them and has the AI tool try them again.
+//               'Show in Explorer' opens the folder of the chosen stub's file, the file selected.
 //
-// Main access message:  'Get ShowLeftStubs'
-Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+//               A FlexTron dialog like BuilderFoundBugsDialog.dg: the list a CodeJock grid, the box under it a native
+//               edit, the buttons framework buttons (cFTWebButton) on a grid host of 8 px columns (cFTGridHost).
+//               2026-12-25: until then the Instructions line only said the AI tool had left stubs, and '3. Fill in stubs'
+//               gave it the same stubs again.
+//
+//               Main access message:  'Get ShowLeftStubs'
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderDialog.pkg              // the FlexTron look, and the dark title bar
 Use cTextEdit.pkg
 Use cFTGridHost.pkg                 // the buttons' host - a grid of 8 px columns (RDCFlexTron)
 Use FTAllWebControlClasses.pkg      // cFTWebButton
-Use cCJGrid.pkg
+Use cBuilderGrid.pkg                // the list, in the theme's colours
 Use cCJGridColumn.pkg
 Use vWin32fh.pkg                    // vShellExecute
-Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid, FTInfoBox, FTYesNoBox
+Use FTMessageBox.dg                 // FTInfoBox, FTYesNoBox (RDCFlexTron)
 Use cBuilderSettings.pkg            // oBuilderSettings - the stubs the AI tool was given (CS_BuilderAIGivenStubs)
 Use cTestBuilder.pkg
 
 // The reason 'No test' writes for a stub whose AI tool did not say why it left it
 Define CS_BuilderLeftNoReason for "no unit test can run it as the code is now - the AI tool left its stub"
 
-Object oBuilderLeftStubsDialog is a cFTModalPanel
+Object oBuilderLeftStubsDialog is a cBuilderDialog
     Set Label to "Stubs left by the AI tool"
     Set Size to 300 640
     Set piMinSize to 150 420
@@ -110,13 +121,10 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         End
     End_Procedure
 
-    Object oStubs_grd is a cCJGrid
+    Object oStubs_grd is a cBuilderGrid
         Set Size to 150 628
         Set Location to 6 6
         Set peAnchors to anAll
-        Set pbReadOnly to True
-        Set pbFocusSubItems to False
-        Set pbSelectionEnable to True
         Set pbMultipleSelection to True
 
         Object oMethod_col is a cCJGridColumn
@@ -167,11 +175,6 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
         Procedure Activating
             Forward Send Activating
             Send LoadStubs
-        End_Procedure
-
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send BuilderDarkGrid Self
         End_Procedure
     End_Object
 
@@ -423,20 +426,12 @@ Object oBuilderLeftStubsDialog is a cFTModalPanel
 
     On_Key kCancel Send Close_Panel
 
-    // In the dark theme the title bar is dark too - once the window exists. The first stub shows, as its row is the
+    // The first stub shows, as its row is the
     // one chosen.
     Procedure Page Integer iPageObject
         Forward Send Page iPageObject
-        Send BuilderDarkTitleBar (Window_Handle(Self))
         Send UpdateLabel
         Send ShowStub 0
-    End_Procedure
-
-    Procedure End_Construct_Object
-        Forward Send End_Construct_Object
-        Send BuilderDarkView Self
-        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too (BuilderFoundBugsDialog.dg)
-        Set Color to (FTWebBg())
     End_Procedure
 
 End_Object

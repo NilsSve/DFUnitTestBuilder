@@ -96,14 +96,14 @@ DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
 DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
 ```
 
-The first writes the report - and the stubs for the N riskiest methods, with `/stubs` - into `<workspace>\DFUnitTests\` (the stubs into its `Stubs` folder), or into the `/out` folder. The second sets up a test program (20 stubs when `/stubs` does not say), and installs DFUnit when the workspace does not have it. With the stubs come `AGENTS.md` and `CLAUDE.md`, and the console ends with the prompt to give an AI coding tool. What it did is written to the console it was started from. No window opens.
+The first writes the report - and the stubs for the N riskiest methods, with `/stubs` - into `<workspace>\DFUnitTests\` (the stubs into its `Stubs` folder), or into the `/out` folder. The second sets up a test program (20 stubs when `/stubs` does not say), and installs DFUnit when the workspace does not have it. With the stubs come `AGENTS.md` and `CLAUDE.md`, and the console ends with the prompt to give an AI coding tool. What it did is written to the console it was started from, or - as UTF-8 text - to a file: `DFUnitTestBuilder64.exe /batch MyApp.sws > run.txt`. No window opens.
 
 | Exit code | Means |
 | --- | --- |
 | 0 | done |
 | 1 | the workspace could not be read |
 | 2 | the files could not be written |
-| 3 | the command line is wrong |
+| 3 | the command line is wrong - a word the program does not know, such as `/stub` for `/stubs`, counts too |
 | 4 | `/program`: no test program was set up - the console says why (one is there already, say) |
 | 5 | `/program`: set up, but DFUnit could not be installed |
 

@@ -1,0 +1,252 @@
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oBuilderAISession-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : cBuilderAISession: the AI tool that step 3 started - while it works, when it ends, when it ends while
+//               another workspace shows, and when the builder was closed before it ended. No tool is started: its done
+//               file is written here, into a scratch workspace under the temp folder.
+//****************************************************************************
+
+    Object oBuilderAISession_Tests is a cTestFixture
+        Set psTestFixtureName to "Builder AI session"
+
+        Object oSessionBuilder is a cTestBuilder
+            Set pbRecycle to False
+        End_Object
+
+        // Settings of its own, in the scratch folder
+        Object oSessionSettings is a cBuilderSettings
+        End_Object
+
+        // The object under test
+        Object oSession is a cBuilderAISession
+            Set phoBuilder to oSessionBuilder
+            Set phoSettings to oSessionSettings
+        End_Object
+
+        // ---- helpers ---------------------------------------------------------------------------------------------
+
+        // The scratch workspace's home folder, ending in "\"
+        Function _Home Returns String
+            String sTemp
+            Get_Environment "TEMP" to sTemp
+            Function_Return (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilderTests_Session\")
+        End_Function
+
+        Function _Sws Returns String
+            Function_Return (_Home(Self) + "Shop.sws")
+        End_Function
+
+        Function _Filelist Returns String
+            Function_Return (_Home(Self) + "Data\Filelist.cfg")
+        End_Function
+
+        Function _DoneFile Returns String
+            Function_Return (StubFolder(oSessionBuilder, _Home(Self)) + CS_BuilderAIDoneFile)
+        End_Function
+
+        Procedure _Write String sFile String sLine
+            String[] asLines
+            Boolean bOk
+            Move (rfDirectoryCreateEx(Left(sFile, RightPos("\", sFile)), False)) to bOk
+            Move sLine to asLines[0]
+            Get WriteTextLines of oSessionBuilder sFile asLines to bOk
+            Send Assert bOk ("written: " + sFile)
+        End_Procedure
+
+        Function _FirstLine String sFile Returns String
+            String[] asLines
+            Move (rfReadEncodedFileAsStringArray(sFile)) to asLines
+            If (SizeOfArray(asLines) = 0) Begin
+                Function_Return ""
+            End
+            Function_Return asLines[0]
+        End_Function
+
+        // Claude Code started for the scratch workspace
+        Procedure _Start
+            Send StartSession of oSession (_Sws(Self)) "Claude Code" (_DoneFile(Self)) (_Filelist(Self)) ""
+        End_Procedure
+
+        // As a builder started again: nothing in memory, the files and the settings there
+        Procedure _BuilderStartedAgain
+            Set psSws of oSession to ""
+            Set psTool of oSession to ""
+            Set pbWorking of oSession to False
+            Set pbWindowWatched of oSession to False
+            Set psDoneFile of oSession to ""
+            Set psGivenSws of oSession to ""
+            Set psMoreRecord of oSession to ""
+            Set psFilelist of oSession to ""
+            Set psFilelistCopy of oSession to ""
+            Set psReportBeforeDone of oSession to ""
+            Set psNotice of oSession to ""
+        End_Procedure
+
+        Procedure Setup
+            Boolean bOk
+            Move (rfRemoveFolderTree(_Home(Self))) to bOk
+            Set psUserFile of oSessionSettings to (_Home(Self) + "Settings.json")
+            Send _BuilderStartedAgain
+            Send _Write (_Filelist(Self)) "slot 1 before"
+            // the file that marks the builder's folder as one an AI tool was pointed at (AgentsFolder)
+            Send _Write (StubFolder(oSessionBuilder, _Home(Self)) + CS_BuilderAgentsFile) (CS_BuilderAgentsMark + " 2026-12-31. -->")
+        End_Procedure
+
+        Procedure TearDown
+            String sCopy
+            Boolean bOk
+            Get AIFilelistCopyFile of oSessionBuilder (_Filelist(Self)) to sCopy
+            Move (rfDeleteFile(sCopy)) to bOk
+            Move (rfDeleteFile(Replace(".before-tests", sCopy, ".changed-by-tests"))) to bOk
+            Move (rfRemoveFolderTree(_Home(Self))) to bOk
+        End_Procedure
+
+        // ---- while it works ----------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Session_NoneStarted
+            Send AssertSAreEqual "" (LineAbove(oSession, _Sws(Self))) "no line"
+            Send AssertSAreEqual "" (QuestionBefore(oSession, "4. Run tests", _Sws(Self))) "no question before a step"
+            Send AssertSAreEqual "" (CloseQuestion(oSession)) "none before closing"
+            Send AssertFalse (HasDoneFile(oSession)) "no done file"
+        End_Procedure
+
+        {Published = True}
+        Procedure Session_WorksHere
+            Send _Start
+            Send Assert (IsWorkspace(oSession, (" " + Uppercase(_Sws(Self))))) "its workspace, any letter case"
+            Send Assert (LineAbove(oSession, _Sws(Self)) contains "Claude Code is still working in its own window") "the line"
+            Send AssertFalse (WorkingLineIsOld(oSession)) "...just shown"
+            Send Assert (QuestionBefore(oSession, "4. Run tests", _Sws(Self)) contains "Start 4. Run tests anyway?") "every step asks"
+            Send Assert (CloseQuestion(oSession) contains "Close the builder anyway?") "closing asks"
+            Send Assert (CloseQuestion(oSession) contains "Shop.sws") "...and names the workspace"
+        End_Procedure
+
+        // Another workspace shows: its steps do not ask, but a second AI tool does
+        {Published = True}
+        Procedure Session_WorksElsewhere
+            Send _Start
+            Send Assert (LineAbove(oSession, "C:\Other\Other.sws") contains "is still working on Shop.sws") "the line names the workspace"
+            Send AssertSAreEqual "" (QuestionBefore(oSession, "4. Run tests", "C:\Other\Other.sws")) "4. Run tests starts"
+            Send AssertSAreEqual "" (QuestionBefore(oSession, "1. Analyze", "C:\Other\Other.sws")) "1. Analyze too"
+            Send Assert (QuestionBefore(oSession, "3. Fill in stubs...", "C:\Other\Other.sws") contains "can watch only one AI tool at a time") "step 3 asks"
+        End_Procedure
+
+        // ---- its end -----------------------------------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Session_Finished
+            String[] asGiven
+            String sReport
+            Send _Start
+            Move "tax" to asGiven[0]
+            Move "price" to asGiven[1]
+            Send SaveGivenStubs of oSession asGiven
+            Send AssertSAreEqual "tax,price" (StrJoinFromArray(AIGivenStubs(oSession, _Sws(Self)), ",")) "the stubs it was given"
+            Send AssertIAreEqual 0 (UserSettingNumber(oSessionSettings, (CS_BuilderAIGivenEnded + " " + _Sws(Self)), -1)) "not ended"
+
+            Send _Write (_DoneFile(Self)) "Filled in 2 stubs."
+            Send Assert (HasDoneFile(oSession)) "it has said it is done"
+            Get DoneReport of oSession "The report" to sReport
+            Send Assert (sReport contains "Filled in 2 stubs.") "its summary"
+            Send Assert (Pos("Filled in 2 stubs.", sReport) < Pos("The report", sReport)) "...above the report"
+            Send AssertFalse (HasDoneFile(oSession)) "shown once"
+            Send AssertSAreEqual "" (EndSession(oSession, True)) "Filelist.cfg was not changed: nothing to say"
+            Send AssertFalse (pbWorking(oSession)) "it no longer works"
+            Send AssertIAreEqual 1 (UserSettingNumber(oSessionSettings, (CS_BuilderAIGivenEnded + " " + _Sws(Self)), -1)) "ended"
+
+            // said once more within a minute: in place of the first
+            Send _Write (_DoneFile(Self)) "Filled in 2 stubs, all done."
+            Get DoneReport of oSession sReport to sReport
+            Send Assert (sReport contains "Filled in 2 stubs, all done.") "the second summary"
+            Send AssertFalse (sReport contains "Filled in 2 stubs.") "...replaces the first"
+        End_Procedure
+
+        {Published = True}
+        Procedure Session_FilelistPutBack
+            String sLine
+            Send _Start
+            Send _Write (_Filelist(Self)) "slot 1 changed by a test"
+            // a test run of the builder's own meanwhile makes and removes a copy of its own
+            Get PutFilelistBack of oSessionBuilder (_Filelist(Self)) (SaveFilelistCopy(oSessionBuilder, _Filelist(Self))) to sLine
+            Get EndSession of oSession False to sLine
+            Send Assert (sLine contains "A test changed") "said"
+            Send AssertSAreEqual "slot 1 before" (_FirstLine(Self, _Filelist(Self))) "put back as it was before the tool started"
+            Send AssertSAreEqual "" (EndSession(oSession, True)) "once only"
+        End_Procedure
+
+        // It ends while another workspace shows: nothing of it for that one's report - its summary waits
+        {Published = True}
+        Procedure Session_EndsElsewhere
+            Send _Start
+            Send _Write (_DoneFile(Self)) "Filled in 2 stubs."
+            Send EndElsewhere of oSession True
+            Send Assert (LineAbove(oSession, "C:\Other\Other.sws") contains "Claude Code has finished its work on Shop.sws. To see what it did, open that workspace") "the line says so"
+            Send Assert (HasDoneFile(oSession)) "the summary stays, for its own workspace"
+            Send ForgetNotice of oSession "C:\Other\Other.sws"
+            Send Assert (LineAbove(oSession, "C:\Other\Other.sws") <> "") "the other workspace analyzed: the line stays"
+            Send ForgetNotice of oSession (_Sws(Self))
+            Send AssertSAreEqual "" (LineAbove(oSession, _Sws(Self))) "its own analyzed: the line goes"
+            Send _Start
+            Send EndElsewhere of oSession False
+            Send Assert (LineAbove(oSession, "C:\Other\Other.sws") contains "was closed, without saying it had finished") "its window closed"
+        End_Procedure
+
+        // ---- the builder closed while it worked ----------------------------------------------------------------------
+
+        {Published = True}
+        Procedure Session_LeftFilelist
+            String sQuestion sLine
+            Send _Start
+            Send _BuilderStartedAgain
+            Send AssertSAreEqual "" (FilelistLeftQuestion(oSession, _Filelist(Self))) "not changed: nothing to ask"
+
+            Send _Start
+            Send _Write (_Filelist(Self)) "slot 1 changed"
+            Send AssertSAreEqual "" (FilelistLeftQuestion(oSession, _Filelist(Self))) "this program started it: put back at its end, not asked"
+            Send _BuilderStartedAgain
+            Get FilelistLeftQuestion of oSession (_Filelist(Self)) to sQuestion
+            Send Assert (sQuestion contains "has changed since an AI tool was started") "changed, and nobody put it back: asked"
+            Get SettleFilelistLeft of oSession (_Filelist(Self)) False to sLine
+            Send AssertSAreEqual "slot 1 changed" (_FirstLine(Self, _Filelist(Self))) "No: stays as it is"
+            Send AssertSAreEqual "" (FilelistLeftQuestion(oSession, _Filelist(Self))) "...and it is not asked again"
+
+            Send _Start
+            Send _Write (_Filelist(Self)) "slot 1 changed again"
+            Send _BuilderStartedAgain
+            Get SettleFilelistLeft of oSession (_Filelist(Self)) True to sLine
+            Send Assert (sLine contains "It is put back as it was") "Yes: said"
+            Send AssertSAreEqual "slot 1 changed" (_FirstLine(Self, _Filelist(Self))) "...and put back"
+        End_Procedure
+
+        // An Add more tests round that finished while no builder ran is marked as finished; a round still going on is not
+        {Published = True}
+        Procedure Session_LeftRound
+            tBuilderWorkspace WS
+            String[] asFolders
+            String sRecord sRound
+            Boolean bFinished
+            Move (_Home(Self)) to WS.sHome
+            Move (_Sws(Self)) to WS.sSwsFile
+            Move (NewStubsFolder(oSessionBuilder, WS.sHome)) to asFolders[0]
+            Move asFolders to WS.asSourceFolders
+            Get MoreRecordFile of oSessionBuilder WS to sRecord
+            Send Assert (sRecord <> "") "the workspace keeps its tests: it has a record"
+            Get MoreRoundFile of oSessionBuilder sRecord to sRound
+            Send _Write sRound "price|1"
+            Send StartSession of oSession (_Sws(Self)) "Claude Code" (_DoneFile(Self)) (_Filelist(Self)) sRecord
+            Send _BuilderStartedAgain
+
+            Send MarkLeftRound of oSession WS (_Sws(Self))
+            Get MoreRoundFinished of oSessionBuilder sRound to bFinished
+            Send AssertFalse bFinished "no done file: the tool may still work"
+            Send _Write (_DoneFile(Self)) "Added 3 tests."
+            Send MarkLeftRound of oSession WS (_Sws(Self))
+            Get MoreRoundFinished of oSessionBuilder sRound to bFinished
+            Send Assert bFinished "it finished: the round counts"
+        End_Procedure
+
+    End_Object

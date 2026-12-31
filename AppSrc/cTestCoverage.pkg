@@ -1,11 +1,22 @@
-// cTestCoverage.pkg - which methods of a workspace no unit test calls, and which of them to test first.
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cTestCoverage.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-06
 //
-// The pure core of DFUnitTestBuilder: it reads source lines (DFSourceReader's line walk), finds the
-// procedures and functions they declare, measures each one (body lines, decisions, callers), ranks the ones
-// no test calls by their risk, and writes DFUnit test stubs for them. "Called by a test" comes from the
-// coverage files a DFUnit test program writes when it runs with --coverage (DFUnit 0.1.3 and later): one
-// message name a line - msg_<name> for a procedure, get_<name> for a function, set_<name> for a Procedure Set.
-// Nothing here reads or writes a file: the caller hands it the lines. First written in DFRefactor (2026-12-05).
+// Description : Which methods of a workspace no unit test calls, and which of them to test first.
+//
+//               The pure core of DFUnitTestBuilder: it reads source lines (DFSourceReader's line walk), finds the
+//               procedures and functions they declare, measures each one (body lines, decisions, callers), ranks the ones
+//               no test calls by their risk, and writes DFUnit test stubs for them. "Called by a test" comes from the
+//               coverage files a DFUnit test program writes when it runs with --coverage (DFUnit 0.1.3 and later): one
+//               message name a line - msg_<name> for a procedure, get_<name> for a function, set_<name> for a Procedure
+//               Set. Nothing here reads or writes a file: the caller hands it the lines. First written in DFRefactor
+//               (2026-12-05).
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
 
 Use VDFBase.pkg
 Use DFSourceReader.pkg
@@ -772,7 +783,7 @@ Class cTestCoverage is a cObject
     Function TestStub tCoverageMethod MethodInfo Returns String[]
         String[] asOut asSplit asWord asType asParam
         Boolean[] abByRef
-        String sReturns sLowReturns sType sResult sArgs sLine sTodoArgs sForClass
+        String sReturns sLowReturns sType sResult sArgs sLine sForClass
         Boolean bFunction bSet bGlobal bByRef bParsed bObject bCreate bDesktop
         Integer iItem iWords iParams
 

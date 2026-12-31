@@ -1,0 +1,474 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderStubWriter.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : WriteStubs writes the test fixture files, SaveRun a whole run. The source files are never changed:
+//               the report goes to the workspace's DFUnitTests folder (StubFolder) and the stubs to its Stubs
+//               subfolder (NewStubsFolder), unless told otherwise. Each run replaces the last one's stubs, which go
+//               to the Recycle Bin - unless the workspace keeps its tests there.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderReport.pkg          // the class this one is built on
+Use vWin32fh.pkg                // vFOF_ALLOWUNDO, vFOF_NOCONFIRMATION, vFOF_SILENT, ...
+Use RefactorFileIO.pkg          // rfDeleteFile, rfDirectoryCreateEx, rfFileSearch, ... - DFSourceReader
+Use cEncodingHelpers.pkg        // rfReadEncodedFileAsStringArray - DFSourceReader
+
+Class cBuilderStubWriter is a cBuilderReport
+
+    // The stub files (<name>-Tests.pkg) of asStubs - file names - that the workspace's sources asFiles (full paths)
+    // do not have: Write test stubs wrote them beside the report, and they are not in the test program yet, so Run
+    // tests does not run them. Any case; in the order of asStubs. Pure.
+    Function StubsNotCopied String[] asStubs String[] asFiles Returns String[]
+        String[] asNames asOut
+        Integer iItem
+
+        For iItem from 0 to (SizeOfArray(asFiles) - 1)
+            Move (Lowercase(Right(asFiles[iItem], (Length(asFiles[iItem]) - RightPos("\", asFiles[iItem]))))) to asNames[iItem]
+        Loop
+        For iItem from 0 to (SizeOfArray(asStubs) - 1)
+            If (IsTestFileName(Self, asStubs[iItem]) and SearchArray(Lowercase(asStubs[iItem]), asNames) = -1) Begin
+                Move asStubs[iItem] to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // The stub files in the builder's Stubs folder of the workspace at sHome (NewStubsFolder) that its sources asFiles
+    // do not have (StubsNotCopied). Pure, but for the folder listing.
+    Function WaitingStubFiles String sHome String[] asFiles Returns String[]
+        tRFSearchResult[] aFound
+        String[] asStubs
+        Integer iItem
+
+        Move (rfFileSearch((NewStubsFolder(Self, sHome) + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[iItem].sFilename to asStubs[iItem]
+        Loop
+        Function_Return (StubsNotCopied(Self, asStubs, asFiles))
+    End_Function
+
+    // The stub files in the Stubs folder sStubFolder (IsTestFileName) with a stub not filled in yet (PendingStubNames)
+    // that the root fixture sRoot does not Use - full paths, in the folder's order. In a workspace that keeps its tests,
+    // such a file gets its Use line only once it is filled in (AddKeptUsesToRoot), so a test run counts none of its
+    // stubs, while '3. Fill in stubs' does: the run's report says how many there are (2026-12-23, RDCToolsLib: the
+    // button said 20, the report 2). Pure, but for reading the files.
+    Function PendingStubFilesNotUsed String sStubFolder String sRoot Returns String[]
+        tRFSearchResult[] aFound
+        String[] asUsed asOne asOut
+        String sName
+        Integer iItem
+
+        Move (vFolderFormat(sStubFolder)) to sStubFolder
+        Send UsedNamesIn sRoot (&asUsed)
+        For iItem from 0 to (SizeOfArray(asUsed) - 1)
+            If (Right(asUsed[iItem], 4) <> ".pkg") Begin
+                Move (asUsed[iItem] + ".pkg") to asUsed[iItem]
+            End
+        Loop
+        Move (rfFileSearch((sStubFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFound
+        For iItem from 0 to (SizeOfArray(aFound) - 1)
+            Move aFound[iItem].sFilename to sName
+            If (IsTestFileName(Self, sName) and SearchArray(Lowercase(sName), asUsed) = -1) Begin
+                Move (ResizeArray(asOne, 0)) to asOne
+                Move (sStubFolder + sName) to asOne[0]
+                If (SizeOfArray(PendingStubNames(Self, asOne)) > 0) Begin
+                    Move asOne[0] to asOut[SizeOfArray(asOut)]
+                End
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // The last run's files - the report in sFolder and the stub files (*.pkg) in sStubFolder - moved to the Recycle
+    // Bin (or deleted, pbRecycle False), so a new run leaves no stub of a method that has a test by now. Only for the
+    // builder's own folder: a folder the user named may hold files of its own. Returns how many went; asLog says so,
+    // and names a file that could not go.
+    Function ClearRunFolder String sFolder String sStubFolder String[] ByRef asLog Returns Integer
+        tRFSearchResult[] aFiles
+        String sFile
+        Integer iItem iGone iFailed
+        Boolean bRecycle bOk
+
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (vFolderFormat(sStubFolder)) to sStubFolder
+        Get pbRecycle to bRecycle
+        Move (rfFileSearch((sStubFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aFiles
+        For iItem from 0 to (SizeOfArray(aFiles) - 1)
+            Move (sStubFolder + aFiles[iItem].sFilename) to aFiles[iItem].sFilename
+        Loop
+        If (vFilePathExists(sFolder + CS_BuilderReportFile)) Begin
+            Move (sFolder + CS_BuilderReportFile) to aFiles[SizeOfArray(aFiles)].sFilename
+        End
+        Move 0 to iGone
+        For iItem from 0 to (SizeOfArray(aFiles) - 1)
+            Move aFiles[iItem].sFilename to sFile
+            If (bRecycle) Begin
+                Get FileOperation of oShellFileOperations sFile "" vFO_DELETE (vFOF_SILENT ior vFOF_NOCONFIRMATION ior vFOF_ALLOWUNDO ior vFOF_NOERRORUI) to iFailed
+                Move (iFailed = 0) to bOk
+            End
+            Else Begin
+                Move (rfDeleteFile(sFile)) to bOk
+            End
+            If (bOk and vFilePathExists(sFile) = False) Begin
+                Increment iGone
+            End
+            Else Begin
+                Move ("  " + sFile + " of the last run could not be removed: it is replaced if this run writes it.") to asLog[SizeOfArray(asLog)]
+            End
+        Loop
+        If (iGone > 0) Begin
+            Move (String(iGone) + " file(s) of the last run moved to the Recycle Bin.") to asLog[SizeOfArray(asLog)]
+            If (bRecycle = False) Begin
+                Move (String(iGone) + " file(s) of the last run deleted.") to asLog[SizeOfArray(asLog) - 1]
+            End
+        End
+        Function_Return iGone
+    End_Function
+
+    // Why WriteStubs gives a method no stub when it writes into sFolder, as lowercase method names: asPending, with
+    // kept tests (psKeptTestsFolder), its stub in sFolder is not filled in yet (PendingStubNames); asTested, a test
+    // file has a test procedure for it, filled in or not (TestProcedureNames) - in the workspace's files and, with
+    // kept tests, in sFolder and the kept tests' folder; asRecorded, with kept tests, the record of stubs written
+    // sRecord (CS_BuilderStubsRecord, "" without kept tests) names it: its stub was deleted, as not worth a test.
+    // Returns how many names there are in all. Pure, but for reading the files.
+    Function NoStubLists tBuilderResult Analysis String sFolder String[] ByRef asPending String[] ByRef asTested ;
+        String[] ByRef asRecorded String ByRef sRecord Returns Integer
+        tRFSearchResult[] aKept
+        String[] asTestFiles asKeptFiles asNone
+        Integer iItem
+        Move asNone to asPending
+        Move asNone to asRecorded
+        Move "" to sRecord
+        If (psKeptTestsFolder(Self) <> "") Begin
+            Move (vFolderFormat(sFolder)) to sFolder
+            Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aKept
+            For iItem from 0 to (SizeOfArray(aKept) - 1)
+                Move (sFolder + aKept[iItem].sFilename) to asKeptFiles[SizeOfArray(asKeptFiles)]
+            Loop
+            Get PendingStubNames asKeptFiles to asPending
+            // the kept tests themselves, when the workspace file does not name their folder yet
+            Move (rfFileSearch((vFolderFormat(psKeptTestsFolder(Self)) + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aKept
+            For iItem from 0 to (SizeOfArray(aKept) - 1)
+                Move (vFolderFormat(psKeptTestsFolder(Self)) + aKept[iItem].sFilename) to asTestFiles[SizeOfArray(asTestFiles)]
+            Loop
+            // the stubs written before: one no test file has now was deleted
+            Move (vFolderFormat(psKeptTestsFolder(Self)) + CS_BuilderStubsRecord) to sRecord
+            Get StubsRecordNames sRecord to asRecorded
+        End
+        // every test procedure there is, filled in or not
+        Move (AppendArray(asTestFiles, Analysis.asFiles)) to asTestFiles
+        Move (AppendArray(asTestFiles, asKeptFiles)) to asTestFiles
+        Get TestProcedureNames asTestFiles to asTested
+        Function_Return (SizeOfArray(asPending) + SizeOfArray(asTested) + SizeOfArray(asRecorded))
+    End_Function
+
+    // The names of asNames (lowercase) that name a method of the analysis (Analysis.aMethods, any case), in their
+    // order. A test procedure's name without its Test_ (TestProcedureNames) is a method's only when the test was
+    // written for one: a test written by hand is named as its writer likes (Test_An_Unknown_Type_Opens_As_DataFlex).
+    // Pure.
+    Function MethodNamesOf tBuilderResult Analysis String[] asNames Returns String[]
+        String[] asMethods asOut
+        Integer iItem
+        For iItem from 0 to (SizeOfArray(Analysis.aMethods) - 1)
+            Move (Lowercase(Analysis.aMethods[iItem].sName)) to asMethods[iItem]
+        Loop
+        Move (SortArray(asMethods)) to asMethods
+        For iItem from 0 to (SizeOfArray(asNames) - 1)
+            If (BinarySearchArray(Lowercase(asNames[iItem]), asMethods) >= 0) Begin
+                Move asNames[iItem] to asOut[SizeOfArray(asOut)]
+            End
+        Loop
+        Function_Return asOut
+    End_Function
+
+    // The methods, lowercase, that WriteStubs gives no stub when it writes into sFolder: all of NoStubLists. Pure,
+    // but for reading the files.
+    Function NoStubNames tBuilderResult Analysis String sFolder Returns String[]
+        String[] asPending asTested asRecorded
+        String sRecord
+        Integer iCount
+        Get NoStubLists Analysis sFolder (&asPending) (&asTested) (&asRecorded) (&sRecord) to iCount
+        Function_Return (AppendArray(AppendArray(asPending, asTested), asRecorded))
+    End_Function
+
+    // False when MethodInfo is a method asSeen has already, declared a second time for another DataFlex release
+    // (MethodKey) - one stub is for both. Else True, and asSeen gets it. Pure.
+    Function IsNewMethod tCoverageMethod MethodInfo String[] ByRef asSeen Returns Boolean
+        String sKey
+        Get MethodKey of (phoCoverage(Self)) MethodInfo to sKey
+        If (sKey = "") Begin
+            Function_Return True
+        End
+        If (SearchArray(sKey, asSeen) >= 0) Begin
+            Function_Return False
+        End
+        Move sKey to asSeen[SizeOfArray(asSeen)]
+        Function_Return True
+    End_Function
+
+    // How many of the iTop riskiest methods no test calls are not in asNoStub (NoStubNames, lowercase): the stubs
+    // WriteStubs would write for that choice. Pure.
+    Function NewStubCountIn tBuilderResult Analysis Integer iTop String[] asNoStub Returns Integer
+        String[] asSeen
+        Integer iItem iCount
+        Get TopCount Analysis iTop to iTop
+        For iItem from 0 to (iTop - 1)
+            If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asNoStub) = -1) Begin
+                If (IsNewMethod(Self, Analysis.aRisk[iItem], &asSeen)) Begin
+                    Increment iCount
+                End
+            End
+        Loop
+        Function_Return iCount
+    End_Function
+
+    // How many of the riskiest methods no test calls a choice of iWanted new stubs covers: as far down the list
+    // (Analysis.aRisk) as it takes to reach iWanted methods not in asNoStub (NoStubNames, lowercase) - every method
+    // when there are fewer. So each round of '2. Write test stubs' writes a batch of new stubs, not only the few
+    // methods that moved into a fixed riskiest 20 since the last round (2026-12-25, RDCToolsLib: one stub a round, with
+    // 131 methods left). 0 for iWanted 0 or less. Pure.
+    Function TopForNewStubs tBuilderResult Analysis Integer iWanted String[] asNoStub Returns Integer
+        String[] asSeen
+        Integer iItem iNew
+        If (iWanted <= 0) Begin
+            Function_Return 0
+        End
+        For iItem from 0 to (SizeOfArray(Analysis.aRisk) - 1)
+            If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asNoStub) = -1) Begin
+                If (IsNewMethod(Self, Analysis.aRisk[iItem], &asSeen)) Begin
+                    Increment iNew
+                    If (iNew = iWanted) Begin
+                        Function_Return (iItem + 1)
+                    End
+                End
+            End
+        Loop
+        Function_Return (SizeOfArray(Analysis.aRisk))
+    End_Function
+
+    // How many of the iTop riskiest methods no test calls WriteStubs would write a stub for now, into sFolder: those
+    // not in NoStubNames. 0: '2. Write test stubs' has nothing new to write for that choice. Pure, but for reading
+    // the files.
+    Function NewStubCount tBuilderResult Analysis Integer iTop String sFolder Returns Integer
+        Function_Return (NewStubCountIn(Self, Analysis, iTop, NoStubNames(Self, Analysis, sFolder)))
+    End_Function
+
+    // The test stubs for the iTop riskiest methods no test calls: a test fixture file per source file, in the order
+    // of its riskiest method, into sFolder (made when needed); a file of the same name there is replaced. asLog gets
+    // a line per file written, in plain words. A stub file never takes the name of a file the workspace has: copying
+    // it to the test folder would overwrite that one. A method gets no stub when a test file has a test procedure
+    // for it already (TestProcedureNames) - filled in, but not run since, so the coverage file does not name it yet
+    // - nor, with kept tests, when the record of stubs written (CS_BuilderStubsRecord) names it: its stub was
+    // deleted, as not worth a test. The methods written are added to that record. Returns the number of stubs written.
+    Function WriteStubs tBuilderResult Analysis Integer iTop String sFolder String[] ByRef asLog Returns Integer
+        tCoverageMethod[] aFileMethods aNone
+        tRFSearchResult[] aKept
+        String[] asDone asExisting asOut asUsed asPending asTested asRecorded asRecord asSeen
+        String sShown sFixture sStubFile sNote sWritten sRecord sLow
+        Handle hoCoverage hoPanel
+        Integer iItem iInner iWritten iSuffix iPos iTested iDeleted
+        Boolean bOk bSkip
+        DateTime dtNow
+
+        Get phoCoverage to hoCoverage
+        // DFUnit 0.1.4 and later: a stub not filled in yet is skipped, not failed
+        Get DFUnitHasSkip Analysis to bSkip
+        Get TopCount Analysis iTop to iTop
+        If (iTop = 0) Begin
+            Function_Return 0
+        End
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+        If (bOk = False) Begin
+            Move ("The folder " + sFolder + " could not be made, so no test stubs were written.") to asLog[SizeOfArray(asLog)]
+            Function_Return 0
+        End
+        Move (CurrentDateTime()) to dtNow
+        Move (String(DateGetYear(dtNow)) + "-" + Right(("0" + String(DateGetMonth(dtNow))), 2) + "-" + Right(("0" + String(DateGetDay(dtNow))), 2)) to sWritten
+
+        For iItem from 0 to (SizeOfArray(Analysis.asFiles) - 1)
+            Move (RightPos("\", Analysis.asFiles[iItem])) to iPos
+            Move (Lowercase(Mid(Analysis.asFiles[iItem], Length(Analysis.asFiles[iItem]), (iPos + 1)))) to asExisting[SizeOfArray(asExisting)]
+        Loop
+        // The kept tests (psKeptTestsFolder): a file there is never written over - it may be filled in by now
+        If (psKeptTestsFolder(Self) <> "") Begin
+            Move (rfFileSearch((sFolder + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aKept
+            For iItem from 0 to (SizeOfArray(aKept) - 1)
+                Move (Lowercase(aKept[iItem].sFilename)) to asExisting[SizeOfArray(asExisting)]
+            Loop
+            Move (rfFileSearch((vFolderFormat(psKeptTestsFolder(Self)) + "*.pkg"), DIRMODE_FILES_ONLY, False)) to aKept
+            For iItem from 0 to (SizeOfArray(aKept) - 1)
+                Move (Lowercase(aKept[iItem].sFilename)) to asExisting[SizeOfArray(asExisting)]
+            Loop
+        End
+        // The methods that get no stub, and why (NoStubLists)
+        Get NoStubLists Analysis sFolder (&asPending) (&asTested) (&asRecorded) (&sRecord) to iItem
+
+        Get phoRunPanel to hoPanel
+        Move 0 to iWritten
+        For iItem from 0 to (iTop - 1)
+            // the run panel, when there is one: the stubs are most of the bar, after the report (200)
+            If (hoPanel <> 0 and Mod(iItem, 10) = 0) Begin
+                Send ShowRunProgress of hoPanel 0 (200 + ((iItem * 800) / iTop)) ("Writing the stub of method " + String(iItem + 1) + " of " + String(iTop))
+            End
+            If (SearchArray(Analysis.aRisk[iItem].sFile, asDone) = -1) Begin
+                Move Analysis.aRisk[iItem].sFile to asDone[SizeOfArray(asDone)]
+                Move aNone to aFileMethods
+                For iInner from iItem to (iTop - 1)
+                    Move (Lowercase(Analysis.aRisk[iInner].sName)) to sLow
+                    If (Analysis.aRisk[iInner].sFile = Analysis.aRisk[iItem].sFile and SearchArray(sLow, asPending) = -1 and ;
+                        SearchArray(sLow, asTested) = -1 and SearchArray(sLow, asRecorded) = -1) Begin
+                        If (IsNewMethod(Self, Analysis.aRisk[iInner], &asSeen)) Begin
+                            Move Analysis.aRisk[iInner] to aFileMethods[SizeOfArray(aFileMethods)]
+                        End
+                    End
+                Loop
+                If (SizeOfArray(aFileMethods) > 0) Begin
+                    Get ShownPath of hoCoverage Analysis.aRisk[iItem].sFile Analysis.WS.sHome to sShown
+                    Get FixtureName of hoCoverage Analysis.aRisk[iItem].sFile to sFixture
+                    Move "" to sNote
+                    If (SearchArray(Lowercase(sFixture), asExisting) <> -1) Begin
+                        Move ("   (" + sFixture + " exists: add these stubs to it, or use this file beside it)") to sNote
+                        If (psKeptTestsFolder(Self) <> "") Begin
+                            Move ("   (merged into " + sFixture + " once filled in)") to sNote
+                        End
+                        Move (Replaces("-Tests.pkg", sFixture, "-MoreTests.pkg")) to sFixture
+                    End
+                    // two source files of the same name (in two folders) get a number
+                    Move sFixture to sStubFile
+                    Move 1 to iSuffix
+                    While (SearchArray(Lowercase(sStubFile), asUsed) <> -1 or SearchArray(Lowercase(sStubFile), asExisting) <> -1)
+                        Increment iSuffix
+                        Move (Left(sFixture, (Length(sFixture) - 4)) + String(iSuffix) + ".pkg") to sStubFile
+                    Loop
+                    Move (Lowercase(sStubFile)) to asUsed[SizeOfArray(asUsed)]
+                    Set pbSkipStubs of hoCoverage to bSkip
+                    Get FixtureFile of hoCoverage Analysis.aRisk[iItem].sFile sStubFile sShown aFileMethods sWritten to asOut
+                    // kept tests: the file stays where it is written, and the test program compiles that folder
+                    If (psKeptTestsFolder(Self) <> "") Begin
+                        Move "// not worth a test. Once filled in, '4. Run tests' moves it to DFUnitTests - into the test file of its name there." to asOut[2]
+                    End
+                    Get WriteSourceLines Analysis.WS (sFolder + sStubFile) asOut to bOk
+                    If (bOk) Begin
+                        Add (SizeOfArray(aFileMethods)) to iWritten
+                        For iInner from 0 to (SizeOfArray(aFileMethods) - 1)
+                            Move (Lowercase(aFileMethods[iInner].sName)) to asRecord[SizeOfArray(asRecord)]
+                        Loop
+                        Move ("  " + Pad(sStubFile, 40) + Right(("    " + String(SizeOfArray(aFileMethods))), 4) + " stub(s), for " + sShown + sNote) to asLog[SizeOfArray(asLog)]
+                    End
+                    Else Begin
+                        Move ("  " + sFolder + sStubFile + " could not be written.") to asLog[SizeOfArray(asLog)]
+                    End
+                End
+            End
+        Loop
+        // the methods skipped: their stub waits to be filled in
+        Move 0 to iSuffix
+        For iItem from 0 to (iTop - 1)
+            If (SearchArray(Lowercase(Analysis.aRisk[iItem].sName), asPending) <> -1) Begin
+                Increment iSuffix
+            End
+        Loop
+        If (iSuffix > 0) Begin
+            Move ("  " + String(iSuffix) + " of the " + String(iTop) + " methods have a stub in " + sFolder + " not filled in yet: they get no second one.") to asLog[SizeOfArray(asLog)]
+        End
+        // ... a test that '4. Run tests' has not run since, or a stub that was deleted
+        Move 0 to iTested
+        Move 0 to iDeleted
+        For iItem from 0 to (iTop - 1)
+            Move (Lowercase(Analysis.aRisk[iItem].sName)) to sLow
+            If (SearchArray(sLow, asPending) = -1) Begin
+                If (SearchArray(sLow, asTested) <> -1) Begin
+                    Increment iTested
+                End
+                Else If (SearchArray(sLow, asRecorded) <> -1) Begin
+                    Increment iDeleted
+                End
+            End
+        Loop
+        If (iTested > 0) Begin
+            Move ("  " + String(iTested) + " of the " + String(iTop) + " methods have a test already, not run since it was filled in: they get no stub. '4. Run tests' runs it.") to asLog[SizeOfArray(asLog)]
+        End
+        If (iDeleted > 0) Begin
+            Move ("  " + String(iDeleted) + " of the " + String(iTop) + " methods had a stub that was deleted, as not worth a test: they get no new one. To have one again, take its line out of " + sRecord + ".") to asLog[SizeOfArray(asLog)]
+        End
+        // the record of the stubs written, with these - made the first time with every method a test file has a test
+        // procedure for, so a stub written before the record was is known too; only methods (MethodNamesOf): a test
+        // written by hand is no method's (2026-12-16: 11 such names in a record, as "an_unknown_type_opens_as_dataflex")
+        If (sRecord <> "" and (SizeOfArray(asRecord) > 0 or vFilePathExists(sRecord) = 0)) Begin
+            If (vFilePathExists(sRecord)) Begin
+                Move (rfReadEncodedFileAsStringArray(sRecord)) to asOut
+            End
+            Else Begin
+                Move (ResizeArray(asOut, 0)) to asOut
+                Move "// The methods DFUnitTestBuilder wrote a test stub for, one a line. A method here gets no new stub: when" to asOut[0]
+                Move "// its stub is deleted, as not worth a test, it is not written again. Take a line out to have its stub again." to asOut[1]
+                Move (AppendArray(asRecord, SortArray(MethodNamesOf(Self, Analysis, asTested)))) to asRecord
+            End
+            For iItem from 0 to (SizeOfArray(asRecord) - 1)
+                If (SearchArray(asRecord[iItem], asRecorded) = -1 and SearchArray(asRecord[iItem], asOut) = -1) Begin
+                    Move asRecord[iItem] to asOut[SizeOfArray(asOut)]
+                End
+            Loop
+            Get WriteRecordLines sRecord asOut to bOk
+        End
+        Function_Return iWritten
+    End_Function
+
+    // A run's files into sFolder (made when needed): the report (CS_BuilderReportFile), with the iTop riskiest
+    // methods as the ones to test first, and - when bStubs - their test stubs: in sFolder's Stubs subfolder when
+    // sFolder is the builder's own (StubFolder), or the kept tests' one. bClearFirst: the last run's files go first
+    // (ClearRunFolder) - for the builder's own folder only, when it does not keep the tests. The window and /batch both save a run this way.
+    // asLog gets a line per file, in plain words. False when the report could not be written.
+    Function SaveRun tBuilderResult Analysis Integer iTop Boolean bStubs String sFolder Boolean bClearFirst String[] ByRef asLog Returns Boolean
+        String[] asReport
+        String sStubFolder
+        Integer iStubs
+        Boolean bOk
+        Handle hoPanel
+
+        Get phoRunPanel to hoPanel
+        Move (vFolderFormat(sFolder)) to sFolder
+        Move (rfDirectoryCreateEx(sFolder, False)) to bOk
+        If (bOk = False) Begin
+            Move ("The folder " + sFolder + " could not be made, so nothing was written.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        // The stubs: in the kept tests' Stubs folder; in the Stubs folder of the builder's own folder; else in sFolder
+        Move sFolder to sStubFolder
+        If (psKeptTestsFolder(Self) <> "") Begin
+            Move (vFolderFormat(psKeptTestsFolder(Self)) + CS_BuilderStubsFolder + "\") to sStubFolder
+        End
+        Else If (Lowercase(sFolder) = Lowercase(StubFolder(Self, Analysis.WS.sHome))) Begin
+            Move (NewStubsFolder(Self, Analysis.WS.sHome)) to sStubFolder
+        End
+        If (bClearFirst) Begin
+            If (hoPanel <> 0) Begin
+                Send ShowRunProgress of hoPanel 0 0 "Moving the last run's files to the Recycle Bin"
+            End
+            Get ClearRunFolder sFolder sStubFolder (&asLog) to iStubs
+        End
+        If (hoPanel <> 0) Begin
+            Send ShowRunProgress of hoPanel 0 100 ("Writing the report, " + CS_BuilderReportFile)
+        End
+        Get ReportLines Analysis iTop to asReport
+        Get WriteTextLines (sFolder + CS_BuilderReportFile) asReport to bOk
+        If (bOk = False) Begin
+            Move ("The report " + sFolder + CS_BuilderReportFile + " could not be written.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Move ("  " + CS_BuilderReportFile) to asLog[SizeOfArray(asLog)]
+        If (bStubs and Analysis.WS.sError = "") Begin
+            Get WriteStubs Analysis iTop sStubFolder (&asLog) to iStubs
+            Move (String(iStubs) + " new test stub(s) written.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return True
+    End_Function
+
+End_Class

@@ -1,7 +1,17 @@
-// oTestCoverage-Tests.pkg - cTestCoverage: the message name DFUnit's coverage file writes for a declaration,
-// ScanFile (the methods a file declares: body lines, decisions, group), CountCallers, the risk order, the reason
-// in plain words, the test stub and the stub file, all pure; and CalledNames, which reads the coverage files.
-// Ported from DFRefactor's prototype (2026-12-06).
+﻿//****************************************************************************
+// $Module type: Unit tests
+// $Module name: oTestCoverage-Tests.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-06
+//
+// Description : cTestCoverage: the message name DFUnit's coverage file writes for a declaration, ScanFile (the methods a
+//               file declares: body lines, decisions, group), CountCallers, the risk order, the reason in plain words,
+//               the test stub and the stub file, all pure; and CalledNames, which reads the coverage files. Ported from
+//               DFRefactor's prototype (2026-12-06).
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
     Object oTestCoverage_Tests is a cTestFixture
         Set psTestFixtureName to "Test coverage"
 

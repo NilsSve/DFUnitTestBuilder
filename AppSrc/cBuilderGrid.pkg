@@ -1,0 +1,55 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderGrid.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : A read-only list of rows in a dialog of the builder: a CodeJock grid that marks whole rows, in the
+//               theme's own colours in the dark theme.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cCJGrid.pkg
+Use cCJGridColumn.pkg
+Use BuilderTheme.pkg            // BuilderIsDark
+Use FTThemeColors.pkg           // FTCJGridTheme
+
+Class cBuilderGrid is a cCJGrid
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        Set pbReadOnly to True
+        Set pbFocusSubItems to False
+        Set pbSelectionEnable to True
+    End_Procedure
+
+    // A CodeJock grid in the theme's own colours: the RDC grids set fixed light ones (SetGridLook) - a white focus
+    // cell, a pale alternate row, a dark caption - that a dark grid cannot show.
+    Procedure DarkColors
+        If (BuilderIsDark() = False) ;
+            Procedure_Return
+        Set peVisualTheme to (FTCJGridTheme())
+        Set peBorderStyle to xtpBorderNone
+        Set pbUseAlternateRowBackgroundColor to False
+        Set piCaptionBackColor to clDefault
+        Set piCaptionForeColor to clDefault
+        // THE SELECTED ROW, WHOLE (Nils 2026-11-26): its own colours, and the focused cell takes them too (clNone). With
+        // clDefault CodeJock's dark theme painted the row blue but the focused cell in its own dark colour, so only the
+        // other cells of the row were marked. The focus rectangle still shows which cell has the focus. The blue is the
+        // one CodeJock's dark theme gives the other grids (RGB 1,82,119), so every grid of the program marks a row alike.
+        Set piHighlightBackColor to (RGB(1, 82, 119))
+        Set piHighlightForeColor to clWhite
+        Set piSelectedRowBackColor to (RGB(1, 82, 119))
+        Set piSelectedRowForeColor to clWhite
+        Set piFocusCellBackColor to clNone
+        Set piFocusCellForeColor to clNone
+    End_Procedure
+
+    // Before the grid's control is made, once its columns are
+    Procedure End_Construct_Object
+        Forward Send End_Construct_Object
+        Send DarkColors
+    End_Procedure
+
+End_Class

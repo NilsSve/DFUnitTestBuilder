@@ -1,62 +1,115 @@
-// BuilderBatch.pkg - DFUnitTestBuilder without its window, for a build server or a script:
+﻿//****************************************************************************
+// $Module type: Package
+// $Module name: BuilderBatch.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-06
 //
-//     DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
-//     DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
+// Description : DFUnitTestBuilder without its window, for a build server or a script:
 //
-// With /program it sets up a DFUnit test program for the workspace instead, ready to build: in <workspace>\DFUnitTests\,
-// with the stubs for the N riskiest methods (20 when /stubs does not say), and named in the workspace file - the old
-// one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram). A workspace without DFUnit gets it, installed
-// by df-cli - also one that has a test program already, which is not set up again (exit code 4). Exit code 4: not set up, the console says why; 5: set up, but DFUnit could not be installed.
-// When the workspace's code takes its list of source folders as one folder (psAppSrcPath with no PathAtIndex), which
-// the new test folder breaks, the console names those places (FolderListWarningLines); the exit code stays the same.
+//                   DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]
+//                   DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]
 //
-// With the stubs it writes AGENTS.md and CLAUDE.md beside them - how an AI coding tool fills them in - and the console
-// ends with the prompt to give that tool.
+//               With /program it sets up a DFUnit test program for the workspace instead, ready to build: in
+//               <workspace>\DFUnitTests\, with the stubs for the N riskiest methods (20 when /stubs does not say), and
+//               named in the workspace file - the old one kept as <workspace>.sws.bak (cTestBuilder's SetUpTestProgram).
+//               A workspace without DFUnit gets it, installed by df-cli - also one that has a test program already, which
+//               is not set up again (exit code 4). Exit code 4: not set up, the console says why; 5: set up, but DFUnit
+//               could not be installed. When the workspace's code takes its list of source folders as one folder
+//               (psAppSrcPath with no PathAtIndex), which the new test folder breaks, the console names those places
+//               (FolderListWarningLines); the exit code stays the same.
 //
-// Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest methods when /stubs is given -
-// into the /out folder, or else into <workspace>\DFUnitTests\ (the stubs into its Stubs folder). What it did is
-// written to the console it was started from. No window opens and no message box can show. In <workspace>\DFUnitTests\
-// the last run's report and stubs go to the Recycle Bin first - not when the workspace keeps its tests there; in an
-// /out folder files of the same name are replaced, and others are left alone.
+//               With the stubs it writes AGENTS.md and CLAUDE.md beside them - how an AI coding tool fills them in - and
+//               the console ends with the prompt to give that tool.
 //
-// The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written,
-// 3 = the command line is wrong, 4 = the test program was not set up (/program), 5 = set up, but DFUnit could not
-// be installed (/program).
+//               Without /program it writes the report (TestCoverageReport.txt) - and the test stubs for the N riskiest
+//               methods when /stubs is given - into the /out folder, or else into <workspace>\DFUnitTests\ (the stubs
+//               into its Stubs folder). What it did is written to the console it was started from, or to the file or
+//               program its output is sent to (> run.txt). No window opens and no message box can show. In
+//               <workspace>\DFUnitTests\ the last run's report and stubs go to the Recycle Bin first - not when the
+//               workspace keeps its tests there; in an /out folder files of the same name are replaced, and others are
+//               left alone.
 //
-// The program asks BuilderIsBatch before it builds any window, and BuilderRunBatch never returns: it ends the
-// process with the exit code.
+//               The exit code: 0 = done, 1 = the workspace could not be read, 2 = the files could not be written, 3 = the
+//               command line is wrong - also a word the program does not know, which it names -, 4 = the test program was
+//               not set up (/program), 5 = set up, but DFUnit could not be installed (/program).
+//
+//               The program asks BuilderIsBatch before it builds any window, and BuilderRunBatch never returns: it ends
+//               the process with the exit code.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
 
 Use VDFBase.pkg
 Use cCommandLine.pkg
 Use cTestBuilder.pkg
+Use cEncodingHelpers.pkg        // rfStringToUtf8Bytes - DFSourceReader
 
 Define CS_BuilderBatchFlag   for "/batch"
 Define CI_BuilderDefaultTop  for 20     // the methods to test first in the report, when /stubs does not say
 
-// ---- The console: the one the program was started from, if any -----------------------------------------------------
+// The command line of a /batch run, read (BuilderReadArguments)
+Struct tBuilderBatchArguments
+    String  sSws        // the workspace, as given
+    Boolean bProgram    // /program
+    Boolean bStubs      // /stubs
+    String  sStubs      // ...its number, or All
+    String  sOut        // /out's folder, as given; "" without /out
+    String  sError      // what is wrong with the command line, in plain words; "" when nothing is
+End_Struct
+
+// ---- The console: the one the program was started from, or the file or program its output is sent to --------------
 
 External_Function Builder_AttachConsole "AttachConsole" Kernel32.dll Integer dwProcessId Returns Integer
 External_Function Builder_GetStdHandle "GetStdHandle" Kernel32.dll Integer nStdHandle Returns Handle
+External_Function Builder_GetFileType "GetFileType" Kernel32.dll Handle hFile Returns Integer
 External_Function Builder_WriteConsole "WriteConsoleW" Kernel32.dll ;
     Handle hConsole WString wsBuffer DWord nChars Pointer lpWritten Pointer lpReserved Returns Integer
+External_Function Builder_WriteFile "WriteFile" Kernel32.dll ;
+    Handle hFile Pointer lpBuffer DWord nBytes Pointer lpWritten Pointer lpOverlapped Returns Integer
 External_Function Builder_TerminateProcess "TerminateProcess" Kernel32.dll Handle hProcess Integer iExitCode Returns Integer
+
+Define CI_BuilderStdOut   for -11   // standard output (GetStdHandle)
+Define CI_BuilderFileDisk for 1     // GetFileType: a file
+Define CI_BuilderFilePipe for 3     // ...another program that reads the output
 
 Global_Variable Handle ghBuilderConsole
 Move 0 to ghBuilderConsole
+// True when the output goes to a file or to another program: written as UTF-8 bytes then, as only a console takes
+// WriteConsole (until 2026-12-31 such a file stayed empty)
+Global_Variable Boolean gbBuilderToFile
+Move False to gbBuilderToFile
 
 Procedure BuilderConsoleOpen Global
-    Integer iVoid
+    Integer iVoid iType
+    // Looked at before the console is attached: attaching can put the console in its place
+    Move (Builder_GetStdHandle(CI_BuilderStdOut)) to ghBuilderConsole
+    If (ghBuilderConsole <> 0 and ghBuilderConsole <> -1) Begin
+        Move (Builder_GetFileType(ghBuilderConsole)) to iType
+        Move (iType = CI_BuilderFileDisk or iType = CI_BuilderFilePipe) to gbBuilderToFile
+    End
+    If (gbBuilderToFile) Begin
+        Procedure_Return
+    End
     Move (Builder_AttachConsole(-1)) to iVoid           // -1 = the parent process's console
-    Move (Builder_GetStdHandle(-11)) to ghBuilderConsole // -11 = standard output
+    Move (Builder_GetStdHandle(CI_BuilderStdOut)) to ghBuilderConsole
 End_Procedure
 
 Procedure BuilderConsoleLine Global String sText
     WString wsText
+    UChar[] ucText
     Integer iVoid
+    DWord dwWritten
     If (ghBuilderConsole = 0) Begin
         Procedure_Return
     End
-    Move (sText + Character(13) + Character(10)) to wsText
+    Move (sText + Character(13) + Character(10)) to sText
+    If (gbBuilderToFile) Begin
+        Move (rfStringToUtf8Bytes(sText)) to ucText
+        Move (Builder_WriteFile(ghBuilderConsole, AddressOf(ucText), SizeOfArray(ucText), AddressOf(dwWritten), 0)) to iVoid
+        Procedure_Return
+    End
+    Move sText to wsText
     Move (Builder_WriteConsole(ghBuilderConsole, wsText, SizeOfWString(wsText), 0, 0)) to iVoid
 End_Procedure
 
@@ -93,6 +146,83 @@ Function BuilderIsBatch Global Returns Boolean
     Function_Return False
 End_Function
 
+// Whether sText is a whole number: digits only
+Function BuilderIsNumber Global String sText Returns Boolean
+    Integer iChar
+    If (sText = "") Begin
+        Function_Return False
+    End
+    For iChar from 1 to (Length(sText))
+        If (not("0123456789" contains Mid(sText, 1, iChar))) Begin
+            Function_Return False
+        End
+    Loop
+    Function_Return True
+End_Function
+
+// The arguments asArgs of a /batch run, read. A word that is none of the program's, or that has nothing to belong to, is
+// an error (sError): until 2026-12-31 it was passed over, so "/stub 10" wrote no stubs and said that all was well.
+Function BuilderReadArguments Global String[] asArgs Returns tBuilderBatchArguments
+    tBuilderBatchArguments Given
+    String sWord sWaits
+    Integer iItem
+    Boolean bOut
+    Move "" to sWaits
+    For iItem from 0 to (SizeOfArray(asArgs) - 1)
+        Move (Lowercase(Trim(asArgs[iItem]))) to sWord
+        If (Given.sError <> "") Begin
+            // the first thing wrong is the one named
+        End
+        Else If (sWaits <> "" and Left(sWord, 1) = "/") Begin
+            Move (If((sWaits = "/stubs"), "/stubs needs a number, or All, after it.", "/out needs a folder after it.")) to Given.sError
+        End
+        Else If (sWaits = "/stubs") Begin
+            Move (Trim(asArgs[iItem])) to Given.sStubs
+            Move "" to sWaits
+            If (sWord <> "all" and BuilderIsNumber(sWord) = False) Begin
+                Move ("/stubs needs a number, or All, after it - not " + asArgs[iItem] + ".") to Given.sError
+            End
+        End
+        Else If (sWaits = "/out") Begin
+            Move asArgs[iItem] to Given.sOut
+            Move "" to sWaits
+        End
+        Else If (sWord = CS_BuilderBatchFlag or sWord = "") Begin
+            // the flag that brought us here
+        End
+        Else If (sWord = "/program") Begin
+            Move True to Given.bProgram
+        End
+        Else If (sWord = "/stubs") Begin
+            Move True to Given.bStubs
+            Move sWord to sWaits
+        End
+        Else If (sWord = "/out") Begin
+            Move True to bOut
+            Move sWord to sWaits
+        End
+        Else If (Left(sWord, 1) = "/" or Left(sWord, 1) = "-") Begin
+            Move ("The program does not know " + asArgs[iItem] + ".") to Given.sError
+        End
+        Else If (Given.sSws = "") Begin
+            Move asArgs[iItem] to Given.sSws
+        End
+        Else Begin
+            Move ("The program does not know what to do with " + asArgs[iItem] + ". A path with a space in it needs quotes around it.") to Given.sError
+        End
+    Loop
+    If (Given.sError = "" and sWaits <> "") Begin
+        Move (If((sWaits = "/stubs"), "/stubs needs a number, or All, after it.", "/out needs a folder after it.")) to Given.sError
+    End
+    If (Given.sError = "" and Given.sSws = "") Begin
+        Move "The command line names no workspace." to Given.sError
+    End
+    If (Given.sError = "" and bOut and Given.bProgram) Begin
+        Move "/out cannot be used with /program: the test program goes into the workspace." to Given.sError
+    End
+    Function_Return Given
+End_Function
+
 // A path as given, made full: a relative one is read from the current folder.
 Function BuilderFullPath Global String sPath Returns String
     String sCurrent
@@ -119,50 +249,20 @@ End_Procedure
 // ---- The run --------------------------------------------------------------------------------------------------------
 
 Procedure BuilderRunBatch Global
-    String[] asArgs asLog asWarning
-    String sArg sSws sOut sStubs sProgram
+    String[] asLog asWarning
+    String sOut sProgram
     Handle hoBuilder
     Integer iItem iTop iCode
-    Boolean bStubs bOk bOwnFolder bProgram bAgents
+    Boolean bOk bOwnFolder bAgents
+    tBuilderBatchArguments Given
     tBuilderWorkspace WS
     tBuilderResult Analysis
 
     Send BuilderConsoleOpen
-    Move (BuilderArguments()) to asArgs
-    Move "" to sSws
-    Move "" to sOut
-    Move "" to sStubs
-    Move False to bStubs
-    Move False to bProgram
-    Move "" to sArg
-    For iItem from 0 to (SizeOfArray(asArgs) - 1)
-        If (Lowercase(asArgs[iItem]) = CS_BuilderBatchFlag) Begin
-            Move "" to sArg
-        End
-        Else If (Lowercase(asArgs[iItem]) = "/program") Begin
-            Move True to bProgram
-            Move "" to sArg
-        End
-        Else If (Lowercase(asArgs[iItem]) = "/stubs" or Lowercase(asArgs[iItem]) = "/out") Begin
-            Move (Lowercase(asArgs[iItem])) to sArg
-            If (sArg = "/stubs") Begin
-                Move True to bStubs
-            End
-        End
-        Else If (sArg = "/stubs") Begin
-            Move asArgs[iItem] to sStubs
-            Move "" to sArg
-        End
-        Else If (sArg = "/out") Begin
-            Move asArgs[iItem] to sOut
-            Move "" to sArg
-        End
-        Else If (sSws = "") Begin
-            Move asArgs[iItem] to sSws
-        End
-    Loop
-
-    If (sSws = "" or (bStubs and sStubs = "")) Begin
+    Move (BuilderReadArguments(BuilderArguments())) to Given
+    If (Given.sError <> "") Begin
+        Send BuilderConsoleLine Given.sError
+        Send BuilderConsoleLine ""
         Send BuilderConsoleLine "DFUnitTestBuilder - which methods to unit test first, and test stubs for them."
         Send BuilderConsoleLine "Use: DFUnitTestBuilder64.exe /batch <workspace.sws> [/stubs N|All] [/out <folder>]"
         Send BuilderConsoleLine " or: DFUnitTestBuilder64.exe /batch <workspace.sws> /program [/stubs N|All]   (a test program, ready to build)"
@@ -170,7 +270,7 @@ Procedure BuilderRunBatch Global
     End
 
     Get Create (RefClass(cTestBuilder)) to hoBuilder
-    Get ReadWorkspace of hoBuilder (BuilderFullPath(sSws)) to WS
+    Get ReadWorkspace of hoBuilder (BuilderFullPath(Given.sSws)) to WS
     If (WS.sError <> "") Begin
         Send BuilderConsoleLine WS.sError
         Send BuilderExit 1
@@ -179,15 +279,15 @@ Procedure BuilderRunBatch Global
     Send BuilderConsoleLine ("Analyzing " + WS.sSwsFile + " ...")
     Get Analyze of hoBuilder WS to Analysis
     Move CI_BuilderDefaultTop to iTop
-    If (bStubs) Begin
-        If (Lowercase(sStubs) = "all") Begin
+    If (Given.bStubs) Begin
+        If (Lowercase(Given.sStubs) = "all") Begin
             Move (SizeOfArray(Analysis.aRisk)) to iTop
         End
         Else Begin
-            Move (Integer(sStubs)) to iTop
+            Move (Integer(Given.sStubs)) to iTop
         End
     End
-    If (bProgram) Begin
+    If (Given.bProgram) Begin
         // No one to ask: a workspace without DFUnit gets it, installed
         Get SetUpTestProgram of hoBuilder Analysis iTop True (&asLog) to iCode
         // A test program there already: nothing set up, but DFUnit installed when it is missing
@@ -212,15 +312,15 @@ Procedure BuilderRunBatch Global
         End
         Send BuilderExit (If((iCode = CI_BuilderSetUpDone), 0, If((iCode = CI_BuilderSetUpRefused), 4, If((iCode = CI_BuilderSetUpNotInstalled), 5, 2))))
     End
-    Move (sOut = "") to bOwnFolder
+    Move (Given.sOut = "") to bOwnFolder
     If (bOwnFolder) Begin
         Get StubFolder of hoBuilder WS.sHome to sOut
     End
     Else Begin
-        Move (BuilderFullPath(sOut)) to sOut
+        Move (BuilderFullPath(Given.sOut)) to sOut
     End
-    Get SaveRun of hoBuilder Analysis iTop bStubs sOut (bOwnFolder and KeepsTests(hoBuilder, WS) = False) (&asLog) to bOk
-    If (bOk and bStubs) Begin
+    Get SaveRun of hoBuilder Analysis iTop Given.bStubs sOut (bOwnFolder and KeepsTests(hoBuilder, WS) = False) (&asLog) to bOk
+    If (bOk and Given.bStubs) Begin
         Get WriteAgentFiles of hoBuilder Analysis iTop sOut (ExistingTestProgram(hoBuilder, Analysis)) (&asLog) to bAgents
     End
     Send BuilderConsoleLine ("Written to " + vFolderFormat(sOut) + ":")
@@ -236,7 +336,7 @@ Procedure BuilderRunBatch Global
     If (Analysis.sOldFolder <> "") Begin
         Send BuilderConsoleLine (Trim(OldFolderLine(hoBuilder, Analysis)))
     End
-    If (bOk and bStubs) Begin
+    If (bOk and Given.bStubs) Begin
         Send BuilderPromptLines hoBuilder sOut WS.sHome
     End
     Move (If(bOk, 0, 2)) to iCode

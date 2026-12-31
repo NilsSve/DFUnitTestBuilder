@@ -1,23 +1,32 @@
-﻿// BuilderMethodsDialog.dg - the methods of the last analysis, one list at a time: Test first (worth a test, and no
-// test calls them, riskiest first), Need more tests (many branches, few tests) and Hard to test (in views, dialogs
-// and programs). Read only: a click on a column's header sorts by it, again the other way round.
+﻿//****************************************************************************
+// $Module type: Dialog
+// $Module name: BuilderMethodsDialog.dg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-12
 //
-// A FlexTron dialog (cFTModalPanel, RDCFlexTron, since 2026-12-19): the list stays a CodeJock grid, the counts a
-// native edit; the choice of list is a FlexTron combo (cBuilderWebCombo, cBuilderWebControls.pkg) and Close a framework
-// button (cFTWebButton), each on a grid host of 8 px columns (cFTGridHost).
+// Description : The methods of the last analysis, one list at a time: Test first (worth a test, and no test calls them,
+//               riskiest first), Need more tests (many branches, few tests) and Hard to test (in views, dialogs and
+//               programs). Read only: a click on a column's header sorts by it, again the other way round.
 //
-// Main access message:  'Send ShowBuilderMethods'
-Use cFTModalPanel.pkg               // the FT ground and ink on the panel and its children; Border_Thick: a size grip - RDCFlexTron
+//               A FlexTron dialog (cBuilderDialog, since 2026-12-19): the list stays a CodeJock grid, the counts a native
+//               edit; the choice of list is a FlexTron combo (cBuilderWebCombo, cBuilderWebControls.pkg) and Close a
+//               framework button (cFTWebButton), each on a grid host of 8 px columns (cFTGridHost).
+//
+//               Main access message:  'Send ShowBuilderMethods'
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderDialog.pkg              // the FlexTron look, and the dark title bar
 Use cBuilderWebControls.pkg         // cBuilderWebCombo: the choice of list, with the value it shows
 Use cTextEdit.pkg
 Use cFTGridHost.pkg                 // the button's host - a grid of 8 px columns (RDCFlexTron)
 Use FTAllWebControlClasses.pkg      // cFTWebButton - Close
-Use cCJGrid.pkg
+Use cBuilderGrid.pkg                // the list, in the theme's colours
 Use cCJGridColumn.pkg
-Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar, BuilderDarkGrid
 Use cTestBuilder.pkg
 
-Object oBuilderMethodsDialog is a cFTModalPanel
+Object oBuilderMethodsDialog is a cBuilderDialog
     Set Label to "Methods"
     Set Size to 300 640
     Set piMinSize to 150 320
@@ -129,13 +138,10 @@ Object oBuilderMethodsDialog is a cFTModalPanel
         End_Object
     End_Object
 
-    Object oMethods_grd is a cCJGrid
+    Object oMethods_grd is a cBuilderGrid
         Set Size to 177 628
         Set Location to 94 6
         Set peAnchors to anAll
-        Set pbReadOnly to True
-        Set pbFocusSubItems to False
-        Set pbSelectionEnable to True
         Set pbHeaderReorders to True
         Set pbHeaderTogglesDirection to True
 
@@ -231,11 +237,6 @@ Object oBuilderMethodsDialog is a cFTModalPanel
             Forward Send Activating
             Send ShowList
         End_Procedure
-
-        Procedure End_Construct_Object
-            Forward Send End_Construct_Object
-            Send BuilderDarkGrid Self
-        End_Procedure
     End_Object
 
     // CLOSE at the bottom right, right-aligned with the grid. It runs in OnButtonClick, after the web click has
@@ -263,7 +264,7 @@ Object oBuilderMethodsDialog is a cFTModalPanel
 
     On_Key kCancel Send Close_Panel
 
-    // In the dark theme the title bar is dark too - once the window exists.
+    // The title, the counts and the lists to choose from
     Procedure Page Integer iPageObject
         Integer iTop eList iItem iPick
         tBuilderResult Analysis
@@ -273,7 +274,6 @@ Object oBuilderMethodsDialog is a cFTModalPanel
         Get phoBuilder to hoBuilder
         Get piTop to iTop
         Get pResult to Analysis
-        Send BuilderDarkTitleBar (Window_Handle(Self))
         Set Label to ("Methods - " + Analysis.WS.sSwsFile)
         Set Value of oCounts_edt to (StrJoinFromArray(ListCountLines(hoBuilder, Analysis, iTop), (Character(13) + Character(10))))
         Move (oList_cf(oListHost(Self))) to hoList
@@ -291,14 +291,6 @@ Object oBuilderMethodsDialog is a cFTModalPanel
         Loop
         Send ShowValue of hoList (Combo_Value(hoList, iPick))
     End_Procedure  
-    
-    Procedure End_Construct_Object
-        Forward Send End_Construct_Object
-        Send BuilderDarkView Self
-        // The FlexTron ground again (cFTModalPanel's), which the buttons' host paints too: BuilderDarkView gives the
-        // panel the native view grey, and the host stood out on it as a patch of another colour
-        Set Color to (FTWebBg())
-    End_Procedure 
     
 End_Object
     

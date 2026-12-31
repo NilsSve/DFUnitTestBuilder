@@ -1,0 +1,537 @@
+﻿//****************************************************************************
+// $Module type: Class package
+// $Module name: cBuilderTestRunner.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-31
+//
+// Description : BuildTestProgram compiles it (df-cli, or the compiler of an earlier release) and RunTestProgram runs
+//               its tests. The workspace's Filelist.cfg is copied before a run, and put back when a test changed it.
+//
+//               A part of the engine: cTestBuilder.pkg lists them all.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
+Use cBuilderDatabase.pkg        // the class this one is built on
+Use vWin32fh.pkg                // vCopyFile, vCreateDirectory, vFilePathExists, ...
+Use RefactorFileIO.pkg          // rfDeleteFile, rfDirectoryCreateEx - DFSourceReader
+Use SwsFileReader.pkg           // rfCanonicalPath, rfReadSwsJsonFile - DFSourceReader
+
+// The run panel's (BuilderRunPanel.pkg): the engine sends it to phoRunPanel when a step begins
+Register_Procedure ShowRunStep String sCaption String sStep String sNote
+
+Class cBuilderTestRunner is a cBuilderDatabase
+
+    Procedure Construct_Object
+        Forward Send Construct_Object
+        // How long the compile and the test run took the last time, in seconds (0: not known) - what RunShown
+        // measures against - and how long they took this time
+        Property Integer piExpectedBuildSeconds 0
+        Property Integer piExpectedTestSeconds 0
+        Property Integer piBuildSeconds 0
+        Property Integer piTestSeconds 0
+    End_Procedure
+
+    // Whether the compiler's error lines asShown name a test file - a file in DFUnitTests, a "-Tests" file or the
+    // test program's .src - or name no file at all. False when every file they name is the workspace's own code:
+    // a test file cannot be fixed then, the code under test does not compile as it is (2026-12-18: a workspace
+    // copied without its libraries).
+    Function CompileErrorsInTestFiles String[] asShown Returns Boolean
+        String sLine sFile
+        Integer iItem iPos
+        Boolean bNamed
+
+        Move False to bNamed
+        For iItem from 0 to (SizeOfArray(asShown) - 1)
+            Move (Uppercase(asShown[iItem])) to sLine
+            Move (Pos(" OF FILE: ", sLine)) to iPos
+            If (iPos > 0) Begin
+                Move True to bNamed
+                Move (Trim(Right(sLine, (Length(sLine) - iPos - 9)))) to sFile
+                If (sFile contains "\DFUNITTESTS\" or sFile contains "-TESTS" or Right(sFile, 4) = ".SRC") Begin
+                    Function_Return True
+                End
+            End
+        Loop
+        Function_Return (bNamed = False)
+    End_Function
+
+    // The way from the Programs folder sPrograms to the workspace's home folder sHome, for a Config.ws there: "..\" for each
+    // folder between them, ".\" when they are the same, the full path when Programs is not under the home folder. Pure.
+    Function HomeFromPrograms String sPrograms String sHome Returns String
+        String sRest sOut
+        Move (vFolderFormat(sPrograms)) to sPrograms
+        Move (vFolderFormat(sHome)) to sHome
+        If (Lowercase(Left(sPrograms, Length(sHome))) <> Lowercase(sHome)) Begin
+            Function_Return sHome
+        End
+        Move (Mid(sPrograms, Length(sPrograms), (Length(sHome) + 1))) to sRest
+        If (sRest = "") Begin
+            Function_Return ".\"
+        End
+        Move "" to sOut
+        While (sRest contains "\")
+            Move (sOut + "..\") to sOut
+            Move (Mid(sRest, Length(sRest), (Pos("\", sRest) + 1))) to sRest
+        Loop
+        Function_Return sOut
+    End_Function
+
+    // A DataFlex program reads the Config.ws in its own folder, and stops with error 4415 when there is none. A workspace
+    // can have its Config.ws elsewhere: a library keeps it in its home folder, and so does one that had no Programs folder
+    // when df-cli wrote it. The test program goes to the Programs folder, so that folder then gets a copy, its Home= and
+    // ProgramPath= set for the place. Nothing is done when one is there, or when the workspace has none to copy.
+    // True when one was written; asLog then says so.
+    Function EnsureProgramConfig tBuilderWorkspace WS String[] ByRef asLog Returns Boolean
+        tSwsFile Sws
+        String[] asWs
+        String sTarget sSource sBreak sPrograms
+        Boolean bBom bOk
+
+        If (WS.sPrograms = "" or WS.sHome = "") Begin
+            Function_Return False
+        End
+        Move (vFolderFormat(WS.sPrograms) + "Config.ws") to sTarget
+        If (vFilePathExists(sTarget)) Begin
+            Function_Return False
+        End
+        Move WS.sWsFile to sSource
+        If (WS.bIni = False) Begin
+            If (vFilePathExists(WS.sSwsFile) = False) Begin
+                Function_Return False
+            End
+            Move (rfReadSwsJsonFile(WS.sSwsFile)) to Sws
+            Move (Replaces("/", Sws.Paths.sConfigFile, "\")) to sSource
+            If (Mid(sSource, 1, 2) <> ":" and Left(sSource, 2) <> "\\") Begin
+                Move (rfCanonicalPath(vFolderFormat(WS.sHome) + sSource)) to sSource
+            End
+            If (vFilePathExists(sSource) = False) Begin
+                Move (vFolderFormat(WS.sHome) + "Config.ws") to sSource
+            End
+        End
+        If (sSource = "" or vFilePathExists(sSource) = False) Begin
+            Function_Return False
+        End
+        Get TextLinesKeepingForm sSource (&bBom) (&sBreak) to asWs
+        If (sBreak = "") Begin
+            Function_Return False
+        End
+        Move WS.sPrograms to sPrograms
+        If (Lowercase(Left(sPrograms, Length(WS.sHome))) = Lowercase(WS.sHome)) Begin
+            Move (Mid(sPrograms, Length(sPrograms), (Length(WS.sHome) + 1))) to sPrograms
+        End
+        If (Right(sPrograms, 1) = "\") Begin
+            Move (Left(sPrograms, (Length(sPrograms) - 1))) to sPrograms
+        End
+        Get IniLinesWithValue asWs "Workspace" "Home" (HomeFromPrograms(Self, WS.sPrograms, WS.sHome)) to asWs
+        Get IniLinesWithValue asWs "Workspace" "ProgramPath" sPrograms to asWs
+        Move (rfDirectoryCreateEx(WS.sPrograms, False)) to bOk
+        Get WriteTextKeepingForm sTarget asWs bBom sBreak to bOk
+        If (bOk) Begin
+            Move ("Config.ws copied from " + sSource + " to " + WS.sPrograms + ": the test program needs one in its own folder.") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return bOk
+    End_Function
+
+    // The test program sProgram compiled by df-cli (BuildArguments), its output to a file in the temp folder, a run
+    // that hangs ended after CI_BuilderBuildSeconds. False when it did not compile: asLog then says why, with the
+    // compiler's error lines. Not compiled at all when the workspace file names libraries that are not there
+    // (MissingLibraries): the workspace's own code cannot compile without them.
+    Function BuildTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns Boolean
+        String[] asShown asMissing
+        String sDfCli sTemp sComSpec sOutput sParams
+        Integer iToolExit iItem
+        Boolean bVoid
+
+        // df-cli for a DataFlex 26 workspace, JSON or INI; DfCompConsole of its own release for an earlier INI one
+        // (CompilerFile). 2026-12-21: an INI .sws with Version=26.0 looked for a DataFlex 26 DfCompConsole - there is none
+        Get CompilerFile Analysis.WS sProgram to sDfCli
+        If (sDfCli = "" and CompilesWithDfCli(Self, Analysis.WS) = False) Begin
+            Move ("The console compiler of DataFlex " + Analysis.WS.sDfVersion + ", DfCompConsole.exe, was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex " + Analysis.WS.sDfVersion + " Studio.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        If (sDfCli = "") Begin
+            Move "DataFlex's df-cli.exe was not found on this computer, so the test program cannot be compiled from here: compile it in the DataFlex Studio ('Open in Studio')." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get MissingLibraries Analysis.WS.sSwsFile to asMissing
+        If (SizeOfArray(asMissing) > 0) Begin
+            Set pasCompileErrors to asShown
+            Move ("The test program was not compiled, because the workspace file names libraries that are not there: " + StrJoinFromArray(asMissing, ", ") + ". The workspace's own code needs them. Put them back where the workspace file says, and then try again.") to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+        Get_Environment "TEMP" to sTemp
+        Get_Environment "ComSpec" to sComSpec
+        If (Trim(sComSpec) = "") Begin
+            Move "cmd.exe" to sComSpec
+        End
+        Move (vFolderFormat(Trim(sTemp)) + "DFUnitTestBuilder-build.txt") to sOutput
+        Move (rfDeleteFile(sOutput)) to bVoid
+        Move ('/c "' + CompileCommandLine(Self, Analysis, sProgram, sDfCli) + ' > "' + sOutput + '" 2>&1"') to sParams
+        Move (RunShown(Self, Trim(sComSpec), sParams, Analysis.WS.sHome, CI_BuilderBuildSeconds, piExpectedBuildSeconds(Self))) to iToolExit
+        Set piBuildSeconds to (piRunSeconds(Self))
+        Set pasCompileErrors to asShown
+        If (iToolExit = 0) Begin
+            Move (EnsureProgramConfig(Self, Analysis.WS, &asLog)) to bVoid
+            Function_Return True
+        End
+        If (pbRunStopped(Self)) Begin
+            Move "You stopped the run while the test program was being compiled, so no tests ran." to asLog[SizeOfArray(asLog)]
+            Function_Return False
+        End
+
+        If (iToolExit = CI_RDCRunToolTimedOut) Begin
+            Move ("The test program was not compiled: the compiler was still running after " + String(CI_BuilderBuildSeconds) + " seconds, and was ended.") to asLog[SizeOfArray(asLog)]
+        End
+        Else Begin
+            Get ToolOutputShown sOutput to asShown
+            If (CompileErrorsInTestFiles(Self, asShown)) Begin
+                Move "The test program did not compile. Fix the test file the error names - not the code under test:" to asLog[SizeOfArray(asLog)]
+            End
+            Else Begin
+                Move "The test program did not compile, and the errors are in the workspace's own code, not in a test file. That code must compile as it is before its tests can run. Compile the workspace's program in the DataFlex Studio to see why it does not:" to asLog[SizeOfArray(asLog)]
+            End
+            For iItem from 0 to (SizeOfArray(asShown) - 1)
+                Move asShown[iItem] to asLog[SizeOfArray(asLog)]
+            Loop
+            // '3. Fix compile errors' fixes test files only
+            If (CompileErrorsInTestFiles(Self, asShown) = False) Begin
+                Move (ResizeArray(asShown, 0)) to asShown
+            End
+            Set pasCompileErrors to asShown
+        End
+        Function_Return False
+    End_Function
+
+    // Where a copy of the workspace's Filelist.cfg is kept while tests run (SaveFilelistCopy): the builder's folder
+    // under the user's temp folder, named after the file's whole path - never in the workspace.
+    Function FilelistCopyFile String sFilelist Returns String
+        String sFolder
+        Integer iVoid
+
+        Get vGetTempPath to sFolder
+        Move (vFolderFormat(sFolder) + "DFUnitTestBuilder\") to sFolder
+        If (vFolderExists(sFolder) = 0) Begin
+            Move (vCreateDirectory(sFolder)) to iVoid
+        End
+        Function_Return (sFolder + Replaces("\", Replaces(":", sFilelist, ""), "_") + ".before-tests")
+    End_Function
+
+    // Where that copy is kept while an AI tool works: a file of its own. The tool works for a long time, and a '4. Run
+    // tests' meanwhile makes and removes the other one. PutFilelistBack knows both by the end of their names.
+    Function AIFilelistCopyFile String sFilelist Returns String
+        String sCopy
+        Get FilelistCopyFile sFilelist to sCopy
+        Function_Return (Left(sCopy, (Length(sCopy) - Length(".before-tests"))) + ".ai-tool.before-tests")
+    End_Function
+
+    // The file sFilelist copied to sCopy, in place of a copy there: sCopy again, or "" when there is no such file, or it
+    // could not be copied.
+    Function SaveFilelistCopyAs String sFilelist String sCopy Returns String
+        Integer iFailed
+        Boolean bVoid
+
+        If (sFilelist = "" or vFilePathExists(sFilelist) = 0) Begin
+            Function_Return ""
+        End
+        Move (rfDeleteFile(sCopy)) to bVoid
+        Move (vCopyFile(sFilelist, sCopy)) to iFailed
+        If (iFailed <> 0 or vFilePathExists(sCopy) = 0) Begin
+            Function_Return ""
+        End
+        Function_Return sCopy
+    End_Function
+
+    // A copy of the workspace's Filelist.cfg, made before tests run - the test program's or an AI tool's trial runs:
+    // a test that changes the file (adds a table to it, say) must not leave the change behind (PutFilelistBack).
+    // Returns the copy's path; "" when there is no Filelist.cfg, or it could not be copied.
+    Function SaveFilelistCopy String sFilelist Returns String
+        Function_Return (SaveFilelistCopyAs(Self, sFilelist, FilelistCopyFile(Self, sFilelist)))
+    End_Function
+
+    // After the tests ran: the workspace's Filelist.cfg as it was before (sCopy, from SaveFilelistCopy) when a test
+    // changed it - the changed one kept beside the copy, as ".changed-by-tests". The line the report shows when a
+    // test changed it; "" when none did. The copy is gone afterwards, unless it could not be put back.
+    Function PutFilelistBack String sFilelist String sCopy Returns String
+        String sChanged
+        Integer iFailed
+        Boolean bVoid
+
+        If (sCopy = "" or vFilePathExists(sCopy) = 0) Begin
+            Function_Return ""
+        End
+        If (FilesDiffer(Self, sFilelist, sCopy) = False) Begin
+            Move (rfDeleteFile(sCopy)) to bVoid
+            Function_Return ""
+        End
+        Move (Left(sCopy, (Length(sCopy) - Length(".before-tests"))) + ".changed-by-tests") to sChanged
+        Move (rfDeleteFile(sChanged)) to bVoid
+        Move (vCopyFile(sFilelist, sChanged)) to iFailed
+        Move (rfDeleteFile(sFilelist)) to bVoid
+        Move (vCopyFile(sCopy, sFilelist)) to iFailed
+        If (iFailed <> 0 or vFilePathExists(sFilelist) = 0) Begin
+            Function_Return ("    ! A test changed " + sFilelist + " (for example, added a table to it), and it could not be put back: copy " + sCopy + " over it by hand.")
+        End
+        Move (rfDeleteFile(sCopy)) to bVoid
+        Function_Return ("    ! A test changed " + sFilelist + " (for example, added a table to it). It is put back as it was before the tests ran; the changed one is kept as " + sChanged + ;
+            ". A test must leave the workspace's data as it found it - " + CS_BuilderAgentsFile + " says how.")
+    End_Function
+
+    // The tests of the compiled test program sProgram run, in the Programs folder (RunArguments), a run that hangs
+    // ended after CI_BuilderTestSeconds. Returns the results file's full path - read it with TestResultLines - or
+    // "" when the tests did not run: asLog then says why. The old results file is deleted first, so a run that
+    // writes none is not read as this one. (The exit code tells little: -1 is both "a test failed" and "did not
+    // start".)
+    Function RunTestProgram tBuilderResult Analysis String sProgram String[] ByRef asLog Returns String
+        String sExe sResults sFilelistCopy sPutBack sProgressFile
+        Integer iExitCode iKind
+        Boolean bVoid bCoverage
+
+        Move (Analysis.WS.sPrograms + TestProgramExe(Self, sProgram)) to sExe
+        If (vFilePathExists(sExe) = 0) Begin
+            Move (sExe + " is not there: the test program has not been compiled.") to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        Move (EnsureProgramConfig(Self, Analysis.WS, &asLog)) to bVoid
+        Move (Analysis.WS.sPrograms + TestResultsName(Self, sProgram)) to sResults
+        Move (rfDeleteFile(sResults)) to bVoid
+        Get RecordsCoverage sProgram to bCoverage
+        Get DFUnitKind Analysis to iKind
+        If (iKind = CI_DFUnitKindNoCoverage or iKind = CI_DFUnitKindOriginal) Begin
+            // it ignores --coverage, and writes no coverage file: say so, rather than every method looking untested
+            Move False to bCoverage
+            Move (DFUnitKindNote(Self, iKind)) to asLog[SizeOfArray(asLog)]
+        End
+        Else If (bCoverage = False) Begin
+            Move ("The tests run without coverage: " + sProgram + " has no line 'Define DFUNIT_ENABLE_COVERAGE for 1' before 'Use DFUnit.pkg'. Add it and compile the test program, and the run also writes which methods the tests called.") to asLog[SizeOfArray(asLog)]
+        End
+        // A test that changes Filelist.cfg must not leave the change behind
+        Get SaveFilelistCopy Analysis.WS.sFilelist to sFilelistCopy
+        // Which test runs, written by the test program before each one (DFUnit 0.1.6): the run panel shows it
+        Get RunProgressFile to sProgressFile
+        Move (rfDeleteFile(sProgressFile)) to bVoid
+        Set psRunProgressFile to sProgressFile
+        Move (RunShown(Self, sExe, (RunArguments(Self, sProgram, bCoverage) + GroupArguments(Self, pasAlsoRunGroups(Self)) + ConnectionArgument(Self) + ' --progress "' + sProgressFile + '"'), Analysis.WS.sPrograms, CI_BuilderTestSeconds, piExpectedTestSeconds(Self))) to iExitCode
+        Set psRunProgressFile to ""
+        Set piTestSeconds to (piRunSeconds(Self))
+        Get PutFilelistBack Analysis.WS.sFilelist sFilelistCopy to sPutBack
+        If (sPutBack <> "") Begin
+            Move sPutBack to asLog[SizeOfArray(asLog)]
+        End
+        If (pbRunStopped(Self)) Begin
+            // no results file: one the test program had begun to write is not whole
+            Move (rfDeleteFile(sResults)) to bVoid
+            Move (StoppedText(Self, psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        If (iExitCode = CI_BuilderRunHiddenBox) Begin
+            Move (rfDeleteFile(sResults)) to bVoid
+            Move (HiddenBoxText(Self, psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
+            Move ("    " + psRunHiddenBox(Self)) to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        If (iExitCode = CI_RDCRunToolTimedOut) Begin
+            Move (TimedOutText(Self, (CI_BuilderTestSeconds / 60), psRunProgressLine(Self))) to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        If (vFilePathExists(sResults) = 0) Begin
+            Move (sExe + " wrote no results (exit code " + String(iExitCode) + "): run it in the Studio ('Open in Studio') to see what happens.") to asLog[SizeOfArray(asLog)]
+            Function_Return ""
+        End
+        Function_Return sResults
+    End_Function
+
+    // Before '4. Run tests' compiles the test program sProgram of a workspace that keeps its tests in the builder's folder:
+    // the stubs filled in since the last run move up to the other tests, and the test files with no Use line yet are
+    // tried with one. KeptRun gets what was done, asLog a line for each.
+    Procedure MoveKeptTests tBuilderResult Analysis String sProgram tBuilderKeptRun ByRef KeptRun String[] ByRef asLog
+        Get RootFixtureFile Analysis sProgram to KeptRun.sRoot
+        If (KeptRun.sRoot <> "") Begin
+            Get PromoteFilledStubs Analysis KeptRun.sRoot (&asLog) to KeptRun.iPromoted
+            If (KeptRun.iPromoted > 0) Begin
+                Get AddKeptUsesToRoot KeptRun.sRoot (KeptTestsFolder(Self, Analysis.WS.sHome)) sProgram (&asLog) to KeptRun.iAdded
+            End
+            // A test file with no Use line yet - its code under test is not in the test program - is tried with one:
+            // the Use line stays when the test program compiles with it, else it goes again (below)
+            Move (vFolderFormat(KeptTestsFolder(Self, Analysis.WS.sHome))) to KeptRun.sKept
+            Get KeptFilesToTry KeptRun.sRoot KeptRun.sKept sProgram (pasUseTriedFailed(Self)) to KeptRun.asTry
+            Get TryKeptUses KeptRun.sRoot KeptRun.asTry (&asLog) to KeptRun.iTried
+        End
+    End_Procedure
+
+    // The test program sProgram compiled, after MoveKeptTests (KeptRun). When what that changed stops it compiling, the
+    // changes are undone and it is compiled again without them; stopped by the user, they are undone too. True when it
+    // compiled.
+    Function CompileKeptTests tBuilderResult Analysis String sProgram tBuilderKeptRun ByRef KeptRun String[] ByRef asLog Returns Boolean
+        tBuilderSavedFile[] aSaved
+        String[] asMoveErrors asFailed
+        String sStubs sMoved sTried
+        Integer iItem
+        Handle hoPanel
+        Boolean bOk bRestored
+
+        Get phoRunPanel to hoPanel
+        Get BuildTestProgram Analysis sProgram (&asLog) to bOk
+        Set psCompileMoved to ""
+        Set psCompileTried to ""
+        // The filled-in stubs moved up stop it compiling - one compiled in its place thanks to a Use of a test file
+        // before it, and the test file it went into is Used earlier - or the Use lines tried do: all put back, and
+        // compiled again without them
+        Get paSavedFiles to aSaved
+        If (pbRunStopped(Self)) Begin
+            // Stopped during the compile: nobody knows yet whether it compiles with the moved stubs and the Use lines
+            // tried, so the files go back as they were, and the next run moves and tries them again
+            If ((KeptRun.iPromoted > 0 or KeptRun.iTried > 0) and SizeOfArray(aSaved) > 0) Begin
+                Get RestoreSavedFiles to bRestored
+                If (bRestored) Begin
+                    Move "The changes to test files listed above are undone. The next '4. Run tests' makes them again." to asLog[SizeOfArray(asLog)]
+                End
+                Else Begin
+                    Move "    ! The changes to test files listed above could not all be undone. Look at the files named above." to asLog[SizeOfArray(asLog)]
+                End
+            End
+        End
+        Else If (bOk = False and (KeptRun.iPromoted > 0 or KeptRun.iTried > 0) and SizeOfArray(aSaved) > 0) Begin
+            Get pasCompileErrors to asMoveErrors
+            Get NewStubsFolder Analysis.WS.sHome to sStubs
+            Move "" to sMoved
+            For iItem from 0 to (SizeOfArray(aSaved) - 1)
+                If (aSaved[iItem].bExisted and Lowercase(Left(aSaved[iItem].sPath, Length(sStubs))) = Lowercase(sStubs)) Begin
+                    Move (sMoved + If((sMoved = ""), "", ", ") + Mid(aSaved[iItem].sPath, Length(aSaved[iItem].sPath), (Length(sStubs) + 1))) to sMoved
+                End
+            Loop
+            Move (StrJoinFromArray(KeptRun.asTry, ", ")) to sTried
+            Get RestoreSavedFiles to bRestored
+            If (bRestored) Begin
+                If (sMoved <> "") Begin
+                    Move ("    ! The filled-in stub files listed above, moved from the Stubs folder into DFUnitTests, stopped the test program from compiling, so they are back in " + sStubs + ", and the root fixture as it was: " + sMoved + ;
+                        ". Each one probably counts on a Use line of another test file - give it its own: '3. Fix compile errors' asks the AI tool to, and the next '4. Run tests' moves it again.") to asLog[SizeOfArray(asLog)]
+                End
+                If (KeptRun.iTried > 0) Begin
+                    Move ("    ! The test program did not compile with the Use lines tried above, so they are out of " + KeptRun.sRoot + " again: " + sTried + ;
+                        ". '3. Fix compile errors' asks the AI tool to fix them; they are tried again once a test file, the root fixture or the test program changed.") to asLog[SizeOfArray(asLog)]
+                End
+                If (hoPanel <> 0) Begin
+                    Send ShowRunStep of hoPanel "Run tests" (If((sMoved <> ""), "Compiling the test program again, without the moved stubs (df-cli)...", "Compiling the test program again, without the Use lines tried (df-cli)...")) ""
+                End
+                Get BuildTestProgram Analysis sProgram (&asLog) to bOk
+                If (bOk) Begin
+                    Set pasCompileErrors to asMoveErrors
+                    Set psCompileMoved to sMoved
+                    // it compiles without them: they are not tried again while what they were tried against is as it was
+                    If (KeptRun.iTried > 0) Begin
+                        Set psCompileTried to sTried
+                        Get pasUseTriedFailed to asFailed
+                        For iItem from 0 to (SizeOfArray(KeptRun.asTry) - 1)
+                            Move (Lowercase(KeptRun.asTry[iItem]) + "|" + UseTrySignature(Self, KeptRun.sRoot, sProgram, (KeptRun.sKept + KeptRun.asTry[iItem]))) to asFailed[SizeOfArray(asFailed)]
+                        Loop
+                        Set pasUseTriedFailed to asFailed
+                    End
+                End
+            End
+            Else If (sMoved <> "") Begin
+                Move ("    ! The filled-in stub files listed above, moved from the Stubs folder into DFUnitTests, stopped the test program from compiling, and could not all be put back: " + sMoved + ". Fix the test files the errors name.") to asLog[SizeOfArray(asLog)]
+            End
+            Else Begin
+                Move ("    ! The test program did not compile with the Use lines tried above, and " + KeptRun.sRoot + " could not be put back: take out the Use lines of " + sTried + " by hand.") to asLog[SizeOfArray(asLog)]
+            End
+        End
+        Else If (bOk and KeptRun.iTried > 0) Begin
+            Move ("  The test program compiles with the Use lines tried above: they stay in " + KeptRun.sRoot + ".") to asLog[SizeOfArray(asLog)]
+        End
+        Function_Return bOk
+    End_Function
+
+    // The lines a run's results get beside its counts (LinesBeforeKnownBugs): the test groups that did not run and those
+    // that did, and the stubs that are not in the test program yet. sResults is the results file, bAnyTests whether it has
+    // a test, aFailures its failed tests, asGroups the groups that run only when asked for; sRoot the root fixture of a workspace that keeps its
+    // tests in the builder's folder (bKept), and aLeftNow the stubs the AI tool left.
+    Function RunExtraLines tBuilderResult Analysis String sProgram String sResults Boolean bAnyTests tBuilderTestFailure[] aFailures String[] asGroups Boolean bKept String sRoot tBuilderLeftStub[] aLeftNow Returns String[]
+        String[] asExtra asAlso asNotRun asFixtures asWaiting asWaitingNames
+        Integer iItem iGroup iGroupTests iGroupStubs iGroupFailed iGroupBugs iWaitingStubs iWaitingLeft iLeftItem
+
+        // A test group a normal run leaves out (pbTestGroupOnRequest), not chosen in 'Tests to run': its tests are in
+        // none of the numbers above. Named, with where to choose it (2026-12-23: "only when asked for" said neither).
+        If (bAnyTests and SizeOfArray(asGroups) > 0 and SizeOfArray(pasAlsoRunGroups(Self)) < SizeOfArray(asGroups)) Begin
+            Get pasAlsoRunGroups to asAlso
+            Move (ResizeArray(asNotRun, 0)) to asNotRun
+            For iItem from 0 to (SizeOfArray(asGroups) - 1)
+                If (SearchArray(asGroups[iItem], asAlso) = -1) Begin
+                    Move asGroups[iItem] to asNotRun[SizeOfArray(asNotRun)]
+                End
+            Loop
+            Move ("    + Not run: the tests of " + If((SizeOfArray(asNotRun) = 1), "test group ", "test groups ") + StrJoinFromArray(asNotRun, ", ") + ;
+                ". A normal test run leaves " + If((SizeOfArray(asNotRun) = 1), "that group", "those groups") + " out: choose " + If((SizeOfArray(asNotRun) = 1), "it", "one") + ;
+                " in the 'Tests to run' box to run its tests too.") to asExtra[SizeOfArray(asExtra)]
+        End
+        // ...and the ones that ran, as the box under '4. Run tests' asked: how many of the tests above are theirs - none means the
+        // group did not run (an older test program, say)
+        If (bAnyTests) Begin
+            Get pasAlsoRunGroups to asAlso
+            For iGroup from 0 to (SizeOfArray(asAlso) - 1)
+                Get GroupFixtureNames Analysis sProgram asAlso[iGroup] to asFixtures
+                Get TestCountOfFixtures (rfReadEncodedFileAsString(sResults)) asFixtures to iGroupTests
+                Move 0 to iGroupStubs
+                Move 0 to iGroupFailed
+                Move 0 to iGroupBugs
+                For iItem from 0 to (SizeOfArray(aFailures) - 1)
+                    If (SearchArray(FixtureOfPath(Self, aFailures[iItem].sFixture), asFixtures) <> -1) Begin
+                        If (aFailures[iItem].bStub) Begin
+                            Increment iGroupStubs
+                        End
+                        Else If (aFailures[iItem].sBug <> "") Begin
+                            Increment iGroupBugs
+                        End
+                        Else If (aFailures[iItem].bSkipped = False) Begin
+                            Increment iGroupFailed
+                        End
+                    End
+                Loop
+                If (iGroupTests = 0) Begin
+                    Move ("    ! Also run: test group " + asAlso[iGroup] + " - but none of its tests ran. Check the group's name in the 'Also run' box (as its fixture's psTestGroup says it), and that the test program is compiled with DFUnit 0.1.5 or later.") to asExtra[SizeOfArray(asExtra)]
+                End
+                Else Begin
+                    Move ("    + Also run: test group " + asAlso[iGroup] + " - " + String(iGroupTests) + If((iGroupTests = 1), " test", " tests") + ;
+                        If((iGroupStubs > 0), (", " + String(iGroupStubs) + " of them stubs not filled in yet"), "") + ;
+                        If((iGroupFailed > 0), (", " + String(iGroupFailed) + " failed"), "") + ;
+                        If((iGroupBugs > 0), (", " + String(iGroupBugs) + If((iGroupBugs = 1), " bug found", " bugs found")), "") + ".") to asExtra[SizeOfArray(asExtra)]
+                End
+            Loop
+        End
+        // Stubs Write test stubs wrote are not run until they are copied in: a clean run says nothing of them
+        If (bKept = False) Begin
+            Get WaitingStubFiles Analysis.WS.sHome Analysis.asFiles to asWaiting
+        End
+        If (SizeOfArray(asWaiting) > 0) Begin
+            Move ("    ! " + String(SizeOfArray(asWaiting)) + If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + " in " + NewStubsFolder(Self, Analysis.WS.sHome) + ;
+                If((SizeOfArray(asWaiting) = 1), " is", " are") + " not in the test program, so " + If((SizeOfArray(asWaiting) = 1), "it", "they") + " did not run. Copy those you want into " + ;
+                Left(sProgram, RightPos("\", sProgram)) + " and Use each in " + CS_BuilderTestRoot + ".") to asExtra[SizeOfArray(asExtra)]
+        End
+        // ...and where the tests are kept: a stub file gets its Use line once it is filled in, so the stubs of the
+        // files that have none yet are in no number above - but '3. Fill in stubs' counts them (2026-12-23)
+        If (bKept and sRoot <> "") Begin
+            Get PendingStubFilesNotUsed (NewStubsFolder(Self, Analysis.WS.sHome)) sRoot to asWaiting
+            If (SizeOfArray(asWaiting) > 0) Begin
+                Move (PendingStubNames(Self, asWaiting)) to asWaitingNames
+                Move (SizeOfArray(asWaitingNames)) to iWaitingStubs
+                // Those of them the AI tool left: '3. Fill in stubs' does not offer them, 'Stubs left...' does
+                Move 0 to iWaitingLeft
+                For iLeftItem from 0 to (SizeOfArray(aLeftNow) - 1)
+                    If (SearchArray(aLeftNow[iLeftItem].sName, asWaitingNames) >= 0) Begin
+                        Increment iWaitingLeft
+                    End
+                Loop
+                // 2026-12-25: the text said "each gets its Use line, and its stubs run" - not plain words
+                Move ("    + " + String(iWaitingStubs) + If((iWaitingStubs = 1), " more stub is", " more stubs are") + " not filled in yet, in " + String(SizeOfArray(asWaiting)) + ;
+                    If((SizeOfArray(asWaiting) = 1), " stub file", " stub files") + ". " + If((iWaitingStubs = 1), "Its test does", "Their tests do") + ;
+                    " not run yet: the builder adds a stub file to the test program once its stubs are filled in (step 3).") to asExtra[SizeOfArray(asExtra)]
+                If (iWaitingLeft > 0) Begin
+                    Move ("      " + If((iWaitingLeft = iWaitingStubs), If((iWaitingStubs = 1), "The AI tool left it", "The AI tool left all of them"), ("The AI tool left " + String(iWaitingLeft) + " of them")) + ;
+                        ": click 'Stubs left...' to decide what to do with " + If((iWaitingLeft = 1), "it.", "each one.")) to asExtra[SizeOfArray(asExtra)]
+                End
+            End
+        End
+        Function_Return asExtra
+    End_Function
+
+End_Class

@@ -1,12 +1,23 @@
-// BuilderRunPanel.pkg - the small window that shows while Run tests compiles the test program and runs its tests,
-// and while a workspace is analyzed.
+﻿//****************************************************************************
+// $Module type: Panel
+// $Module name: BuilderRunPanel.pkg
+// $Author     : Nils Svedmyr, RDC Tools International
+// Created     : 2026-12-08
 //
-// They take a while - a minute or more for a large workspace - and the test program shows no window of its own
-// when it runs with -c. So this panel says which step runs, how long it has run, and how long it took the last
-// time, with a bar that fills against that time (or keeps moving when there is no last time). cTestBuilder's
-// RunShown sends it ShowRunProgress while it waits (phoRunPanel), and while the tests run ShowTestProgress: which
-// test runs and for how long, so a slow test and one that is stuck are told apart. The cross of the window stops
-// the compile or the tests of '4. Run tests' (AllowStop, StopAsked - Nils 2026-12-30), and does nothing during any other step.
+// Description : The small window that shows while Run tests compiles the test program and runs its tests, and while a
+//               workspace is analyzed.
+//
+//               They take a while - a minute or more for a large workspace - and the test program shows no window of its
+//               own when it runs with -c. So this panel says which step runs, how long it has run, and how long it took
+//               the last time, with a bar that fills against that time (or keeps moving when there is no last time).
+//               cTestBuilder's RunShown sends it ShowRunProgress while it waits (phoRunPanel), and while the tests run
+//               ShowTestProgress: which test runs and for how long, so a slow test and one that is stuck are told apart.
+//               The cross of the window stops the compile or the tests of '4. Run tests' (AllowStop, StopAsked - Nils
+//               2026-12-30), and does nothing during any other step.
+//
+// This code is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+// without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+//****************************************************************************
 Use cProcessStatusPanel.pkg
 Use cProgressBar.pkg
 Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
