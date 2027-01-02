@@ -20,7 +20,7 @@
 //****************************************************************************
 Use cProcessStatusPanel.pkg
 Use cProgressBar.pkg
-Use BuilderTheme.pkg                // BuilderDarkView, BuilderDarkTitleBar
+Use BuilderTheme.pkg                // BuilderDarkView, and FTDarkTitleBar (RDCFlexTron)
 
 Object oBuilderRunPanel is a cProcessStatusPanel
     Set Label to "Run tests"
@@ -114,7 +114,7 @@ Object oBuilderRunPanel is a cProcessStatusPanel
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject
         Forward Send Page iPageObject
-        Send BuilderDarkTitleBar (Window_Handle(Self))
+        Send FTDarkTitleBar (Window_Handle(Self))
     End_Procedure
 
     Procedure End_Construct_Object

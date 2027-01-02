@@ -77,7 +77,7 @@ Object oMain is a Panel
     // In the dark theme the title bar is dark too - once the window exists.
     Procedure Page Integer iPageObject
         Forward Send Page iPageObject
-        Send BuilderDarkTitleBar (Window_Handle(Self))
+        Send FTDarkTitleBar (Window_Handle(Self))
     End_Procedure
 
     Object oCommandBarSystem is a cRDCCJCommandBarSystem
